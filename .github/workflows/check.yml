@@ -1,0 +1,22 @@
+name: SYNORA checks
+
+on:
+  push:
+    branches:
+      - cloudflare-workers
+  pull_request:
+    branches:
+      - cloudflare-workers
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: npm run check
