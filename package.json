@@ -1,6 +1,6 @@
 {
   "name": "synora",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Provider-neutral AI collaboration and orchestration bridge",
@@ -8,6 +8,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "check": "node --check src/server.js && node --check src/providers/manus.js"
+    "check": "node --check src/server.js && node --check src/providers/manus.js && node --check src/worker.js",
+    "cf:dev": "npx wrangler dev",
+    "cf:deploy": "npx wrangler deploy"
   }
 }
