@@ -13,18 +13,37 @@ SYNORA is a general-purpose hub for coordinating work between the user, ChatGPT,
 5. ChatGPT reviews the result against the original goal.
 6. If needed, a focused follow-up is sent; otherwise the result is presented to the user.
 
-## Principles
+## Runtime options
 
-- **Provider-independent:** Manus is the first planned integration, not the only one.
-- **Secure by default:** API keys stay on the server and are never committed to Git.
-- **User-controlled:** the user remains in control of task submission and consequential actions.
-- **Traceable:** task status, outputs, and review notes should be easy to follow.
-- **Incremental:** build a small reliable foundation before advanced features.
+- `src/server.js`: conventional Node.js server (kept as the original implementation).
+- `src/worker.js`: Cloudflare Workers entry point for a small serverless deployment.
 
-## Project status
+The Cloudflare version is kept on the separate `cloudflare-workers` branch until it is tested. It does not replace the original `main` branch.
 
-Early foundation. Verify the current Manus API contract before implementation.
+## Cloudflare setup
+
+1. Create a Worker named `synora-bridge` and connect this repository/branch, or deploy with Wrangler.
+2. Configure these two values as **Worker Secrets**, never as source files:
+   - `MANUS_API_KEY`: the Manus API key.
+   - `SYNORA_API_TOKEN`: a separate, long random token used by ChatGPT to authenticate to SYNORA.
+3. Deploy and check `GET /health`.
+4. Import `openapi.yaml` into the ChatGPT action configuration and replace its server URL with the deployed Worker URL.
+
+For Wrangler, secrets can be added with `npx wrangler secret put MANUS_API_KEY` and `npx wrangler secret put SYNORA_API_TOKEN`. Do not paste either value into GitHub files, issues, or chat.
+
+## API routes
+
+- `GET /health` — public health check.
+- `POST /api/tasks` — create a private Manus task.
+- `GET /api/tasks/{task_id}/messages` — read task messages.
+- `POST /api/tasks/{task_id}/messages` — send a follow-up to a task.
+
+All routes except `/health` require `Authorization: Bearer <SYNORA_API_TOKEN>`.
+
+## Important limitations
+
+This is an initial bridge, not a complete orchestration platform. It does not yet provide persistent task storage, automatic polling, webhooks, provider switching, or a review engine. The free Cloudflare plan has usage limits; stay within the free plan and do not enable paid services without explicit approval.
 
 ## Security
 
-Never place real API keys, passwords, access tokens, or private credentials in source files, issues, logs, or chat messages. Use deployment secrets or environment variables. See `.env.example` for variable names only.
+Never place real API keys, passwords, access tokens, or private credentials in source files, issues, logs, or chat messages. Use deployment secrets. Manus tasks are created with private visibility by default.
