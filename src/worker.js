@@ -146,6 +146,35 @@ async function handle(request, env) {
     });
   }
 
+  if (request.method === "POST" && url.pathname === "/api/tasks/continue") {
+    const parsed = await readJson(request);
+    if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
+    const input = parsed.value;
+    const taskId = typeof input.task_id === "string" ? input.task_id.trim() : "";
+    if (!TASK_ID.test(taskId)) {
+      return json({ ok: false, error: "Invalid task ID in request body." }, 400);
+    }
+    if (typeof input.message !== "string" || !input.message.trim()) {
+      return json({ ok: false, error: "A non-empty message is required." }, 400);
+    }
+    if (input.message.length > 30000) {
+      return json({ ok: false, error: "Message is too long." }, 400);
+    }
+    const result = await manusRequest(env, "/v2/task.sendMessage", {
+      method: "POST",
+      body: JSON.stringify({
+        task_id: taskId,
+        message: { content: input.message.trim() }
+      })
+    });
+    return json({
+      ok: true,
+      provider: "manus",
+      task_id: result.task_id,
+      status: result.status
+    });
+  }
+
   const match = url.pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
   if (match) {
     const taskId = match[1];
