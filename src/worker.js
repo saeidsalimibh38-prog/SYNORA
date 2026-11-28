@@ -66,7 +66,7 @@ async function manusRequest(env, path, options = {}) {
   return data;
 }
 
-const WEB_APP = "<!doctype html><html lang=\"fa\" dir=\"rtl\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>SYNORA</title><style>body{font:16px system-ui;background:#101827;color:#eef2ff;max-width:700px;margin:35px auto;padding:16px}textarea,input{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;background:#18243a;color:white;border:1px solid #53627a;border-radius:9px}button{padding:12px 20px;border:0;border-radius:9px;background:#9baaff;font-weight:bold}pre{white-space:pre-wrap}</style><h1>SYNORA</h1><p>گفت‌وگو با Manus</p><p>توکن SYNORA</p><input id=\"t\" type=\"password\"><button onclick=\"connect()\">اتصال</button><p id=\"s\">توکن فقط در همین نشست استفاده می‌شود.</p><textarea id=\"m\" rows=\"5\" placeholder=\"درخواستت را بنویس\"></textarea><button onclick=\"send()\">ارسال به Manus</button><pre id=\"o\"></pre><script>let token='';async function call(p,m,b){let r=await fetch(p,{method:m||'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});let d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||('HTTP '+r.status));return d}async function connect(){token=document.getElementById('t').value.trim();try{let r=await fetch('/api/verify',{headers:{Authorization:'Bearer '+token}});if(r.status===401)throw Error('توکن معتبر نیست.');if(r.status!==404)throw Error('پاسخ غیرمنتظره از سرور.');document.getElementById('s').textContent='اتصال برقرار شد.'}catch(e){token='';document.getElementById('s').textContent=e.message}}async function send(){let m=document.getElementById('m').value.trim();if(!token||!m)return;document.getElementById('o').textContent='در حال ارسال...';try{let d=await call('/api/tasks','POST',{message:m});document.getElementById('o').textContent='درخواست ارسال شد؛ منتظر پاسخ Manus...';let failures=0;for(let i=0;i<72;i++){await new Promise(r=>setTimeout(r,5000));try{let x=await call('/api/tasks/'+d.task_id+'/messages?order=asc&limit=200');failures=0;let a=(x.messages||[]).slice().reverse().find(v=>v.assistant_message&&v.assistant_message.delivery_kind==='result');if(a&&typeof a.assistant_message.content==='string'){document.getElementById('o').textContent=a.assistant_message.content;return}}catch(pollError){failures++;document.getElementById('o').textContent='اختلال موقت در دریافت پاسخ؛ تلاش مجدد ('+failures+'/6)...';if(failures>=6)throw pollError}}document.getElementById('o').textContent='پس از شش دقیقه پاسخی دریافت نشد. شناسه: '+d.task_id}catch(e){document.getElementById('o').textContent=e.message}}</script></html>";
+const WEB_APP = "<!doctype html><html lang=\"fa\" dir=\"rtl\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>SYNORA</title><style>body{font:16px system-ui;background:#101827;color:#eef2ff;max-width:700px;margin:35px auto;padding:16px}textarea,input{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;background:#18243a;color:white;border:1px solid #53627a;border-radius:9px}button{padding:12px 20px;border:0;border-radius:9px;background:#9baaff;font-weight:bold}pre{white-space:pre-wrap}</style><h1>SYNORA</h1><p>گفت‌وگو با Manus</p><p>توکن SYNORA</p><input id=\"t\" type=\"password\"><button onclick=\"connect()\">اتصال</button><p id=\"s\">توکن فقط در همین نشست استفاده می‌شود.</p><textarea id=\"m\" rows=\"5\" placeholder=\"درخواستت را بنویس\"></textarea><button onclick=\"send()\">ارسال به Manus</button><pre id=\"o\"></pre><script>let token='';async function call(p,m,b){let r=await fetch(p,{method:m||'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});let d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||('HTTP '+r.status));return d}async function connect(){token=document.getElementById('t').value.trim();try{let r=await fetch('/api/verify',{headers:{Authorization:'Bearer '+token}});if(r.status===401)throw Error('توکن معتبر نیست.');if(r.status!==404)throw Error('پاسخ غیرمنتظره از سرور.');document.getElementById('s').textContent='اتصال برقرار شد.'}catch(e){token='';document.getElementById('s').textContent=e.message}}async function send(){let m=document.getElementById('m').value.trim();if(!token||!m)return;document.getElementById('o').textContent='در حال ارسال...';try{let d=await call('/api/tasks','POST',{message:m});document.getElementById('o').textContent='درخواست ارسال شد؛ منتظر پاسخ Manus...';let failures=0;for(let i=0;i<72;i++){await new Promise(r=>setTimeout(r,5000));try{let x=await call('/api/tasks/'+d.task_id+'/result');failures=0;if(typeof x.answer==='string'&&x.answer.trim()){document.getElementById('o').textContent=x.answer;return}}catch(pollError){failures++;document.getElementById('o').textContent='اختلال موقت در دریافت پاسخ؛ تلاش مجدد ('+failures+'/6)...';if(failures>=6)throw pollError}}document.getElementById('o').textContent='پس از شش دقیقه پاسخی دریافت نشد. شناسه: '+d.task_id}catch(e){document.getElementById('o').textContent=e.message}}</script></html>";
 
 async function handle(request, env) {
   const url = new URL(request.url);
@@ -116,6 +116,30 @@ async function handle(request, env) {
       task_title: result.task_title,
       task_url: result.task_url
     }, 201);
+  }
+
+  const resultMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/result$/);
+  if (resultMatch && request.method === "GET") {
+    const taskId = resultMatch[1];
+    if (!TASK_ID.test(taskId)) {
+      return json({ ok: false, error: "Invalid task ID." }, 400);
+    }
+    const query = new URLSearchParams({
+      task_id: taskId,
+      order: "desc",
+      limit: "20"
+    });
+    const result = await manusRequest(env, `/v2/task.listMessages?${query}`);
+    const messages = Array.isArray(result.messages) ? result.messages : [];
+    const finalMessage = messages.find(item =>
+      item.assistant_message &&
+      item.assistant_message.delivery_kind === "result" &&
+      typeof item.assistant_message.content === "string"
+    );
+    return json({
+      ok: true,
+      answer: finalMessage ? finalMessage.assistant_message.content : null
+    });
   }
 
   const match = url.pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
