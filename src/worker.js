@@ -66,8 +66,14 @@ async function manusRequest(env, path, options = {}) {
   return data;
 }
 
+const WEB_APP = "<!doctype html><html lang=\"fa\" dir=\"rtl\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>SYNORA</title><style>body{font:16px system-ui;background:#101827;color:#eef2ff;max-width:700px;margin:35px auto;padding:16px}textarea,input{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;background:#18243a;color:white;border:1px solid #53627a;border-radius:9px}button{padding:12px 20px;border:0;border-radius:9px;background:#9baaff;font-weight:bold}pre{white-space:pre-wrap}</style><h1>SYNORA</h1><p>گفت‌وگو با Manus</p><p>توکن SYNORA</p><input id=\"t\" type=\"password\"><button onclick=\"connect()\">اتصال</button><p id=\"s\">توکن فقط در همین نشست استفاده می‌شود.</p><textarea id=\"m\" rows=\"5\" placeholder=\"درخواستت را بنویس\"></textarea><button onclick=\"send()\">ارسال به Manus</button><pre id=\"o\"></pre><script>let token='';async function call(p,m,b){let r=await fetch(p,{method:m||'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});let d=await r.json();if(!r.ok)throw Error(d.error||'خطا');return d}async function connect(){token=document.getElementById('t').value.trim();try{await call('/api/tasks/AAAAAAAAAAAAAAAAAAAAAA/messages');document.getElementById('s').textContent='اتصال برقرار شد.'}catch(e){if(e.message==='Invalid task ID.')document.getElementById('s').textContent='اتصال برقرار شد.';else{token='';document.getElementById('s').textContent=e.message}}}async function send(){let m=document.getElementById('m').value.trim();if(!token||!m)return;document.getElementById('o').textContent='در حال ارسال...';try{let d=await call('/api/tasks','POST',{message:m});document.getElementById('o').textContent='درخواست ارسال شد. شناسه: '+d.task_id+'\\nپاسخ از مسیر دریافت پیام Manus قابل پیگیری است.'}catch(e){document.getElementById('o').textContent=e.message}}</script></html>";
+
 async function handle(request, env) {
   const url = new URL(request.url);
+
+  if (request.method === "GET" && url.pathname === "/") {
+    return new Response(WEB_APP, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+  }
 
   if (request.method === "GET" && url.pathname === "/health") {
     return json({ ok: true, service: "SYNORA", runtime: "cloudflare-workers", version: "0.2.0" });
