@@ -201,6 +201,7 @@ async function continueModel(env, state, previousResponseId, input) {
       throw new Error("OpenAI returned an unexpected Responses API payload.");
     }
     state.response_id = response.id;
+    state.error = null;
     const call = response.output.find(item => item && item.type === "function_call");
     if (!call) {
       state.status = "completed";
