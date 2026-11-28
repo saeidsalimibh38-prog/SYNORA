@@ -111,10 +111,10 @@ async function handleBridge(request, env, url) {
     if (!Number.isSafeInteger(issueNumber) || issueNumber < 1 ||
         repository !== "saeidsalimibh38-prog/SYNORA" ||
         !title.includes("[SYNORA]") ||
-        !body.includes("<!-- SYNORA_MANUS_REQUEST -->")) {
+        !body.startsWith("<!-- SYNORA_MANUS_REQUEST -->")) {
       return json({ ok: false, error: "This issue is not a valid SYNORA bridge request." }, 400);
     }
-    const prompt = body.replace("<!-- SYNORA_MANUS_REQUEST -->", "").trim();
+    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).trim();
     if (!prompt || prompt.length > 30000) {
       return json({ ok: false, error: "The request must contain 1–30000 characters." }, 400);
     }
