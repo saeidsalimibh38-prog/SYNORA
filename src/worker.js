@@ -86,6 +86,10 @@ async function handle(request, env) {
     return json({ ok: false, error: "Unauthorized" }, 401);
   }
 
+  if (request.method === "GET" && url.pathname === "/api/verify") {
+    return json({ ok: true, service: "SYNORA", authenticated: true });
+  }
+
   if (request.method === "POST" && url.pathname === "/api/tasks") {
     const parsed = await readJson(request);
     if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
