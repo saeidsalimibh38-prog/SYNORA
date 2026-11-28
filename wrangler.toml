@@ -14,3 +14,5 @@ binding = "SYNORA_HISTORY"
 id = "1c9018c907a040cf9be62cbd68f037c0"
 
 # Keep Preview KV isolated from the Production namespace.
+
+# Fresh Preview branch to inherit the current Previews Base secrets.
