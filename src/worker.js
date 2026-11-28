@@ -1,3 +1,5 @@
+import { handleOrchestrator } from "./orchestrator.js";
+
 const TASK_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -203,6 +205,10 @@ async function handle(request, env) {
   }
   if (!authorized(request, env.SYNORA_API_TOKEN)) {
     return json({ ok: false, error: "Unauthorized" }, 401);
+  }
+
+  if (url.pathname === "/api/orchestrator/tasks" || url.pathname.startsWith("/api/orchestrator/tasks/")) {
+    return handleOrchestrator(request, env, url);
   }
 
   if (request.method === "GET" && url.pathname === "/api/verify") {
