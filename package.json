@@ -4,12 +4,17 @@
   "private": true,
   "type": "module",
   "description": "Provider-neutral AI collaboration and orchestration bridge",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "check": "node --check src/server.js && node --check src/providers/manus.js && node --check src/worker.js",
     "cf:dev": "npx wrangler dev",
     "cf:deploy": "npx wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.135.0"
   }
 }
