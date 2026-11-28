@@ -43,7 +43,8 @@ Only newly opened issues are processed in this prototype. A given issue number i
 - Add rate limiting and more extensive automated tests before broad use.
 
 ## Rollout
-- All changes are isolated on `synora-bridge-dev`.
-- The production branch and deployed Worker are not changed by these commits.
-- The changes are in a draft pull request and have not been merged or deployed.
-- Merge and deploy only after the user has reviewed and explicitly approved the rollout.
+- Worker changes are isolated on `synora-bridge-dev` and proposed in PR #1 targeting `synora-web-worker`.
+- The issue-triggered workflow is separately proposed in PR #2 targeting the repository default branch `main`; GitHub issue workflows must exist on the default branch to receive issue events.
+- Neither pull request is merged. The production branch and deployed Worker remain unchanged.
+- Safe rollout order: merge PR #1, wait for Cloudflare deployment, verify `/health` and the bridge routes, then merge PR #2 and run an owner-created test Issue.
+- Do not merge either pull request until the user explicitly approves the rollout.
