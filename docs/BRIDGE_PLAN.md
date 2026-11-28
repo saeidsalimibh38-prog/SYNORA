@@ -13,13 +13,15 @@ Use the existing SYNORA Cloudflare Worker and Manus connection. Keep the product
 
 This is an asynchronous relay, not a native direct connection between the ChatGPT model runtime and Manus. The GitHub connector must expose issue creation and comment reading in the current ChatGPT session.
 
-## Required secrets (do not put values in source or chat)
-Configure these repository Actions secrets in GitHub:
+## Required secrets (never put values in source or chat)
+Repository Actions secrets in GitHub:
 - `SYNORA_WORKER_URL`: the existing Worker base URL, without a trailing slash.
 - `SYNORA_BRIDGE_SECRET`: a newly generated, high-entropy secret.
 
-Configure this Worker secret in Cloudflare:
+Worker secret in Cloudflare:
 - `BRIDGE_API_SECRET`: exactly the same value as `SYNORA_BRIDGE_SECRET`.
+
+These three settings have been entered by the user. Their values are intentionally not stored in this document or in source control.
 
 The existing `MANUS_API_KEY`, `SYNORA_API_TOKEN`, and `SYNORA_HISTORY` remain unchanged. No GitHub personal access token is required; the workflow uses its built-in, issue-scoped `GITHUB_TOKEN`.
 
@@ -43,4 +45,5 @@ Only newly opened issues are processed in this prototype. A given issue number i
 ## Rollout
 - All changes are isolated on `synora-bridge-dev`.
 - The production branch and deployed Worker are not changed by these commits.
-- Do not configure secrets or merge/deploy until the user has reviewed and approved the setup.
+- The changes are in a draft pull request and have not been merged or deployed.
+- Merge and deploy only after the user has reviewed and explicitly approved the rollout.
