@@ -106,6 +106,7 @@ async function syncBridgeInbox(){
         const now=Number(item.created_at)||Date.now();
         chat={id,title:'درخواست ChatGPT #'+item.issue_number,task_id:item.task_id,lastAnswer:item.answer,createdAt:now,updatedAt:Date.now(),messages:[{role:'user',content:prompt,at:now},{role:'assistant',content:item.answer,at:Date.now()}]};
         chats.unshift(chat);
+        activeId=id;
         changed=true;
       }else if(chat.lastAnswer!==item.answer){
         chat.messages=Array.isArray(chat.messages)?chat.messages:[];
@@ -291,7 +292,7 @@ async function handle(request, env) {
 
   if (request.method === "GET" && url.pathname === "/api/inbox") {
     if (!env.SYNORA_HISTORY) return json({ ok: false, error: "History storage is not configured." }, 503);
-    const listed = await env.SYNORA_HISTORY.list({ prefix: "bridge:issue:v1:", limit: 50 });
+    const listed = await env.SYNORA_HISTORY.list({ prefix: "bridge:issue:v1:", limit: 20 });
     const records = await Promise.all((listed.keys || []).map(async entry => {
       const issueNumber = Number(entry.name.slice("bridge:issue:v1:".length));
       if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return null;
