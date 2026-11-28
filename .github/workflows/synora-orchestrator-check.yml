@@ -23,5 +23,7 @@ jobs:
           node-version: "22"
       - name: Check JavaScript syntax
         run: npm run check
+      - name: Run orchestrator tests
+        run: npm test
       - name: Validate Worker bundle without deploying
         run: npx --yes wrangler@4.169.0 deploy --dry-run
