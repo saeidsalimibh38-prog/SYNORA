@@ -1,28 +1,46 @@
-# SYNORA Bridge — Design
+# SYNORA Bridge — Implementation and rollout
 
 ## Goal
 Use the existing SYNORA Cloudflare Worker and Manus connection. Keep the production branch and current site unchanged while developing on `synora-bridge-dev`.
 
-## Free-tier-friendly first prototype
-Use GitHub Issues as a message mailbox:
-1. ChatGPT creates an issue in this repository containing a request with a strict marker, e.g. `[SYNORA-BRIDGE]`.
-2. A GitHub Actions workflow (added to the default branch only after testing) receives the issue event and calls a dedicated authenticated endpoint on the existing Cloudflare Worker.
-3. The Worker validates the request, creates or continues a Manus task using the existing Manus API key, waits/polls for a final assistant response, then returns the result.
-4. The workflow posts the result as an issue comment.
-5. ChatGPT reads the issue comments through its already-connected GitHub integration.
+## Prototype flow
+1. In this repository, ChatGPT creates an Issue whose title contains `[SYNORA]` and whose body begins with the marker `<!-- SYNORA_MANUS_REQUEST -->`.
+2. The GitHub Actions workflow `.github/workflows/synora-manus-bridge.yml` runs for newly opened issues matching both markers.
+3. The workflow sends the issue data to the existing Worker endpoint `POST /api/bridge/tasks`.
+4. The Worker authenticates the workflow with the separate `BRIDGE_API_SECRET`, validates the repository, issue number, title, marker and prompt length, creates a private Manus task, and stores its task ID in the existing KV namespace under a separate `bridge:issue:v1:` key prefix.
+5. The workflow polls `GET /api/bridge/tasks/{issue_number}/result` and posts the final Manus answer as an Issue comment using GitHub Actions' temporary `GITHUB_TOKEN`.
+6. ChatGPT reads the Issue comments through the connected GitHub integration.
 
-## Important constraint
-This is an asynchronous relay, not a native direct connection between the ChatGPT model runtime and Manus. ChatGPT can create/read GitHub issues only when the GitHub integration exposes the required actions. The user may need to open the issue or ask ChatGPT to inspect it after the workflow completes.
+This is an asynchronous relay, not a native direct connection between the ChatGPT model runtime and Manus. The GitHub connector must expose issue creation and comment reading in the current ChatGPT session.
 
-## Security
-- Never put `MANUS_API_KEY`, `SYNORA_API_TOKEN`, or a GitHub token in source files, issue bodies, comments, or logs.
-- Use a separate high-entropy bridge secret for the workflow-to-Worker endpoint.
-- Validate issue title/body size, repository identity, event action, and request marker.
-- Restrict accepted commands to plain text requests; do not allow arbitrary URLs, shell commands, or code execution.
-- Redact credentials and avoid returning raw provider errors.
-- Add rate limiting and idempotency before enabling the bridge in production.
+## Required secrets (do not put values in source or chat)
+Configure these repository Actions secrets in GitHub:
+- `SYNORA_WORKER_URL`: the existing Worker base URL, without a trailing slash.
+- `SYNORA_BRIDGE_SECRET`: a newly generated, high-entropy secret.
+
+Configure this Worker secret in Cloudflare:
+- `BRIDGE_API_SECRET`: exactly the same value as `SYNORA_BRIDGE_SECRET`.
+
+The existing `MANUS_API_KEY`, `SYNORA_API_TOKEN`, and `SYNORA_HISTORY` remain unchanged. No GitHub personal access token is required; the workflow uses its built-in, issue-scoped `GITHUB_TOKEN`.
+
+## Request format
+Issue title:
+`[SYNORA] A short description`
+
+Issue body:
+`<!-- SYNORA_MANUS_REQUEST -->`
+followed by a blank line and the plain-text request.
+
+Only newly opened issues are processed in this prototype. A given issue number is idempotent for seven days, so rerunning the workflow will not create a second Manus task.
+
+## Current prototype limits
+- A GitHub Actions job waits up to 25 minutes for Manus to return a final answer.
+- The prototype handles one new task per Issue; continuing an existing Manus conversation is a later enhancement.
+- A failed or timed-out workflow can be inspected and rerun from the repository Actions tab.
+- The Worker endpoints are protected by a dedicated bridge secret and do not weaken the existing SYNORA API-token checks.
+- Add rate limiting and more extensive automated tests before broad use.
 
 ## Rollout
-- Develop and test all code on `synora-bridge-dev`.
-- Do not change the production branch or deploy automatically during development.
-- Only merge after reviewing the workflow, Worker routes, and secret setup with the user.
+- All changes are isolated on `synora-bridge-dev`.
+- The production branch and deployed Worker are not changed by these commits.
+- Do not configure secrets or merge/deploy until the user has reviewed and approved the setup.
