@@ -2,3 +2,7 @@ name = "synora-web"
 main = "src/worker.js"
 compatibility_date = "2026-11-27"
 workers_dev = true
+
+[[kv_namespaces]]
+binding = "SYNORA_HISTORY"
+id = "54e3e8a19a4d4707bc47c4517f944349"
