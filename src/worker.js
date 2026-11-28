@@ -186,8 +186,9 @@ async function handle(request, env) {
     const messages = Array.isArray(result.messages) ? result.messages : [];
     const finalMessage = messages.find(item =>
       item.assistant_message &&
-      item.assistant_message.delivery_kind === "result" &&
-      typeof item.assistant_message.content === "string"
+      typeof item.assistant_message.content === "string" &&
+      item.assistant_message.content.trim() &&
+      !["opening", "progress"].includes(item.assistant_message.delivery_kind)
     );
     return json({
       ok: true,
