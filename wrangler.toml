@@ -12,3 +12,4 @@ binding = "SYNORA_HISTORY"
 id = "54e3e8a19a4d4707bc47c4517f944349"
 
 # Rebuild preview after configuring branch-specific runtime secrets.
+# Preview refresh marker: 2026-11-29; no runtime behavior changed.
