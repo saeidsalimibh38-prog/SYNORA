@@ -50,7 +50,15 @@ jobs:
           fi
           echo "SYNORA Worker HTTP status: $http_code"
           if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-            error_message="$(jq -r '.error.message // .error // .message // "No error message returned."' "$response_file" 2>/dev/null | head -c 1000)"
+            if ! error_message="$(jq -r '.error.message // .error // .message // empty' "$response_file" 2>/dev/null)"; then
+              error_message=""
+            fi
+            if [ -z "$error_message" ]; then
+              error_message="$(head -c 1000 "$response_file" | tr '\\n' ' ')"
+            fi
+            if [ -z "$error_message" ]; then
+              error_message="Worker returned an empty response body."
+            fi
             echo "SYNORA Worker error: $error_message" >&2
             rm -f "$response_file"
             exit 1
