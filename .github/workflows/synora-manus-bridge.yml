@@ -37,12 +37,30 @@ jobs:
             --arg body "$ISSUE_BODY" \
             --arg repository "$REPOSITORY" \
             '{issue_number:$issue_number,title:$title,body:$body,repository:$repository}')"
-          response="$(curl --fail-with-body --silent --show-error --max-time 45 \
+          response_file="$(mktemp)"
+          if ! http_code="$(curl --silent --show-error --max-time 45 \
+            -o "$response_file" -w "%{http_code}" \
             -X POST "$SYNORA_WORKER_URL/api/bridge/tasks" \
             -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \
             -H "Content-Type: application/json" \
-            --data-binary "$payload")"
-          echo "$response" | jq -e '.ok == true' >/dev/null
+            --data-binary "$payload")"; then
+            echo "SYNORA request failed before an HTTP response was received." >&2
+            rm -f "$response_file"
+            exit 1
+          fi
+          echo "SYNORA Worker HTTP status: $http_code"
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            error_message="$(jq -r '.error.message // .error // .message // "No error message returned."' "$response_file" 2>/dev/null | head -c 1000)"
+            echo "SYNORA Worker error: $error_message" >&2
+            rm -f "$response_file"
+            exit 1
+          fi
+          if ! jq -e '.ok == true' "$response_file" >/dev/null; then
+            echo "SYNORA returned an unexpected success response." >&2
+            rm -f "$response_file"
+            exit 1
+          fi
+          rm -f "$response_file"
 
       - name: Wait for Manus and publish its answer
         env:
