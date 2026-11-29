@@ -10,3 +10,5 @@ id = "54e3e8a19a4d4707bc47c4517f944349"
 [[previews.kv_namespaces]]
 binding = "SYNORA_HISTORY"
 id = "54e3e8a19a4d4707bc47c4517f944349"
+
+# Rebuild preview after configuring branch-specific runtime secrets.
