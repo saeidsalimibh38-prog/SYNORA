@@ -1,0 +1,73 @@
+name: Deploy SYNORA isolated Preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-isolated-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    if: github.ref == 'refs/heads/fix/mobile-history-list-visibility'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out Preview branch
+        uses: actions/checkout@v4
+
+      - name: Validate isolated Preview credentials
+        shell: bash
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          PREVIEW_KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+          PREVIEW_MANUS_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in CF_ACCOUNT_ID CF_API_TOKEN PREVIEW_KV_ID PREVIEW_API_TOKEN PREVIEW_MANUS_KEY BRIDGE_SECRET; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Preview deployment is safely blocked. Missing GitHub secrets: ${missing[*]}"
+            exit 1
+          fi
+          echo "All isolated Preview prerequisites are present."
+
+      - name: Create isolated Wrangler configuration
+        shell: bash
+        env:
+          PREVIEW_KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+        run: |
+          set -euo pipefail
+          cat > wrangler.preview.toml <<EOF
+          name = "synora-web-gh-preview"
+          main = "src/worker.js"
+          compatibility_date = "2026-11-27"
+          workers_dev = true
+
+          [[kv_namespaces]]
+          binding = "SYNORA_HISTORY"
+          id = "$PREVIEW_KV_ID"
+          EOF
+
+      - name: Deploy isolated Preview Worker
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --config wrangler.preview.toml
+          secrets: |
+            SYNORA_API_TOKEN
+            MANUS_API_KEY
+            BRIDGE_API_SECRET
+        env:
+          SYNORA_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+          MANUS_API_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
+          BRIDGE_API_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
