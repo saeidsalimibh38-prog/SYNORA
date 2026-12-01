@@ -258,7 +258,7 @@ async function recordManusUsage(env, path) {
     await stub.fetch("https://usage.internal/record", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "usage_record", endpoint, day: new Date().toISOString().slice(0, 10) })
+      body: JSON.stringify({ action: "usage_record", key: "usage-record", endpoint, day: new Date().toISOString().slice(0, 10) })
     });
   } catch {
     // Usage telemetry is best-effort and must not block a user request.
