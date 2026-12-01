@@ -1,12 +1,10 @@
-name = "synora-web"
+name = "synora-web-gh-preview"
 main = "src/worker.js"
 compatibility_date = "2026-11-27"
 workers_dev = true
 
-[[kv_namespaces]]
-binding = "SYNORA_HISTORY"
-id = "54e3e8a19a4d4707bc47c4517f944349"
-
-
-# Rebuild preview after configuring branch-specific runtime secrets.
-# Preview refresh marker: 2026-11-29; no runtime behavior changed.
+# Intentionally no KV namespace is declared here.
+# The isolated Preview deploy workflow generates wrangler.preview.toml
+# using the dedicated SYNORA_PREVIEW_KV_NAMESPACE_ID secret.
+# This makes a manual deploy from this branch fail closed instead of
+# accidentally binding the Production KV namespace.
