@@ -1008,7 +1008,7 @@ async function handleBridge(request, env, url) {
   const bridgeRate = await enforceRateLimit(
     env,
     "synora-bridge-global",
-    request.method === "POST" && url.pathname === "/api/bridge/tasks" ? 10 : 1
+    request.method === "POST" && (url.pathname === "/api/bridge/tasks" || /^\\/api\\/bridge\\/files\\/\\d+$/.test(url.pathname)) ? 10 : 1
   );
   if (bridgeRate) return bridgeRate;
   if (!env.SYNORA_HISTORY) {
@@ -1030,7 +1030,7 @@ async function handleBridge(request, env, url) {
       jpeg: "image/jpeg",
       webp: "image/webp"
     };
-    if (!filename || filename.includes("/") || filename.includes("\\\\") || !mimeTypes[extension]) {
+    if (!filename || filename.includes("/") || filename.includes("\\") || !mimeTypes[extension]) {
       return json({ ok: false, error: "Unsupported bridge filename or file type." }, 415);
     }
     const key = "bridge:attachment:v1:" + issueNumber;
@@ -1091,7 +1091,7 @@ async function handleBridge(request, env, url) {
         !body.startsWith("<!-- SYNORA_MANUS_REQUEST -->")) {
       return json({ ok: false, error: "This issue is not a valid SYNORA bridge request." }, 400);
     }
-    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).trim();
+    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").trim();
     if (!prompt || prompt.length > 30000) {
       return json({ ok: false, error: "The request must contain 1–30000 characters." }, 400);
     }
