@@ -63,11 +63,39 @@ jobs:
           apiToken: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --config wrangler.preview.toml
-          secrets: |
-            SYNORA_API_TOKEN
-            MANUS_API_KEY
-            BRIDGE_API_SECRET
+
+      - name: Install Wrangler for explicit Preview secret upload
+        run: npm install --no-save --no-audit --no-fund wrangler@4
+
+      - name: Upload secrets to the isolated Preview Worker only
+        shell: bash
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SYNORA_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
           MANUS_API_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
           BRIDGE_API_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          secrets_file="$(mktemp)"
+          trap 'rm -f "$secrets_file"' EXIT
+          printf 'SYNORA_API_TOKEN=%s\nMANUS_API_KEY=%s\nBRIDGE_API_SECRET=%s\n' \
+            "$SYNORA_API_TOKEN" "$MANUS_API_KEY" "$BRIDGE_API_SECRET" > "$secrets_file"
+          npx --no-install wrangler secret bulk "$secrets_file" --config wrangler.preview.toml
+
+      - name: Verify Preview runtime authentication
+        shell: bash
+        env:
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error --output /tmp/synora-preview-verify.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer $PREVIEW_API_TOKEN" \
+            https://synora-web-gh-preview.saeidsalimissb76.workers.dev/api/verify)"
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Preview runtime authentication check failed (HTTP $status)."
+            cat /tmp/synora-preview-verify.json
+            exit 1
+          fi
+          echo "Preview runtime authentication verified successfully."
