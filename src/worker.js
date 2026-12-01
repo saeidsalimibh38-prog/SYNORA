@@ -88,6 +88,7 @@ async function recordMonitoringEvent(env, request, response, startedAt, error = 
       ...(Number.isInteger(error?.upstreamStatus) ? { upstream_status: error.upstreamStatus } : {}),
       ...(Number.isInteger(error?.retryAttempts) ? { retry_attempts: error.retryAttempts } : {}),
       ...(typeof error?.upstreamMessage === "string" ? { upstream_message: error.upstreamMessage } : {}),
+      ...(typeof error?.model === "string" ? { model: error.model } : {}),
       ...(Array.isArray(error?.fallbackModelsTried) && error.fallbackModelsTried.length ? { fallback_models_tried: error.fallbackModelsTried.slice(0, 2) } : {}),
       duration_ms: Math.max(0, now - startedAt)
     };
@@ -425,7 +426,7 @@ async function callGemini(env, input, previousInteractionId = null, preferredMod
       error.model = model;
       error.fallbackModelsTried = fallbackModelsTried;
       const upstreamMessage = data?.error?.message;
-      if (typeof upstreamMessage === "string") error.upstreamMessage = upstreamMessage.replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 300);
+      if (typeof upstreamMessage === "string") error.upstreamMessage = upstreamMessage.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 300);
       error.retryable = response.status === 429 || response.status >= 500;
       throw error;
     }
