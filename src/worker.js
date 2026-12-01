@@ -14,7 +14,7 @@ function json(body, status = 200) {
 
 function authorized(request, expected) {
   const header = request.headers.get("authorization") || "";
-  const match = header.match(/^Bearer\s+(.+)$/i);
+  const match = header.match(/^Bearer\\s+(.+)$/i);
   if (!expected || !match) return false;
   const actual = match[1];
   if (actual.length !== expected.length) return false;
@@ -23,6 +23,33 @@ function authorized(request, expected) {
     mismatch |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
   }
   return mismatch === 0;
+}
+
+async function enforceRateLimit(env, key, delta = 1) {
+  const limiter = env.SYNORA_RATE_LIMITER;
+  if (!limiter || typeof limiter.limit !== "function") {
+    return json({ ok: false, error: "Rate limiting is not configured." }, 503);
+  }
+  try {
+    const result = await limiter.limit({ key, delta });
+    if (!result || result.success !== true) {
+      return new Response(JSON.stringify({
+        ok: false,
+        error: "تعداد درخواست‌ها بیش از حد مجاز است. یک دقیقه صبر کن و دوباره تلاش کن."
+      }), {
+        status: 429,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "retry-after": "60",
+          "x-content-type-options": "nosniff"
+        }
+      });
+    }
+    return null;
+  } catch {
+    return json({ ok: false, error: "Rate limiting is temporarily unavailable." }, 503);
+  }
 }
 
 async function normalizeHistoryItems(items) {
@@ -129,6 +156,12 @@ async function handleBridge(request, env, url) {
   if (!env.BRIDGE_API_SECRET || !authorized(request, env.BRIDGE_API_SECRET)) {
     return json({ ok: false, error: "Unauthorized" }, 401);
   }
+  const bridgeRate = await enforceRateLimit(
+    env,
+    "synora-bridge-global",
+    request.method === "POST" && url.pathname === "/api/bridge/tasks" ? 10 : 1
+  );
+  if (bridgeRate) return bridgeRate;
   if (!env.SYNORA_HISTORY) {
     return json({ ok: false, error: "Bridge storage is not configured." }, 503);
   }
@@ -241,6 +274,15 @@ async function handle(request, env) {
   if (!authorized(request, env.SYNORA_API_TOKEN)) {
     return json({ ok: false, error: "Unauthorized" }, 401);
   }
+  const expensiveApiRequest =
+    (request.method === "POST" && (
+      url.pathname === "/api/tasks" ||
+      url.pathname === "/api/tasks/continue" ||
+      (url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/messages"))
+    )) ||
+    (request.method === "GET" && url.pathname === "/api/bridge-inbox");
+  const apiRate = await enforceRateLimit(env, "synora-api-global", expensiveApiRequest ? 10 : 1);
+  if (apiRate) return apiRate;
 
   if (request.method === "GET" && url.pathname === "/api/verify") {
     return json({ ok: true, service: "SYNORA", authenticated: true });
