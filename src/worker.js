@@ -248,8 +248,21 @@ async function handle(request, env) {
 
   if (url.pathname === "/api/bridge-inbox" && request.method === "GET") {
     if (!env.SYNORA_HISTORY) return json({ ok: false, error: "Bridge storage is not configured." }, 503);
-    const listed = await env.SYNORA_HISTORY.list({ prefix: "bridge:issue:v1:", limit: 10 });
-    const records = await Promise.all((listed.keys || []).map(async entry => {
+    // KV list order is key-based, not chronological. Walk every page, then
+    // sort the saved records by created_at before selecting the newest inbox items.
+    const entries = [];
+    let cursor;
+    do {
+      const page = await env.SYNORA_HISTORY.list({
+        prefix: "bridge:issue:v1:",
+        limit: 1000,
+        ...(cursor ? { cursor } : {})
+      });
+      entries.push(...(page.keys || []));
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+
+    const savedRecords = await Promise.all(entries.map(async entry => {
       const raw = await env.SYNORA_HISTORY.get(entry.name);
       if (!raw) return null;
       let saved;
@@ -257,6 +270,14 @@ async function handle(request, env) {
       if (!saved || !TASK_ID.test(saved.task_id || "")) return null;
       const issueNumber = Number(saved.issue_number || entry.name.slice("bridge:issue:v1:".length));
       if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return null;
+      return { entry, saved, issueNumber };
+    }));
+    const newest = savedRecords
+      .filter(Boolean)
+      .sort((a, b) => (Number(b.saved.created_at) || 0) - (Number(a.saved.created_at) || 0))
+      .slice(0, 10);
+
+    const records = await Promise.all(newest.map(async ({ entry, saved, issueNumber }) => {
       try {
         const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "30" });
         const result = await manusRequest(env, "/v2/task.listMessages?" + query);
@@ -268,8 +289,7 @@ async function handle(request, env) {
         return { issue_number: issueNumber, task_id: saved.task_id, title: saved.title || "درخواست ChatGPT", request: saved.prompt || "", answer: null, error: "دریافت پاسخ از Manus ناموفق بود.", created_at: saved.created_at || null };
       }
     }));
-    records.sort((a, b) => (Number(b?.created_at) || 0) - (Number(a?.created_at) || 0));
-    return json({ ok: true, items: records.filter(Boolean) });
+    return json({ ok: true, items: records });
   }
 
   if (url.pathname === "/api/history" && request.method === "GET") {
