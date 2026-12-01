@@ -272,6 +272,65 @@ async function recordManusUsage(env, path) {
   }
 }
 
+// Provider registry: keep provider selection server-side and allowlisted.
+const PROVIDER_REGISTRY = Object.freeze({
+  manus: Object.freeze({
+    id: "manus",
+    label: "Manus",
+    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
+  })
+});
+
+function getProvider(providerId = "manus") {
+  return PROVIDER_REGISTRY[providerId] || null;
+}
+
+function providerNotAvailable(providerId) {
+  const error = new Error("The selected AI provider is not available.");
+  error.status = 400;
+  error.monitoringStage = "provider_selection";
+  error.monitoringCode = "PROVIDER_NOT_AVAILABLE";
+  error.retryable = false;
+  error.provider = providerId;
+  return error;
+}
+
+const manusProvider = Object.freeze({
+  ...PROVIDER_REGISTRY.manus,
+  isConfigured(env) {
+    return Boolean(env.MANUS_API_KEY);
+  },
+  createTask(env, requestBody) {
+    return manusRequest(env, "/v2/task.create", {
+      method: "POST",
+      body: JSON.stringify(requestBody)
+    });
+  },
+  sendMessage(env, requestBody) {
+    return manusRequest(env, "/v2/task.sendMessage", {
+      method: "POST",
+      body: JSON.stringify(requestBody)
+    });
+  },
+  listMessages(env, query) {
+    return manusRequest(env, "/v2/task.listMessages?" + query);
+  }
+});
+
+function resolveProvider(env, providerId = "manus") {
+  const definition = getProvider(providerId);
+  if (!definition || definition.id !== "manus") throw providerNotAvailable(providerId);
+  if (!manusProvider.isConfigured(env)) {
+    const error = new Error("The selected AI provider is not configured.");
+    error.status = 503;
+    error.monitoringStage = "configuration";
+    error.monitoringCode = "PROVIDER_NOT_CONFIGURED";
+    error.retryable = false;
+    throw error;
+  }
+  return manusProvider;
+}
+
 async function manusRequest(env, path, options = {}) {
   if (!env.MANUS_API_KEY) {
     const error = new Error("Manus is not configured on this Worker.");
@@ -925,7 +984,8 @@ async function handle(request, env) {
     };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.create", body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
-      const result = await manusRequest(env, "/v2/task.create", { method: "POST", body: JSON.stringify(requestBody) });
+      const provider = resolveProvider(env, "manus");
+      const result = await provider.createTask(env, requestBody);
       return json({ ok: true, provider: "manus", task_id: result.task_id, task_title: result.task_title, task_url: result.task_url }, 201);
     });
   }
@@ -946,7 +1006,8 @@ async function handle(request, env) {
       order: "desc",
       limit: "20"
     });
-    const result = await manusRequest(env, `/v2/task.listMessages?${query}`);
+    const provider = resolveProvider(env, "manus");
+    const result = await provider.listMessages(env, query);
     const messages = Array.isArray(result.messages) ? result.messages : [];
     const finalMessage = findFinalAssistantMessage(messages);
     const answer = finalMessage && typeof finalMessage.content === "string" && finalMessage.content.trim()
@@ -986,7 +1047,8 @@ async function handle(request, env) {
     const requestBody = { task_id: taskId, message: { content: input.message.trim() } };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.continue", body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
-      const result = await manusRequest(env, "/v2/task.sendMessage", { method: "POST", body: JSON.stringify(requestBody) });
+      const provider = resolveProvider(env, "manus");
+      const result = await provider.sendMessage(env, requestBody);
       return json({ ok: true, provider: "manus", task_id: result.task_id, status: result.status });
     });
   }
@@ -1008,7 +1070,8 @@ async function handle(request, env) {
       });
       const cursor = url.searchParams.get("cursor");
       if (cursor) query.set("cursor", cursor);
-      const result = await manusRequest(env, `/v2/task.listMessages?${query}`);
+      const provider = resolveProvider(env, "manus");
+      const result = await provider.listMessages(env, query);
       return json(result);
     }
 
@@ -1025,8 +1088,9 @@ async function handle(request, env) {
       const requestBody = { task_id: taskId, message: { content: input.message.trim() } };
       const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.sendMessage", body: requestBody }));
       return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
-        const result = await manusRequest(env, "/v2/task.sendMessage", { method: "POST", body: JSON.stringify(requestBody) });
-        return json({ ok: true, provider: "manus", task_id: result.task_id, status: result.status });
+        const provider = resolveProvider(env, "manus");
+        const result = await provider.sendMessage(env, requestBody);
+        return json({ ok: true, provider: provider.id, task_id: result.task_id, status: result.status });
       });
     }
   }
