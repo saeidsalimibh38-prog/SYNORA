@@ -14,3 +14,11 @@ namespace_id = "861203011245"
   [ratelimits.simple]
   limit = 120
   period = 60
+
+[[durable_objects.bindings]]
+name = "SYNORA_IDEMPOTENCY"
+class_name = "IdempotencyStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["IdempotencyStore"]
