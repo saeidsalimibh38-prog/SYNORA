@@ -1591,7 +1591,7 @@ async function handle(request, env) {
       const models = (Array.isArray(payload.data) ? payload.data : [])
         .filter(item => item && typeof item.id === "string" && item.id.endsWith(":free") && item.pricing && Number(item.pricing.prompt) === 0 && Number(item.pricing.completion) === 0)
         .map(item => ({ id: item.id, name: typeof item.name === "string" ? item.name : item.id, context_length: Number.isFinite(Number(item.context_length)) ? Number(item.context_length) : null, input_modalities: Array.isArray(item.architecture?.input_modalities) ? item.architecture.input_modalities.filter(value => typeof value === "string").slice(0, 8) : [] }))
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .sort((a, b) => Number(b.input_modalities.includes("image")) - Number(a.input_modalities.includes("image")) || a.name.localeCompare(b.name))
         .slice(0, 150);
       return json({ ok: true, models, count: models.length, source: "openrouter_free_catalog" });
     } catch {
