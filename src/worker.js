@@ -462,10 +462,11 @@ export class IdempotencyStore {
       const page = await this.ctx.storage.list({ prefix: "usage:", limit: 100 });
       const today = new Date().toISOString().slice(0, 10);
       const month = today.slice(0, 7);
-      const days = [...page.entries()].map(([key, value]) => value).filter(value => value && /^\\d{4}-\\d{2}-\\d{2}$/.test(value.day || "")).sort((a,b) => a.day.localeCompare(b.day)).slice(-30);
+      const allDays = [...page.entries()].map(([key, value]) => value).filter(value => value && /^\\d{4}-\\d{2}-\\d{2}$/.test(value.day || "")).sort((a,b) => a.day.localeCompare(b.day));
+      const days = allDays.slice(-30);
       const total30d = days.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
-      const totalMonth = days.filter(item => item.day.startsWith(month)).reduce((sum, item) => sum + (Number(item.total) || 0), 0);
-      const todayItem = days.find(item => item.day === today);
+      const totalMonth = allDays.filter(item => item.day.startsWith(month)).reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+      const todayItem = allDays.find(item => item.day === today);
       return json({ ok: true, timezone: "UTC", today, today_total: Number(todayItem && todayItem.total) || 0, month_total: totalMonth, last_30_days_total: total30d, days });
     }
     const storageKey = "request:" + input.key;
