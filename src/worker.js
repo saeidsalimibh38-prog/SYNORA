@@ -333,6 +333,8 @@ function geminiTaskKey(taskId) {
   return "gemini:task:v1:" + taskId;
 }
 
+const GEMINI_TASK_TTL_SECONDS = 60 * 60 * 24 * 7;
+
 async function recordGeminiSuccessEvent(env, route, result) {
   try {
     if (!env.SYNORA_HISTORY) return;
@@ -551,7 +553,7 @@ const geminiProvider = Object.freeze({
       model: result.model,
       created_at: Date.now(),
       updated_at: Date.now()
-    }), { expirationTtl: 60 * 60 * 24 });
+    }), { expirationTtl: GEMINI_TASK_TTL_SECONDS });
     await recordGeminiSuccessEvent(env, "gemini_task_create", result);
     return { task_id: taskId, task_title: requestBody.title || "Google Gemini" };
   },
@@ -565,7 +567,7 @@ const geminiProvider = Object.freeze({
       answer: result.answer,
       model: result.model,
       updated_at: Date.now()
-    }), { expirationTtl: 60 * 60 * 24 });
+    }), { expirationTtl: GEMINI_TASK_TTL_SECONDS });
     await env.SYNORA_HISTORY.delete("task:result:v1:" + taskId);
     await recordGeminiSuccessEvent(env, "gemini_task_continue", result);
     return { task_id: taskId, status: "completed" };
