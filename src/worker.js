@@ -1632,11 +1632,6 @@ async function handle(request, env) {
       return json({ ok: false, error: "Invalid task ID." }, 400);
     }
     const provider = await resolveTaskProvider(env, taskId);
-    const resultCacheKey = "task:result:v1:" + taskId;
-    const cachedAnswer = await env.SYNORA_HISTORY.get(resultCacheKey);
-    if (cachedAnswer) {
-      return json({ ok: true, answer: cachedAnswer, cached: true, diagnostics: { cached: true } });
-    }
     const query = new URLSearchParams({
       task_id: taskId,
       order: "desc",
@@ -1648,9 +1643,6 @@ async function handle(request, env) {
     const answer = finalMessage && typeof finalMessage.content === "string" && finalMessage.content.trim()
       ? finalMessage.content
       : null;
-    if (answer) {
-      await env.SYNORA_HISTORY.put(resultCacheKey, answer, { expirationTtl: 60 * 60 * 24 * 7 });
-    }
     const assistantCount = messages.filter(item => item && item.assistant_message).length;
     return json({
       ok: true,
@@ -1687,6 +1679,7 @@ async function handle(request, env) {
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.continue", provider_id: provider.id, body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
       const result = await provider.sendMessage(env, requestBody);
+      if (env.SYNORA_HISTORY) await env.SYNORA_HISTORY.delete("task:result:v1:" + taskId);
       return json({ ok: true, provider: provider.id, task_id: result.task_id, status: result.status });
     });
   }
@@ -1731,6 +1724,7 @@ async function handle(request, env) {
       const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.sendMessage", provider_id: provider.id, body: requestBody }));
       return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
         const result = await provider.sendMessage(env, requestBody);
+        if (env.SYNORA_HISTORY) await env.SYNORA_HISTORY.delete("task:result:v1:" + taskId);
         return json({ ok: true, provider: provider.id, task_id: result.task_id, status: result.status });
       });
     }
