@@ -847,6 +847,13 @@ async function handle(request, env) {
       if (typeof saved.answer === "string" && saved.answer.trim()) {
         return { ...base, answer: saved.answer, cached: true };
       }
+      // Throttle repeated inbox reads for tasks that do not have a final answer yet.
+      // This prevents page reloads/manual refreshes from repeatedly consuming Manus API calls.
+      const pollCacheKey = "bridge:poll:v1:" + saved.task_id;
+      const recentPoll = await env.SYNORA_HISTORY.get(pollCacheKey);
+      if (recentPoll) {
+        return { ...base, answer: null, cached: true, polling_deferred: true };
+      }
       try {
         const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "30" });
         const result = await manusRequest(env, "/v2/task.listMessages?" + query);
@@ -860,9 +867,13 @@ async function handle(request, env) {
           saved.answer = answer;
           saved.answer_cached_at = Date.now();
           await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+          await env.SYNORA_HISTORY.delete(pollCacheKey);
+        } else {
+          await env.SYNORA_HISTORY.put(pollCacheKey, "pending", { expirationTtl: 60 });
         }
         return { ...base, request: saved.prompt || (userMessage ? userMessage.user_message.content : ""), answer, cached: Boolean(answer) };
       } catch (error) {
+        await env.SYNORA_HISTORY.put(pollCacheKey, "pending", { expirationTtl: 60 });
         return { ...base, answer: null, error: "دریافت پاسخ از Manus ناموفق بود." };
       }
     }));
