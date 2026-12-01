@@ -378,16 +378,27 @@ async function callGemini(env, input, previousInteractionId = null) {
     error.retryable = response.status === 429 || response.status >= 500;
     throw error;
   }
-  const answer = typeof data.output_text === "string" ? data.output_text.trim() : "";
-  if (!answer || typeof data.id !== "string" || !data.id) {
-    const error = new Error("Google Gemini returned an incomplete response.");
+  // The REST API returns model output in steps[].content[].text.
+  // output_text is an SDK convenience property, not the canonical REST shape.
+  const interaction = data && typeof data.interaction === "object" ? data.interaction : data;
+  const outputSteps = Array.isArray(interaction?.steps) ? interaction.steps : [];
+  const stepText = outputSteps
+    .filter(step => step && step.type === "model_output" && Array.isArray(step.content))
+    .flatMap(step => step.content)
+    .filter(part => part && part.type === "text" && typeof part.text === "string")
+    .map(part => part.text)
+    .join("");
+  const answer = (typeof interaction?.output_text === "string" ? interaction.output_text : stepText).trim();
+  if (!answer || typeof interaction?.id !== "string" || !interaction.id ||
+      (interaction.status && interaction.status !== "completed")) {
+    const error = new Error("Google Gemini returned an incomplete or unfinished response.");
     error.status = 502;
     error.monitoringStage = "gemini_response";
     error.monitoringCode = "GEMINI_INVALID_RESPONSE";
     error.retryable = true;
     throw error;
   }
-  return { interaction_id: data.id, answer, model };
+  return { interaction_id: interaction.id, answer, model };
 }
 
 async function readGeminiTask(env, taskId) {
@@ -444,7 +455,7 @@ const geminiProvider = Object.freeze({
       model: result.model,
       created_at: Date.now(),
       updated_at: Date.now()
-    }), { expirationTtl: 60 * 60 * 24 * 30 });
+    }), { expirationTtl: 60 * 60 * 24 });
     return { task_id: taskId, task_title: requestBody.title || "Google Gemini" };
   },
   async sendMessage(env, requestBody) {
@@ -457,7 +468,7 @@ const geminiProvider = Object.freeze({
       answer: result.answer,
       model: result.model,
       updated_at: Date.now()
-    }), { expirationTtl: 60 * 60 * 24 * 30 });
+    }), { expirationTtl: 60 * 60 * 24 });
     await env.SYNORA_HISTORY.delete("task:result:v1:" + taskId);
     return { task_id: taskId, status: "completed" };
   },
