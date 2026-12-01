@@ -252,6 +252,59 @@ async function handleBridge(request, env, url) {
   return json({ ok: false, error: "Bridge route not found." }, 404);
 }
 
+export class IdempotencyStore {
+  constructor(ctx) { this.ctx = ctx; }
+  async fetch(request) {
+    if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
+    const input = await request.json().catch(() => null);
+    if (!input || typeof input.key !== "string" || !input.key || input.key.length > 200) return json({ ok: false, error: "A valid idempotency key is required." }, 400);
+    const storageKey = "request:" + input.key;
+    if (input.action === "reserve") {
+      if (typeof input.fingerprint !== "string" || !input.fingerprint) return json({ ok: false, error: "A request fingerprint is required." }, 400);
+      return this.ctx.storage.transaction(async txn => {
+        const existing = await txn.get(storageKey);
+        if (existing) {
+          if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "This idempotency key was already used for a different request." }, 409);
+          if (existing.state === "completed") return json({ ok: true, replayed: true, response: existing.response, status: existing.status || 200 });
+          return json({ ok: false, error: "This request is already being processed or its outcome is uncertain. It was not sent again." }, 409);
+        }
+        await txn.put(storageKey, { fingerprint: input.fingerprint, state: "pending", created_at: Date.now() });
+        return json({ ok: true, owner: true });
+      });
+    }
+    if (input.action === "complete") {
+      const existing = await this.ctx.storage.get(storageKey);
+      if (!existing) return json({ ok: false, error: "Idempotency reservation not found." }, 404);
+      if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "Request fingerprint mismatch." }, 409);
+      await this.ctx.storage.put(storageKey, { ...existing, state: "completed", response: input.response, status: Number.isInteger(input.status) ? input.status : 200, completed_at: Date.now() });
+      return json({ ok: true, saved: true });
+    }
+    return json({ ok: false, error: "Unknown idempotency action." }, 400);
+  }
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function runIdempotent(env, key, fingerprint, operation) {
+  const namespace = env.SYNORA_IDEMPOTENCY;
+  if (!namespace || typeof namespace.idFromName !== "function") return json({ ok: false, error: "Idempotency protection is not configured." }, 503);
+  if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{16,200}$/.test(key)) return json({ ok: false, error: "A valid Idempotency-Key is required." }, 400);
+  const stub = namespace.get(namespace.idFromName(key));
+  const reservation = await stub.fetch("https://idempotency.internal/reserve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reserve", key, fingerprint }) });
+  const state = await reservation.json();
+  if (!reservation.ok) return json(state, reservation.status);
+  if (state.replayed) return json(state.response, state.status);
+  if (!state.owner) return json({ ok: false, error: state.error || "Request is already in progress." }, 409);
+  const result = await operation();
+  const responseBody = await result.clone().json().catch(() => ({}));
+  const saved = await stub.fetch("https://idempotency.internal/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "complete", key, fingerprint, response: responseBody, status: result.status }) });
+  if (!saved.ok) return json({ ok: false, error: "Operation completed but replay protection could not save its result. Do not retry with a new key." }, 503);
+  return result;
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
 
@@ -385,25 +438,17 @@ async function handle(request, env) {
       return json({ ok: false, error: "Message is too long." }, 400);
     }
 
-    const result = await manusRequest(env, "/v2/task.create", {
-      method: "POST",
-      body: JSON.stringify({
-        message: { content: input.message.trim() },
-        ...(typeof input.title === "string" && input.title.trim()
-          ? { title: input.title.trim().slice(0, 200) } : {}),
-        ...(typeof input.project_id === "string" && input.project_id.trim()
-          ? { project_id: input.project_id.trim() } : {}),
-        share_visibility: "private"
-      })
+    const requestBody = {
+      message: { content: input.message.trim() },
+      ...(typeof input.title === "string" && input.title.trim() ? { title: input.title.trim().slice(0, 200) } : {}),
+      ...(typeof input.project_id === "string" && input.project_id.trim() ? { project_id: input.project_id.trim() } : {}),
+      share_visibility: "private"
+    };
+    const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.create", body: requestBody }));
+    return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
+      const result = await manusRequest(env, "/v2/task.create", { method: "POST", body: JSON.stringify(requestBody) });
+      return json({ ok: true, provider: "manus", task_id: result.task_id, task_title: result.task_title, task_url: result.task_url }, 201);
     });
-
-    return json({
-      ok: true,
-      provider: "manus",
-      task_id: result.task_id,
-      task_title: result.task_title,
-      task_url: result.task_url
-    }, 201);
   }
 
   const resultMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/result$/);
@@ -447,18 +492,11 @@ async function handle(request, env) {
     if (input.message.length > 30000) {
       return json({ ok: false, error: "Message is too long." }, 400);
     }
-    const result = await manusRequest(env, "/v2/task.sendMessage", {
-      method: "POST",
-      body: JSON.stringify({
-        task_id: taskId,
-        message: { content: input.message.trim() }
-      })
-    });
-    return json({
-      ok: true,
-      provider: "manus",
-      task_id: result.task_id,
-      status: result.status
+    const requestBody = { task_id: taskId, message: { content: input.message.trim() } };
+    const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.continue", body: requestBody }));
+    return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
+      const result = await manusRequest(env, "/v2/task.sendMessage", { method: "POST", body: JSON.stringify(requestBody) });
+      return json({ ok: true, provider: "manus", task_id: result.task_id, status: result.status });
     });
   }
 
@@ -493,18 +531,11 @@ async function handle(request, env) {
       if (input.message.length > 30000) {
         return json({ ok: false, error: "Message is too long." }, 400);
       }
-      const result = await manusRequest(env, "/v2/task.sendMessage", {
-        method: "POST",
-        body: JSON.stringify({
-          task_id: taskId,
-          message: { content: input.message.trim() }
-        })
-      });
-      return json({
-        ok: true,
-        provider: "manus",
-        task_id: result.task_id,
-        status: result.status
+      const requestBody = { task_id: taskId, message: { content: input.message.trim() } };
+      const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.sendMessage", body: requestBody }));
+      return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
+        const result = await manusRequest(env, "/v2/task.sendMessage", { method: "POST", body: JSON.stringify(requestBody) });
+        return json({ ok: true, provider: "manus", task_id: result.task_id, status: result.status });
       });
     }
   }
