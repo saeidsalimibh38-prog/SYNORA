@@ -19,7 +19,7 @@ jobs:
     steps:
       - name: Create Manus task through SYNORA
         env:
-          SYNORA_WORKER_URL: ${{ secrets.SYNORA_WORKER_URL }}
+          SYNORA_WORKER_URL: https://synora-web.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
@@ -74,7 +74,7 @@ jobs:
 
       - name: Wait for Manus and publish its answer
         env:
-          SYNORA_WORKER_URL: ${{ secrets.SYNORA_WORKER_URL }}
+          SYNORA_WORKER_URL: https://synora-web.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           GH_TOKEN: ${{ github.token }}
