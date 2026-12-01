@@ -1028,7 +1028,8 @@ async function handleBridge(request, env, url) {
       png: "image/png",
       jpg: "image/jpeg",
       jpeg: "image/jpeg",
-      webp: "image/webp"
+      webp: "image/webp",
+      zip: "application/zip"
     };
     if (!filename || filename.includes("/") || filename.includes("\\") || !mimeTypes[extension]) {
       return json({ ok: false, error: "Unsupported bridge filename or file type." }, 415);
@@ -1091,7 +1092,7 @@ async function handleBridge(request, env, url) {
         !body.startsWith("<!-- SYNORA_MANUS_REQUEST -->")) {
       return json({ ok: false, error: "This issue is not a valid SYNORA bridge request." }, 400);
     }
-    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").trim();
+    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").replace("<!-- SYNORA_MANUS_PDF_TEST -->", "").replace("<!-- SYNORA_MANUS_ZIP_TEST -->", "").trim();
     if (!prompt || prompt.length > 30000) {
       return json({ ok: false, error: "The request must contain 1–30000 characters." }, 400);
     }
@@ -1109,7 +1110,7 @@ async function handleBridge(request, env, url) {
         }
       } catch {}
     }
-    const fileTestRequested = body.includes("<!-- SYNORA_MANUS_FILE_TEST -->");
+    const fileTestRequested = body.includes("<!-- SYNORA_MANUS_FILE_TEST -->") || body.includes("<!-- SYNORA_MANUS_PDF_TEST -->") || body.includes("<!-- SYNORA_MANUS_ZIP_TEST -->");
     if (fileTestRequested && !bridgeAttachment) {
       return json({ ok: false, error: "The requested bridge test file has not been uploaded." }, 409);
     }
@@ -1329,7 +1330,7 @@ async function runIdempotent(env, key, fingerprint, operation) {
 function normalizeAttachments(value) {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.length > 4) return null;
-  const allowed = new Set(["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp"]);
+  const allowed = new Set(["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp", "zip"]);
   const result = [];
   for (const item of value) {
     if (!item || typeof item.file_id !== "string" || !/^[A-Za-z0-9_-]{8,200}$/.test(item.file_id)) return null;
