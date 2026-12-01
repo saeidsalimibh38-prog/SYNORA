@@ -348,7 +348,7 @@ function geminiModelConfig(env) {
   const configuredFallbacks = typeof env.GEMINI_FALLBACK_MODELS === "string"
     ? env.GEMINI_FALLBACK_MODELS.split(/[;,]/).map(value => value.trim()).filter(validModel)
     : [];
-  const fallbackModels = [...new Set(configuredFallbacks.length ? configuredFallbacks : ["gemini-2.5-flash"])]
+  const fallbackModels = [...new Set(configuredFallbacks.length ? configuredFallbacks : ["gemini-3.5-flash-lite"])]
     .filter(model => model !== primary)
     .slice(0, 2);
   return { primary, fallbackModels };
