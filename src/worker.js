@@ -88,6 +88,7 @@ async function recordMonitoringEvent(env, request, response, startedAt, error = 
       ...(Number.isInteger(error?.upstreamStatus) ? { upstream_status: error.upstreamStatus } : {}),
       ...(Number.isInteger(error?.retryAttempts) ? { retry_attempts: error.retryAttempts } : {}),
       ...(typeof error?.upstreamMessage === "string" ? { upstream_message: error.upstreamMessage } : {}),
+      ...(Array.isArray(error?.fallbackModelsTried) && error.fallbackModelsTried.length ? { fallback_models_tried: error.fallbackModelsTried.slice(0, 2) } : {}),
       duration_ms: Math.max(0, now - startedAt)
     };
     const key = "monitor:event:v1:" + String(now).padStart(13, "0") + ":" + event.request_id;
@@ -340,79 +341,127 @@ function geminiConfigurationError() {
   return error;
 }
 
-async function callGemini(env, input, previousInteractionId = null) {
+function geminiModelConfig(env) {
+  const validModel = value => typeof value === "string" && /^[A-Za-z0-9._-]{2,80}$/.test(value);
+  const primary = validModel(env.GEMINI_MODEL) ? env.GEMINI_MODEL.trim() : "gemini-3.8-flash";
+  const configuredFallbacks = typeof env.GEMINI_FALLBACK_MODELS === "string"
+    ? env.GEMINI_FALLBACK_MODELS.split(/[;,]/).map(value => value.trim()).filter(validModel)
+    : [];
+  const fallbackModels = [...new Set(configuredFallbacks.length ? configuredFallbacks : ["gemini-3.7-flash"])]
+    .filter(model => model !== primary)
+    .slice(0, 2);
+  return { primary, fallbackModels };
+}
+
+async function callGemini(env, input, previousInteractionId = null, preferredModel = null) {
   if (!env.GEMINI_API_KEY) throw geminiConfigurationError();
-  const model = typeof env.GEMINI_MODEL === "string" && /^[A-Za-z0-9._-]{2,80}$/.test(env.GEMINI_MODEL)
-    ? env.GEMINI_MODEL
-    : "gemini-4-hydrogen";
-  let response;
-  let data = {};
+  const configured = geminiModelConfig(env);
+  const primaryModel = preferredModel && /^[A-Za-z0-9._-]{2,80}$/.test(preferredModel)
+    ? preferredModel
+    : configured.primary;
+  // A previous_interaction_id belongs to the model that created it. Never
+  // switch models mid-thread; fallback is only safe for a new interaction.
+  const modelCandidates = previousInteractionId ? [primaryModel] : [primaryModel, ...configured.fallbackModels];
   let retryAttempts = 0;
-  for (let attempt = 0; attempt <= 2; attempt++) {
-    try {
-      response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-        method: "POST",
-        headers: {
-          "x-goog-api-key": env.GEMINI_API_KEY,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({
-          model,
-          input,
-          ...(previousInteractionId ? { previous_interaction_id: previousInteractionId } : {})
-        }),
-        signal: AbortSignal.timeout(60000)
-      });
-    } catch (cause) {
-      const error = new Error(cause?.name === "TimeoutError" ? "Google Gemini request timed out." : "Could not connect to Google Gemini.");
-      error.status = 502;
-      error.monitoringStage = "gemini_network";
-      error.monitoringCode = cause?.name === "TimeoutError" ? "GEMINI_TIMEOUT" : "GEMINI_NETWORK_ERROR";
-      error.retryable = true;
+  const fallbackModelsTried = [];
+
+  for (let modelIndex = 0; modelIndex < modelCandidates.length; modelIndex++) {
+    const model = modelCandidates[modelIndex];
+    const isFallback = modelIndex > 0;
+    let response;
+    let data = {};
+    const maxRetries = isFallback ? 0 : 2;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": env.GEMINI_API_KEY,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            model,
+            input,
+            ...(previousInteractionId ? { previous_interaction_id: previousInteractionId } : {})
+          }),
+          signal: AbortSignal.timeout(60000)
+        });
+      } catch (cause) {
+        const error = new Error(cause?.name === "TimeoutError" ? "Google Gemini request timed out." : "Could not connect to Google Gemini.");
+        error.status = 502;
+        error.monitoringStage = "gemini_network";
+        error.monitoringCode = cause?.name === "TimeoutError" ? "GEMINI_TIMEOUT" : "GEMINI_NETWORK_ERROR";
+        error.retryable = true;
+        error.model = model;
+        error.retryAttempts = retryAttempts;
+        error.fallbackModelsTried = fallbackModelsTried;
+        throw error;
+      }
+
+      if (response.status !== 503 || attempt === maxRetries) break;
+      retryAttempts++;
+      const retryAfter = Number(response.headers.get("retry-after"));
+      const delay = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(5000, retryAfter * 1000)
+        : (1000 * (2 ** attempt)) + Math.floor(Math.random() * 400);
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+
+    data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 503 && !previousInteractionId && modelIndex < modelCandidates.length - 1) {
+        fallbackModelsTried.push(model);
+        continue;
+      }
+      const error = new Error(response.status === 429
+        ? "Google Gemini is rate-limiting requests. Please try again later."
+        : "Google Gemini returned an upstream error (HTTP " + response.status + ").");
+      error.status = response.status === 429 ? 429 : 502;
+      error.monitoringStage = "gemini_api";
+      error.monitoringCode = response.status === 429 ? "GEMINI_RATE_LIMITED" : "GEMINI_HTTP_ERROR";
+      error.upstreamStatus = response.status;
+      error.retryAttempts = retryAttempts;
+      error.model = model;
+      error.fallbackModelsTried = fallbackModelsTried;
+      const upstreamMessage = data?.error?.message;
+      if (typeof upstreamMessage === "string") error.upstreamMessage = upstreamMessage.replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 300);
+      error.retryable = response.status === 429 || response.status >= 500;
       throw error;
     }
-    if (response.status !== 503 || attempt === 2) break;
-    retryAttempts++;
-    const retryAfter = Number(response.headers.get("retry-after"));
-    const delay = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(5000, retryAfter * 1000)
-      : (1000 * (2 ** attempt)) + Math.floor(Math.random() * 400);
-    await new Promise(resolve => setTimeout(resolve, delay));
+
+    const interaction = data && typeof data.interaction === "object" ? data.interaction : data;
+    const outputSteps = Array.isArray(interaction?.steps) ? interaction.steps : [];
+    const stepText = outputSteps
+      .filter(step => step && step.type === "model_output" && Array.isArray(step.content))
+      .flatMap(step => step.content)
+      .filter(part => part && part.type === "text" && typeof part.text === "string")
+      .map(part => part.text)
+      .join("");
+    const answer = (typeof interaction?.output_text === "string" ? interaction.output_text : stepText).trim();
+    if (!answer || typeof interaction?.id !== "string" || !interaction.id ||
+        (interaction.status && interaction.status !== "completed")) {
+      const error = new Error("Google Gemini returned an incomplete or unfinished response.");
+      error.status = 502;
+      error.monitoringStage = "gemini_response";
+      error.monitoringCode = "GEMINI_INVALID_RESPONSE";
+      error.retryable = true;
+      error.model = model;
+      error.retryAttempts = retryAttempts;
+      error.fallbackModelsTried = fallbackModelsTried;
+      throw error;
+    }
+    return { interaction_id: interaction.id, answer, model, retryAttempts, fallbackModelsTried };
   }
-  data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(response.status === 429
-      ? "Google Gemini is rate-limiting requests. Please try again later."
-      : "Google Gemini returned an upstream error (HTTP " + response.status + ").");
-    error.status = response.status === 429 ? 429 : 502;
-    error.monitoringStage = "gemini_api";
-    error.monitoringCode = response.status === 429 ? "GEMINI_RATE_LIMITED" : "GEMINI_HTTP_ERROR";
-    error.upstreamStatus = response.status;
-    error.retryAttempts = retryAttempts;
-    const upstreamMessage = data?.error?.message;
-    if (typeof upstreamMessage === "string") error.upstreamMessage = upstreamMessage.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 300);
-    error.retryable = response.status === 429 || response.status >= 500;
-    throw error;
-  }
-  const interaction = data && typeof data.interaction === "object" ? data.interaction : data;
-  const outputSteps = Array.isArray(interaction?.steps) ? interaction.steps : [];
-  const stepText = outputSteps
-    .filter(step => step && step.type === "model_output" && Array.isArray(step.content))
-    .flatMap(step => step.content)
-    .filter(part => part && part.type === "text" && typeof part.text === "string")
-    .map(part => part.text)
-    .join("");
-  const answer = (typeof interaction?.output_text === "string" ? interaction.output_text : stepText).trim();
-  if (!answer || typeof interaction?.id !== "string" || !interaction.id ||
-      (interaction.status && interaction.status !== "completed")) {
-    const error = new Error("Google Gemini returned an incomplete or unfinished response.");
-    error.status = 502;
-    error.monitoringStage = "gemini_response";
-    error.monitoringCode = "GEMINI_INVALID_RESPONSE";
-    error.retryable = true;
-    throw error;
-  }
-  return { interaction_id: interaction.id, answer, model };
+
+  const error = new Error("Google Gemini models are temporarily unavailable.");
+  error.status = 502;
+  error.monitoringStage = "gemini_api";
+  error.monitoringCode = "GEMINI_MODELS_UNAVAILABLE";
+  error.retryable = true;
+  error.retryAttempts = retryAttempts;
+  error.fallbackModelsTried = fallbackModelsTried;
+  throw error;
 }
 async function readGeminiTask(env, taskId) {
   if (!env.SYNORA_HISTORY) {
@@ -474,7 +523,7 @@ const geminiProvider = Object.freeze({
   async sendMessage(env, requestBody) {
     const taskId = requestBody.task_id;
     const previous = await readGeminiTask(env, taskId);
-    const result = await callGemini(env, requestBody.message.content, previous.interaction_id);
+    const result = await callGemini(env, requestBody.message.content, previous.interaction_id, previous.model);
     await env.SYNORA_HISTORY.put(geminiTaskKey(taskId), JSON.stringify({
       ...previous,
       interaction_id: result.interaction_id,
