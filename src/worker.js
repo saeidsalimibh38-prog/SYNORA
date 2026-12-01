@@ -622,7 +622,7 @@ async function callClaude(env, messages) {
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const upstreamMessage = typeof data?.error?.message === "string" ? data.error.message.replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 300) : "";
+    const upstreamMessage = typeof data?.error?.message === "string" ? data.error.message.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 300) : "";
     const error = new Error(response.status === 429 ? "Anthropic Claude is rate-limiting requests. Please try again later." : "Anthropic Claude returned an upstream error (HTTP " + response.status + ").");
     error.status = response.status === 429 ? 429 : 502; error.monitoringStage = "claude_api";
     error.monitoringCode = response.status === 429 ? "CLAUDE_RATE_LIMITED" : "CLAUDE_HTTP_ERROR";
@@ -664,6 +664,11 @@ const claudeProvider = Object.freeze({
   ...PROVIDER_REGISTRY.claude,
   isConfigured(env) { return Boolean(env.CLAUDE_API_KEY); },
   async createTask(env, requestBody) {
+    if (!env.SYNORA_HISTORY) {
+      const error = new Error("Claude conversation storage is not configured.");
+      error.status = 503; error.monitoringStage = "provider_storage"; error.monitoringCode = "CLAUDE_STORAGE_UNAVAILABLE"; error.retryable = true;
+      throw error;
+    }
     const result = await callClaude(env, [{ role: "user", content: requestBody.message.content }]);
     const taskId = crypto.randomUUID().replace(/-/g, "").slice(0, 22);
     const now = Date.now();
@@ -678,8 +683,11 @@ const claudeProvider = Object.freeze({
     const taskId = requestBody.task_id;
     const previous = await readClaudeTask(env, taskId);
     const messages = [...previous.messages, { role: "user", content: requestBody.message.content }];
-    const result = await callClaude(env, messages.slice(-80));
+    const boundedMessages = messages.slice(-80);
+    while (boundedMessages.length && boundedMessages[0].role !== "user") boundedMessages.shift();
+    const result = await callClaude(env, boundedMessages);
     const updatedMessages = [...messages, { role: "assistant", content: result.answer }].slice(-80);
+    while (updatedMessages.length && updatedMessages[0].role !== "user") updatedMessages.shift();
     await env.SYNORA_HISTORY.put(claudeTaskKey(taskId), JSON.stringify({
       ...previous, messages: updatedMessages, answer: result.answer, model: result.model, updated_at: Date.now()
     }), { expirationTtl: CLAUDE_TASK_TTL_SECONDS });
