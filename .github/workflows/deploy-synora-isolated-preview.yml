@@ -90,12 +90,17 @@ jobs:
           PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
         run: |
           set -euo pipefail
-          status="$(curl --silent --show-error --output /tmp/synora-preview-verify.json --write-out '%{http_code}' \
-            --header "Authorization: Bearer $PREVIEW_API_TOKEN" \
-            https://synora-web-gh-preview.saeidsalimissb76.workers.dev/api/verify)"
-          if [[ "$status" != "200" ]]; then
-            echo "::error::Preview runtime authentication check failed (HTTP $status)."
-            cat /tmp/synora-preview-verify.json
-            exit 1
-          fi
-          echo "Preview runtime authentication verified successfully."
+          url="https://synora-web-gh-preview.saeidsalimissb76.workers.dev/api/verify"
+          for attempt in {1..10}; do
+            status="$(curl --silent --show-error --output /tmp/synora-preview-verify.json --write-out '%{http_code}' \
+              --header "Authorization: Bearer $PREVIEW_API_TOKEN" "$url")"
+            if [[ "$status" == "200" ]]; then
+              echo "Preview runtime authentication verified successfully on attempt $attempt."
+              exit 0
+            fi
+            echo "Preview authentication check attempt $attempt/10 returned HTTP $status."
+            if [[ "$attempt" -lt 10 ]]; then sleep 5; fi
+          done
+          echo "::error::Preview runtime authentication check failed after 10 attempts (last HTTP $status)."
+          cat /tmp/synora-preview-verify.json
+          exit 1
