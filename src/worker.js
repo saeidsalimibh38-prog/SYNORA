@@ -365,24 +365,21 @@ const LEGACY_VERIFIED_RELEASES = [
     title: "مرحلهٔ ۴۳ · تشخیص جزئی‌تر خطاها",
     summary: "ثبت امن خطاهای اعتبارسنجی، خطاهای قابل تلاش مجدد و مرحلهٔ بروز خطا.",
     commit: "ee82f824",
-    version_id: "93d1c8ad-6d11-41ca-89df-89a692fd60ba",
-    timestamp: "2026-12-01T13:00:00Z"
+    version_id: "93d1c8ad-6d11-41ca-89df-89a692fd60ba"
   },
   {
     date: "2026-12-01",
     title: "تفکیک آمار مصرف Manus",
     summary: "نمایش شمار درخواست‌ها بر اساس ساخت کار، ارسال پیام و دریافت پاسخ.",
     commit: "505ea544",
-    version_id: "4ce787ff-c20e-44c5-a6a0-f501cff3411f",
-    timestamp: "2026-12-01T12:00:00Z"
+    version_id: "4ce787ff-c20e-44c5-a6a0-f501cff3411f"
   },
   {
     date: "2026-12-01",
     title: "ثبت آمار مصرف Manus",
     summary: "شمارش تلاش‌های خروجی به Manus بدون ذخیرهٔ متن پیام‌ها یا پاسخ‌ها.",
     commit: null,
-    version_id: "de7df3f3-dcd6-4fab-b692-2a93502eed0c",
-    timestamp: "2026-12-01T11:00:00Z"
+    version_id: "de7df3f3-dcd6-4fab-b692-2a93502eed0c"
   }
 ];
 
