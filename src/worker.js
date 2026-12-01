@@ -14,7 +14,7 @@ function json(body, status = 200) {
 
 function authorized(request, expected) {
   const header = request.headers.get("authorization") || "";
-  const match = header.match(/^Bearer\\s+(.+)$/i);
+  const match = header.match(/^Bearer\s+(.+)$/i);
   if (!expected || !match) return false;
   const actual = match[1];
   if (actual.length !== expected.length) return false;
