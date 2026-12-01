@@ -220,6 +220,7 @@ async function normalizeHistoryItems(items) {
       ? {
           key: item.pendingRequest.key,
           message: item.pendingRequest.message,
+          provider_id: typeof item.pendingRequest.provider_id === "string" && getProvider(item.pendingRequest.provider_id) ? item.pendingRequest.provider_id : "manus",
           operation: item.pendingRequest.operation,
           task_id: typeof item.pendingRequest.task_id === "string" && TASK_ID.test(item.pendingRequest.task_id) ? item.pendingRequest.task_id : null,
           previousAnswer: typeof item.pendingRequest.previousAnswer === "string" ? item.pendingRequest.previousAnswer.slice(0, 100000) : null,
@@ -232,6 +233,7 @@ async function normalizeHistoryItems(items) {
       title: typeof item.title === "string" ? item.title.slice(0, 200) : "گفت‌وگوی تازه",
       task_id: typeof item.task_id === "string" && TASK_ID.test(item.task_id) ? item.task_id : null,
       lastAnswer: typeof item.lastAnswer === "string" ? item.lastAnswer.slice(0, 100000) : null,
+      provider_id: typeof item.provider_id === "string" && getProvider(item.provider_id) ? item.provider_id : "manus",
       pendingRequestKey: typeof item.pendingRequestKey === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(item.pendingRequestKey) ? item.pendingRequestKey : null,
       pendingRequest: pending,
       createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : Date.now(),
@@ -378,7 +380,7 @@ async function bindTaskProvider(env, taskId, providerId) {
   await env.SYNORA_HISTORY.put(taskProviderKey(taskId), JSON.stringify({
     provider_id: providerId,
     created_at: Date.now()
-  }), { expirationTtl: 60 * 60 * 24 * 30 });
+  }));
 }
 
 async function resolveTaskProvider(env, taskId, requestedProviderId) {
