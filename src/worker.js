@@ -240,6 +240,7 @@ async function normalizeHistoryItems(items) {
       task_id: typeof item.task_id === "string" && TASK_ID.test(item.task_id) ? item.task_id : null,
       lastAnswer: typeof item.lastAnswer === "string" ? item.lastAnswer.slice(0, 100000) : null,
       provider_id: typeof item.provider_id === "string" && getProvider(item.provider_id) ? item.provider_id : "manus",
+      model_id: typeof item.model_id === "string" && /^[A-Za-z0-9._:/-]{2,160}:free$/.test(item.model_id) ? item.model_id : null,
       pendingRequestKey: typeof item.pendingRequestKey === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(item.pendingRequestKey) ? item.pendingRequestKey : null,
       pendingRequest: pending,
       createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : Date.now(),
@@ -605,9 +606,13 @@ function openRouterModelConfig(env) {
   const candidate = typeof env.OPENROUTER_MODEL === "string" ? env.OPENROUTER_MODEL.trim() : "";
   return /^[A-Za-z0-9._:/-]{2,160}$/.test(candidate) ? candidate : "openrouter/free";
 }
-async function callOpenRouter(env, messages) {
+async function callOpenRouter(env, messages, preferredModel = null) {
   if (!env.OPENROUTER_API_KEY) throw openRouterConfigurationError();
-  const model = openRouterModelConfig(env);
+  if (preferredModel !== null && (typeof preferredModel !== "string" || !/^[A-Za-z0-9._:/-]{2,160}:free$/.test(preferredModel))) {
+    const error = new Error("Only verified free OpenRouter models can be selected.");
+    error.status = 400; error.monitoringStage = "openrouter_model_selection"; error.monitoringCode = "OPENROUTER_MODEL_NOT_FREE"; error.retryable = false; throw error;
+  }
+  const model = preferredModel || openRouterModelConfig(env);
   let response;
   try {
     response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -679,12 +684,13 @@ const openRouterProvider = Object.freeze({
       const error = new Error("OpenRouter conversation storage is not configured.");
       error.status = 503; error.monitoringStage = "provider_storage"; error.monitoringCode = "OPENROUTER_STORAGE_UNAVAILABLE"; error.retryable = true; throw error;
     }
-    const result = await callOpenRouter(env, [{ role: "user", content: requestBody.message.content }]);
+    const selectedModel = typeof requestBody.model_id === "string" ? requestBody.model_id : null;
+    const result = await callOpenRouter(env, [{ role: "user", content: requestBody.message.content }], selectedModel);
     const taskId = crypto.randomUUID().replace(/-/g, "").slice(0, 22);
     const now = Date.now();
     await env.SYNORA_HISTORY.put(openRouterTaskKey(taskId), JSON.stringify({
       messages: [{ role: "user", content: requestBody.message.content }, { role: "assistant", content: result.answer }],
-      answer: result.answer, model: result.model, created_at: now, updated_at: now
+      answer: result.answer, model: result.model, model_id: selectedModel, created_at: now, updated_at: now
     }), { expirationTtl: OPENROUTER_TASK_TTL_SECONDS });
     await recordOpenRouterSuccessEvent(env, "openrouter_task_create", result);
     return { task_id: taskId, task_title: requestBody.title || "OpenRouter" };
@@ -695,7 +701,7 @@ const openRouterProvider = Object.freeze({
     const messages = [...previous.messages, { role: "user", content: requestBody.message.content }];
     const boundedMessages = messages.slice(-80);
     while (boundedMessages.length && boundedMessages[0].role !== "user") boundedMessages.shift();
-    const result = await callOpenRouter(env, boundedMessages);
+    const result = await callOpenRouter(env, boundedMessages, previous.model_id || null);
     const updatedMessages = [...messages, { role: "assistant", content: result.answer }].slice(-80);
     while (updatedMessages.length && updatedMessages[0].role !== "user") updatedMessages.shift();
     await env.SYNORA_HISTORY.put(openRouterTaskKey(taskId), JSON.stringify({
@@ -1259,6 +1265,26 @@ async function handle(request, env) {
   const apiRate = await enforceRateLimit(env, "synora-api-global", expensiveApiRequest ? 10 : 1);
   if (apiRate) return apiRate;
 
+  if (request.method === "GET" && url.pathname === "/api/openrouter/models") {
+    if (!openRouterProvider.isConfigured(env)) return json({ ok: false, error: "OpenRouter is not configured." }, 503);
+    try {
+      const response = await fetch("https://openrouter.ai/api/v1/models", {
+        headers: { "Authorization": "Bearer " + env.OPENROUTER_API_KEY, "X-Title": "SYNORA" },
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) return json({ ok: false, error: "فهرست مدل‌های OpenRouter در دسترس نیست (HTTP " + response.status + ")." }, 502);
+      const payload = await response.json().catch(() => ({}));
+      const models = (Array.isArray(payload.data) ? payload.data : [])
+        .filter(item => item && typeof item.id === "string" && item.id.endsWith(":free") && item.pricing && Number(item.pricing.prompt) === 0 && Number(item.pricing.completion) === 0)
+        .map(item => ({ id: item.id, name: typeof item.name === "string" ? item.name : item.id, context_length: Number.isFinite(Number(item.context_length)) ? Number(item.context_length) : null }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 150);
+      return json({ ok: true, models, count: models.length, source: "openrouter_free_catalog" });
+    } catch {
+      return json({ ok: false, error: "دریافت فهرست مدل‌های رایگان OpenRouter ناموفق بود." }, 502);
+    }
+  }
+
   if (request.method === "GET" && url.pathname === "/api/providers") {
     const providers = Object.values(PROVIDER_REGISTRY).map(provider => {
       const configured = provider.id === "manus"
@@ -1472,6 +1498,7 @@ async function handle(request, env) {
       message: { content: input.message.trim() },
       ...(typeof input.title === "string" && input.title.trim() ? { title: input.title.trim().slice(0, 200) } : {}),
       ...(typeof input.project_id === "string" && input.project_id.trim() ? { project_id: input.project_id.trim() } : {}),
+      ...(providerId === "openrouter" && typeof input.model_id === "string" ? { model_id: input.model_id } : {}),
       share_visibility: "private"
     };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.create", provider_id: provider.id, body: requestBody }));
