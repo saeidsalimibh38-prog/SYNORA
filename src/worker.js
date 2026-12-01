@@ -333,6 +333,33 @@ function geminiTaskKey(taskId) {
   return "gemini:task:v1:" + taskId;
 }
 
+async function recordGeminiSuccessEvent(env, route, result) {
+  try {
+    if (!env.SYNORA_HISTORY) return;
+    const now = Date.now();
+    const event = {
+      timestamp: now,
+      request_id: crypto.randomUUID(),
+      route,
+      method: "POST",
+      status: 200,
+      category: "success",
+      stage: "gemini_api",
+      error_code: "GEMINI_SUCCESS",
+      retryable: false,
+      retry_attempts: Number.isInteger(result?.retryAttempts) ? result.retryAttempts : 0,
+      ...(typeof result?.model === "string" ? { model: result.model } : {}),
+      ...(typeof result?.requestedModel === "string" && result.requestedModel !== result.model ? { requested_model: result.requestedModel } : {}),
+      ...(Array.isArray(result?.fallbackModelsTried) && result.fallbackModelsTried.length ? { fallback_models_tried: result.fallbackModelsTried.slice(0, 2) } : {}),
+      duration_ms: Number.isFinite(result?.durationMs) ? Math.max(0, result.durationMs) : 0
+    };
+    const key = "monitor:event:v1:" + String(now).padStart(13, "0") + ":" + event.request_id;
+    await env.SYNORA_HISTORY.put(key, JSON.stringify(event), { expirationTtl: 604800 });
+  } catch {
+    // Success monitoring must never change the outcome of the user's request.
+  }
+}
+
 function geminiConfigurationError() {
   const error = new Error("Google Gemini is not configured on this Worker.");
   error.status = 503;
@@ -355,6 +382,7 @@ function geminiModelConfig(env) {
 }
 
 async function callGemini(env, input, previousInteractionId = null, preferredModel = null) {
+  const startedAt = Date.now();
   if (!env.GEMINI_API_KEY) throw geminiConfigurationError();
   const configured = geminiModelConfig(env);
   const primaryModel = preferredModel && /^[A-Za-z0-9._-]{2,80}$/.test(preferredModel)
@@ -452,7 +480,12 @@ async function callGemini(env, input, previousInteractionId = null, preferredMod
       error.fallbackModelsTried = fallbackModelsTried;
       throw error;
     }
-    return { interaction_id: interaction.id, answer, model, retryAttempts, fallbackModelsTried };
+    const returnedModel = typeof interaction?.model === "string" && /^[A-Za-z0-9._-]{2,80}$/.test(interaction.model)
+      ? interaction.model
+      : typeof data?.model === "string" && /^[A-Za-z0-9._-]{2,80}$/.test(data.model)
+        ? data.model
+        : model;
+    return { interaction_id: interaction.id, answer, model: returnedModel, requestedModel: model, retryAttempts, fallbackModelsTried, durationMs: Date.now() - startedAt };
   }
 
   const error = new Error("Google Gemini models are temporarily unavailable.");
@@ -519,6 +552,7 @@ const geminiProvider = Object.freeze({
       created_at: Date.now(),
       updated_at: Date.now()
     }), { expirationTtl: 60 * 60 * 24 });
+    await recordGeminiSuccessEvent(env, "gemini_task_create", result);
     return { task_id: taskId, task_title: requestBody.title || "Google Gemini" };
   },
   async sendMessage(env, requestBody) {
@@ -533,6 +567,7 @@ const geminiProvider = Object.freeze({
       updated_at: Date.now()
     }), { expirationTtl: 60 * 60 * 24 });
     await env.SYNORA_HISTORY.delete("task:result:v1:" + taskId);
+    await recordGeminiSuccessEvent(env, "gemini_task_continue", result);
     return { task_id: taskId, status: "completed" };
   },
   async listMessages(env, query) {
