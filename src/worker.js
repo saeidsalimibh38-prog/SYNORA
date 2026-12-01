@@ -790,6 +790,21 @@ async function handle(request, env) {
   const apiRate = await enforceRateLimit(env, "synora-api-global", expensiveApiRequest ? 10 : 1);
   if (apiRate) return apiRate;
 
+  if (request.method === "GET" && url.pathname === "/api/providers") {
+    const providers = Object.values(PROVIDER_REGISTRY).map(provider => ({
+      id: provider.id,
+      label: provider.label,
+      capabilities: [...provider.capabilities],
+      configured: provider.id === "manus" ? manusProvider.isConfigured(env) : false,
+      available: provider.id === "manus" ? manusProvider.isConfigured(env) : false
+    }));
+    return json({
+      ok: true,
+      default_provider: "manus",
+      providers
+    });
+  }
+
   if (request.method === "GET" && url.pathname === "/api/releases") {
     try {
       await registerCurrentCloudflareRelease(env);
