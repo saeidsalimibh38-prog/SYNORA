@@ -1802,7 +1802,8 @@ async function handle(request, env) {
     if (attachments.length && provider.id === "manus" && attachments.some(file => !["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "نوع فایل پیوست برای Manus پشتیبانی نمی‌شود." }, 415);
     if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT و تصاویر پشتیبانی می‌شوند." }, 415);
     const requestBody = {
-      message: { content: buildManusMessageContent(input.message, attachments) },
+      message: { content: provider.id === "manus" ? buildManusMessageContent(input.message, attachments) : input.message.trim() },
+      attachments: provider.id === "manus" ? [] : attachments,
       ...(typeof input.title === "string" && input.title.trim() ? { title: input.title.trim().slice(0, 200) } : {}),
       ...(typeof input.project_id === "string" && input.project_id.trim() ? { project_id: input.project_id.trim() } : {}),
       ...(providerId === "openrouter" && typeof input.model_id === "string" ? { model_id: input.model_id } : {}),
@@ -1867,7 +1868,7 @@ async function handle(request, env) {
     if (!attachments) return json({ ok: false, error: "فهرست فایل‌های پیوست معتبر نیست یا بیش از ۴ فایل انتخاب شده است." }, 400);
     if (attachments.length && provider.id === "manus" && attachments.some(file => !["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "نوع فایل پیوست برای Manus پشتیبانی نمی‌شود." }, 415);
     if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT و تصاویر پشتیبانی می‌شوند." }, 415);
-    const requestBody = { task_id: taskId, message: { content: buildManusMessageContent(input.message, attachments) } };
+    const requestBody = { task_id: taskId, message: { content: provider.id === "manus" ? buildManusMessageContent(input.message, attachments) : input.message.trim() }, attachments: provider.id === "manus" ? [] : attachments };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.continue", provider_id: provider.id, body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
       const result = await provider.sendMessage(env, requestBody);
