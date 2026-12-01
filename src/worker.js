@@ -1015,6 +1015,68 @@ async function handleBridge(request, env, url) {
     return json({ ok: false, error: "Bridge storage is not configured." }, 503);
   }
 
+  const bridgeFileMatch = url.pathname.match(/^\/api\/bridge\/files\/(\d+)$/);
+  if (request.method === "POST" && bridgeFileMatch) {
+    const issueNumber = Number(bridgeFileMatch[1]);
+    if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);
+    const filename = (request.headers.get("x-synora-filename") || "").trim().slice(0, 255);
+    const extension = filename.includes(".") ? filename.split(".").pop().toLowerCase() : "";
+    const mimeTypes = {
+      pdf: "application/pdf",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      txt: "text/plain",
+      png: "image/png",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      webp: "image/webp"
+    };
+    if (!filename || filename.includes("/") || filename.includes("\\\\") || !mimeTypes[extension]) {
+      return json({ ok: false, error: "Unsupported bridge filename or file type." }, 415);
+    }
+    const key = "bridge:attachment:v1:" + issueNumber;
+    const existing = await env.SYNORA_HISTORY.get(key);
+    if (existing) {
+      try {
+        const saved = JSON.parse(existing);
+        if (saved && typeof saved.file_id === "string") {
+          return json({ ok: true, file: { file_id: saved.file_id, filename: saved.filename }, duplicate: true });
+        }
+      } catch {}
+    }
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > MAX_FILE_BYTES) return json({ ok: false, error: "Bridge files are limited to 20 MB." }, 413);
+    const bytes = await request.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > MAX_FILE_BYTES) {
+      return json({ ok: false, error: bytes.byteLength ? "Bridge files are limited to 20 MB." : "File is empty." }, bytes.byteLength ? 413 : 400);
+    }
+    const created = await manusRequest(env, "/v2/file.upload", {
+      method: "POST",
+      body: JSON.stringify({ filename })
+    });
+    if (!created?.file?.id || typeof created.upload_url !== "string") {
+      return json({ ok: false, error: "Manus did not return a valid upload URL." }, 502);
+    }
+    let uploadUrl;
+    try { uploadUrl = new URL(created.upload_url); } catch { uploadUrl = null; }
+    if (!uploadUrl || uploadUrl.protocol !== "https:") return json({ ok: false, error: "Invalid Manus upload URL." }, 502);
+    const uploaded = await fetch(uploadUrl.toString(), {
+      method: "PUT",
+      body: bytes,
+      signal: AbortSignal.timeout(60000)
+    });
+    if (!uploaded.ok) {
+      const error = new Error("Manus file upload failed (HTTP " + uploaded.status + ").");
+      error.status = 502;
+      error.monitoringStage = "manus_file_upload";
+      error.monitoringCode = "BRIDGE_MANUS_FILE_UPLOAD_FAILED";
+      error.retryable = uploaded.status >= 500;
+      throw error;
+    }
+    const saved = { file_id: created.file.id, filename, size: bytes.byteLength, mime_type: mimeTypes[extension], created_at: Date.now() };
+    await env.SYNORA_HISTORY.put(key, JSON.stringify(saved), { expirationTtl: 86400 });
+    return json({ ok: true, file: { file_id: saved.file_id, filename, size: saved.size }, duplicate: false }, 201);
+  }
+
   if (request.method === "POST" && url.pathname === "/api/bridge/tasks") {
     const parsed = await readJson(request);
     if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
@@ -1036,12 +1098,28 @@ async function handleBridge(request, env, url) {
 
     const key = "bridge:issue:v1:" + issueNumber;
     const idempotencyKey = "bridge-issue-v1:" + issueNumber;
+    const attachmentKey = "bridge:attachment:v1:" + issueNumber;
+    const attachmentRaw = await env.SYNORA_HISTORY.get(attachmentKey);
+    let bridgeAttachment = null;
+    if (attachmentRaw) {
+      try {
+        const candidate = JSON.parse(attachmentRaw);
+        if (candidate && typeof candidate.file_id === "string" && typeof candidate.filename === "string") {
+          bridgeAttachment = { file_id: candidate.file_id, filename: candidate.filename };
+        }
+      } catch {}
+    }
+    const fileTestRequested = body.includes("<!-- SYNORA_MANUS_FILE_TEST -->");
+    if (fileTestRequested && !bridgeAttachment) {
+      return json({ ok: false, error: "The requested bridge test file has not been uploaded." }, 409);
+    }
     const fingerprint = await sha256Hex(JSON.stringify({
       operation: "bridge.task.create",
       issue_number: issueNumber,
       repository,
       title: title.slice(0, 200),
-      prompt
+      prompt,
+      attachment: bridgeAttachment
     }));
     return runIdempotent(env, idempotencyKey, fingerprint, async () => {
       const existing = await env.SYNORA_HISTORY.get(key);
@@ -1054,10 +1132,16 @@ async function handleBridge(request, env, url) {
         } catch {}
       }
 
+      const messageContent = bridgeAttachment
+        ? [
+            { type: "text", text: prompt, visibility: "visible" },
+            { type: "file", file_id: bridgeAttachment.file_id }
+          ]
+        : prompt;
       const created = await manusRequest(env, "/v2/task.create", {
         method: "POST",
         body: JSON.stringify({
-          message: { content: prompt },
+          message: { content: messageContent },
           title: title.slice(0, 200),
           share_visibility: "private"
         })
@@ -1070,9 +1154,11 @@ async function handleBridge(request, env, url) {
         issue_number: issueNumber,
         title: title.slice(0, 200),
         prompt,
+        ...(bridgeAttachment ? { attachment: { filename: bridgeAttachment.filename } } : {}),
         created_at: Date.now()
       }), { expirationTtl: 60 * 60 * 24 * 7 });
-      return json({ ok: true, task_id: created.task_id, duplicate: false }, 201);
+      if (bridgeAttachment) await env.SYNORA_HISTORY.delete(attachmentKey);
+      return json({ ok: true, task_id: created.task_id, duplicate: false, file_attached: Boolean(bridgeAttachment) }, 201);
     });
   }
 
