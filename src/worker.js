@@ -246,7 +246,16 @@ async function handle(request, env) {
     return json({ ok: true, service: "SYNORA", authenticated: true });
   }
 
-  const bridgeDeleteMatch = url.pathname.match(/^\/api\/bridge-inbox\/(\d+)$/);\n  if (request.method === "DELETE" && bridgeDeleteMatch) {\n    if (!env.SYNORA_HISTORY) return json({ ok: false, error: "Bridge storage is not configured." }, 503);\n    const issueNumber = Number(bridgeDeleteMatch[1]);\n    if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);\n    await env.SYNORA_HISTORY.delete("bridge:issue:v1:" + issueNumber);\n    return json({ ok: true, deleted_from_synora: true, issue_number: issueNumber });\n  }\n\n  if (url.pathname === "/api/bridge-inbox" && request.method === "GET") {
+  const bridgeDeleteMatch = url.pathname.match(/^\/api\/bridge-inbox\/(\d+)$/);
+  if (request.method === "DELETE" && bridgeDeleteMatch) {
+    if (!env.SYNORA_HISTORY) return json({ ok: false, error: "Bridge storage is not configured." }, 503);
+    const issueNumber = Number(bridgeDeleteMatch[1]);
+    if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);
+    await env.SYNORA_HISTORY.delete("bridge:issue:v1:" + issueNumber);
+    return json({ ok: true, deleted_from_synora: true, issue_number: issueNumber });
+  }
+
+  if (url.pathname === "/api/bridge-inbox" && request.method === "GET") {
     if (!env.SYNORA_HISTORY) return json({ ok: false, error: "Bridge storage is not configured." }, 503);
     // KV list order is key-based, not chronological. Walk every page, then
     // sort the saved records by created_at before selecting the newest inbox items.
