@@ -28,6 +28,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          worker_host="$(node -e 'process.stdout.write(new URL(process.env.SYNORA_WORKER_URL).host)')"
+          echo "SYNORA Worker target host: $worker_host"
           if [ -z "$SYNORA_WORKER_URL" ] || [ -z "$SYNORA_BRIDGE_SECRET" ]; then
             echo "Required SYNORA repository secrets are missing." >&2
             exit 1
