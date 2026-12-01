@@ -84,12 +84,12 @@ jobs:
           fi
           if [ -n "$upload_file" ]; then
             file_response_file="$(mktemp)"
-            if ! file_http_code="$(curl --silent --show-error --max-time 90 \\
-              -o "$file_response_file" -w "%{http_code}" \\
-              -X POST "$SYNORA_WORKER_URL/api/bridge/files/$ISSUE_NUMBER" \\
-              -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \\
-              -H "X-Synora-Filename: $upload_name" \\
-              -H "Content-Type: $upload_type" \\
+            if ! file_http_code="$(curl --silent --show-error --max-time 90 \
+              -o "$file_response_file" -w "%{http_code}" \
+              -X POST "$SYNORA_WORKER_URL/api/bridge/files/$ISSUE_NUMBER" \
+              -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \
+              -H "X-Synora-Filename: $upload_name" \
+              -H "Content-Type: $upload_type" \
               --data-binary @"$upload_file")"; then
               echo "SYNORA file upload request failed before an HTTP response was received." >&2
               rm -f "$file_response_file" "$upload_file"
