@@ -598,6 +598,14 @@ const geminiProvider = Object.freeze({
 
 function openRouterTaskKey(taskId) { return "openrouter:task:v1:" + taskId; }
 const OPENROUTER_TASK_TTL_SECONDS = 60 * 60 * 24 * 7;
+const SYNORA_SYSTEM_PROMPT = [
+  "You are SYNORA, the AI assistant presented to the user by the SYNORA application.",
+  "Your identity in the conversation is SYNORA. The underlying model or provider is an implementation detail, not your user-facing identity.",
+  "When asked to introduce yourself or say who you are, introduce yourself as SYNORA. Do not say that you are ERNIE Bot, Baidu, Gemini, OpenRouter, or another underlying model/provider.",
+  "If the user explicitly asks which underlying model or provider is powering the current conversation, answer accurately using the available model/provider context; do not invent details.",
+  "Do not claim capabilities merely because the underlying model may support them. Describe only capabilities actually available in this conversation and application.",
+  "Respond in the user's language and follow the user's requested format."
+].join(" ");
 function openRouterConfigurationError() {
   const error = new Error("OpenRouter is not configured on this Worker.");
   error.status = 503; error.monitoringStage = "configuration"; error.monitoringCode = "OPENROUTER_NOT_CONFIGURED"; error.retryable = false;
@@ -686,7 +694,7 @@ const openRouterProvider = Object.freeze({
       error.status = 503; error.monitoringStage = "provider_storage"; error.monitoringCode = "OPENROUTER_STORAGE_UNAVAILABLE"; error.retryable = true; throw error;
     }
     const selectedModel = typeof requestBody.model_id === "string" ? requestBody.model_id : null;
-    const result = await callOpenRouter(env, [{ role: "user", content: requestBody.message.content }], selectedModel);
+    const result = await callOpenRouter(env, [{ role: "system", content: SYNORA_SYSTEM_PROMPT }, { role: "user", content: requestBody.message.content }], selectedModel);
     const taskId = crypto.randomUUID().replace(/-/g, "").slice(0, 22);
     const now = Date.now();
     await env.SYNORA_HISTORY.put(openRouterTaskKey(taskId), JSON.stringify({
@@ -702,7 +710,7 @@ const openRouterProvider = Object.freeze({
     const messages = [...previous.messages, { role: "user", content: requestBody.message.content }];
     const boundedMessages = messages.slice(-80);
     while (boundedMessages.length && boundedMessages[0].role !== "user") boundedMessages.shift();
-    const result = await callOpenRouter(env, boundedMessages, previous.model_id || null);
+    const result = await callOpenRouter(env, [{ role: "system", content: SYNORA_SYSTEM_PROMPT }, ...boundedMessages], previous.model_id || null);
     const updatedMessages = [...messages, { role: "assistant", content: result.answer }].slice(-80);
     while (updatedMessages.length && updatedMessages[0].role !== "user") updatedMessages.shift();
     await env.SYNORA_HISTORY.put(openRouterTaskKey(taskId), JSON.stringify({
