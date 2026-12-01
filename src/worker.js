@@ -446,7 +446,7 @@ export class IdempotencyStore {
     const input = await request.json().catch(() => null);
     if (!input || typeof input.key !== "string" || !input.key || input.key.length > 200) return json({ ok: false, error: "A valid idempotency key is required." }, 400);
     if (input.action === "usage_record") {
-      const day = typeof input.day === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(input.day) ? input.day : new Date().toISOString().slice(0, 10);
+      const day = typeof input.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : new Date().toISOString().slice(0, 10);
       const endpoint = typeof input.endpoint === "string" ? input.endpoint.slice(0, 100) : "unknown";
       const usageKey = "usage:" + day;
       return this.ctx.storage.transaction(async txn => {
@@ -462,7 +462,7 @@ export class IdempotencyStore {
       const page = await this.ctx.storage.list({ prefix: "usage:", limit: 100 });
       const today = new Date().toISOString().slice(0, 10);
       const month = today.slice(0, 7);
-      const allDays = [...page.entries()].map(([key, value]) => value).filter(value => value && /^\\d{4}-\\d{2}-\\d{2}$/.test(value.day || "")).sort((a,b) => a.day.localeCompare(b.day));
+      const allDays = [...page.entries()].map(([key, value]) => value).filter(value => value && /^\d{4}-\d{2}-\d{2}$/.test(value.day || "")).sort((a,b) => a.day.localeCompare(b.day));
       const days = allDays.slice(-30);
       const total30d = days.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
       const totalMonth = allDays.filter(item => item.day.startsWith(month)).reduce((sum, item) => sum + (Number(item.total) || 0), 0);
