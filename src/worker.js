@@ -202,35 +202,45 @@ async function handleBridge(request, env, url) {
     }
 
     const key = "bridge:issue:v1:" + issueNumber;
-    const existing = await env.SYNORA_HISTORY.get(key);
-    if (existing) {
-      try {
-        const saved = JSON.parse(existing);
-        if (saved && TASK_ID.test(saved.task_id)) {
-          return json({ ok: true, task_id: saved.task_id, duplicate: true });
-        }
-      } catch {}
-    }
-
-    const created = await manusRequest(env, "/v2/task.create", {
-      method: "POST",
-      body: JSON.stringify({
-        message: { content: prompt },
-        title: title.slice(0, 200),
-        share_visibility: "private"
-      })
-    });
-    if (!created.task_id || !TASK_ID.test(created.task_id)) {
-      return json({ ok: false, error: "Manus did not return a valid task ID." }, 502);
-    }
-    await env.SYNORA_HISTORY.put(key, JSON.stringify({
-      task_id: created.task_id,
+    const idempotencyKey = "bridge-issue-v1:" + issueNumber;
+    const fingerprint = await sha256Hex(JSON.stringify({
+      operation: "bridge.task.create",
       issue_number: issueNumber,
+      repository,
       title: title.slice(0, 200),
-      prompt,
-      created_at: Date.now()
-    }), { expirationTtl: 60 * 60 * 24 * 7 });
-    return json({ ok: true, task_id: created.task_id, duplicate: false }, 201);
+      prompt
+    }));
+    return runIdempotent(env, idempotencyKey, fingerprint, async () => {
+      const existing = await env.SYNORA_HISTORY.get(key);
+      if (existing) {
+        try {
+          const saved = JSON.parse(existing);
+          if (saved && TASK_ID.test(saved.task_id)) {
+            return json({ ok: true, task_id: saved.task_id, duplicate: true });
+          }
+        } catch {}
+      }
+
+      const created = await manusRequest(env, "/v2/task.create", {
+        method: "POST",
+        body: JSON.stringify({
+          message: { content: prompt },
+          title: title.slice(0, 200),
+          share_visibility: "private"
+        })
+      });
+      if (!created.task_id || !TASK_ID.test(created.task_id)) {
+        return json({ ok: false, error: "Manus did not return a valid task ID." }, 502);
+      }
+      await env.SYNORA_HISTORY.put(key, JSON.stringify({
+        task_id: created.task_id,
+        issue_number: issueNumber,
+        title: title.slice(0, 200),
+        prompt,
+        created_at: Date.now()
+      }), { expirationTtl: 60 * 60 * 24 * 7 });
+      return json({ ok: true, task_id: created.task_id, duplicate: false }, 201);
+    });
   }
 
   const resultMatch = url.pathname.match(/^\/api\/bridge\/tasks\/(\d+)\/result$/);
