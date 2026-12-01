@@ -2,6 +2,11 @@ name: SYNORA Preview Bridge Diagnostics
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - fix/mobile-history-list-visibility
+    paths:
+      - .github/workflows/synora-preview-diagnostics.yml
 
 permissions:
   contents: read
