@@ -34,6 +34,17 @@ jobs:
             echo "Required SYNORA repository secrets are missing." >&2
             exit 1
           fi
+          if printf '%s' "$ISSUE_BODY" | grep -q '<!-- SYNORA_MANUS_FILE_TEST -->'; then
+            printf '%s\n' 'SYNORA-BINARY-FILE-CHECK: MAPLE-ORBIT-7391' > /tmp/synora-bridge-proof.txt
+            file_response="$(curl --fail-with-body --silent --show-error \
+              -X POST "$SYNORA_WORKER_URL/api/bridge/files/$ISSUE_NUMBER" \
+              -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \
+              -H "X-Synora-Filename: synora-bridge-proof.txt" \
+              -H "Content-Type: text/plain" \
+              --data-binary @/tmp/synora-bridge-proof.txt)"
+            echo "$file_response" | jq -e '.ok == true and (.file.file_id | type == "string")' >/dev/null
+            echo "Binary test file uploaded to Manus through SYNORA."
+          fi
           payload="$(jq -n \
             --argjson issue_number "$ISSUE_NUMBER" \
             --arg title "$ISSUE_TITLE" \
