@@ -412,7 +412,7 @@ async function callGemini(env, input, previousInteractionId = null, preferredMod
     data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 503 && !previousInteractionId && modelIndex < modelCandidates.length - 1) {
-        fallbackModelsTried.push(model);
+        fallbackModelsTried.push(modelCandidates[modelIndex + 1]);
         continue;
       }
       const error = new Error(response.status === 429
