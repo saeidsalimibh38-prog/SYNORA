@@ -1,0 +1,65 @@
+name: SYNORA Preview Bridge Diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/mobile-history-list-visibility
+    paths:
+      - .github/workflows/synora-preview-diagnostics.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-preview:
+    if: github.ref == 'refs/heads/fix/mobile-history-list-visibility'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify isolated Preview authentication
+        shell: bash
+        env:
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PREVIEW_API_TOKEN" ]]; then
+            echo "::error::SYNORA_PREVIEW_API_TOKEN is missing."
+            exit 1
+          fi
+          base_url="https://synora-web-gh-preview.saeidsalimissb76.workers.dev"
+          status="$(curl --silent --show-error --output /tmp/verify.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer $PREVIEW_API_TOKEN" \
+            "$base_url/api/verify")"
+          echo "Preview Worker host: synora-web-gh-preview.saeidsalimissb76.workers.dev"
+          echo "Authentication endpoint HTTP status: $status"
+          if [[ "$status" != "200" ]] || ! jq -e '.ok == true and .authenticated == true' /tmp/verify.json >/dev/null; then
+            echo "::error::Preview authentication check failed."
+            exit 1
+          fi
+          echo "Preview API authentication: valid."
+
+      - name: Inspect Preview bridge inbox without exposing message contents
+        shell: bash
+        env:
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          base_url="https://synora-web-gh-preview.saeidsalimissb76.workers.dev"
+          status="$(curl --silent --show-error --output /tmp/inbox.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer $PREVIEW_API_TOKEN" \
+            "$base_url/api/bridge-inbox")"
+          echo "Preview bridge inbox HTTP status: $status"
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Preview bridge inbox returned HTTP $status."
+            exit 1
+          fi
+          if ! jq -e '.ok == true and (.items | type == "array")' /tmp/inbox.json >/dev/null; then
+            echo "::error::Preview bridge inbox returned an unexpected response."
+            exit 1
+          fi
+          count="$(jq '.items | length' /tmp/inbox.json)"
+          issue20="$(jq '[.items[] | select(.issue_number == 20)] | length' /tmp/inbox.json)"
+          echo "Preview inbox records returned: $count"
+          echo "Issue #20 present in Preview inbox: $([[ "$issue20" -gt 0 ]] && echo yes || echo no)"
+          echo "Message text and credentials were not printed."
