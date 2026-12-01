@@ -390,7 +390,7 @@ async function callGemini(env, input, previousInteractionId = null) {
     error.upstreamStatus = response.status;
     error.retryAttempts = retryAttempts;
     const upstreamMessage = data?.error?.message;
-    if (typeof upstreamMessage === "string") error.upstreamMessage = upstreamMessage.replace(/[\\u0000-\\u001f\\u007f]/g, " ").slice(0, 300);
+    if (typeof upstreamMessage === "string") error.upstreamMessage = upstreamMessage.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 300);
     error.retryable = response.status === 429 || response.status >= 500;
     throw error;
   }
