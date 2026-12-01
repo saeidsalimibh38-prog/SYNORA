@@ -87,13 +87,25 @@ jobs:
               -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
             answer="$(printf '%s' "$response" | jq -r '.answer // empty')"
             if [ -n "$answer" ]; then
-              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-                -f body="$answer" >/dev/null
-              echo "Manus answer published to issue #$ISSUE_NUMBER."
+              comments_json="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")"
+              existing_comment_id="$(printf '%s' "$comments_json" | jq -r --arg answer "$answer" '.[] | select(.user.login == "github-actions[bot]" and .body == $answer) | .id' | head -n1)"
+              if [ -n "$existing_comment_id" ]; then
+                echo "Matching Manus answer already exists as comment #$existing_comment_id; skipping duplicate publication."
+              else
+                gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+                  -f body="$answer" >/dev/null
+                echo "Manus answer published to issue #$ISSUE_NUMBER."
+              fi
               exit 0
             fi
             sleep 15
           done
-          gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="SYNORA: هنوز پاسخ نهایی Manus دریافت نشده است. می‌توانی اجرای این workflow را دوباره بررسی کنی." >/dev/null
+          timeout_message="SYNORA: هنوز پاسخ نهایی Manus دریافت نشده است. می‌توانی اجرای این workflow را دوباره بررسی کنی."
+          comments_json="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")"
+          existing_timeout_comment="$(printf '%s' "$comments_json" | jq -r --arg message "$timeout_message" '.[] | select(.user.login == "github-actions[bot]" and .body == $message) | .id' | head -n1)"
+          if [ -z "$existing_timeout_comment" ]; then
+            gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$timeout_message" >/dev/null
+          else
+            echo "Matching timeout notice already exists as comment #$existing_timeout_comment; skipping duplicate publication."
+          fi
           exit 1
