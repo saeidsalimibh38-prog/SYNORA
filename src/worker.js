@@ -62,11 +62,27 @@ async function normalizeHistoryItems(items) {
       if (!message || (message.role !== "user" && message.role !== "assistant") || typeof message.content !== "string" || message.content.length > 100000) return null;
       messages.push({ role: message.role, content: message.content, at: Number.isFinite(Number(message.at)) ? Number(message.at) : Date.now() });
     }
+    const pending = item.pendingRequest && typeof item.pendingRequest === "object" &&
+      typeof item.pendingRequest.key === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(item.pendingRequest.key) &&
+      typeof item.pendingRequest.message === "string" && item.pendingRequest.message.length > 0 && item.pendingRequest.message.length <= 30000 &&
+      (item.pendingRequest.operation === "create" || item.pendingRequest.operation === "message")
+      ? {
+          key: item.pendingRequest.key,
+          message: item.pendingRequest.message,
+          operation: item.pendingRequest.operation,
+          task_id: typeof item.pendingRequest.task_id === "string" && TASK_ID.test(item.pendingRequest.task_id) ? item.pendingRequest.task_id : null,
+          previousAnswer: typeof item.pendingRequest.previousAnswer === "string" ? item.pendingRequest.previousAnswer.slice(0, 100000) : null,
+          createdAt: Number.isFinite(Number(item.pendingRequest.createdAt)) ? Number(item.pendingRequest.createdAt) : Date.now(),
+          submitted: item.pendingRequest.submitted === true
+        }
+      : null;
     normalized.push({
       id: item.id,
       title: typeof item.title === "string" ? item.title.slice(0, 200) : "گفت‌وگوی تازه",
       task_id: typeof item.task_id === "string" && TASK_ID.test(item.task_id) ? item.task_id : null,
       lastAnswer: typeof item.lastAnswer === "string" ? item.lastAnswer.slice(0, 100000) : null,
+      pendingRequestKey: typeof item.pendingRequestKey === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(item.pendingRequestKey) ? item.pendingRequestKey : null,
+      pendingRequest: pending,
       createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : Date.now(),
       updatedAt: Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : Date.now(),
       messages
