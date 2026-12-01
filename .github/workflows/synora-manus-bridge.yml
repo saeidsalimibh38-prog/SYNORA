@@ -33,6 +33,35 @@ jobs:
           fi
           worker_host="$(node -e 'process.stdout.write(new URL(process.env.SYNORA_WORKER_URL).host)')"
           echo "SYNORA Worker target host: $worker_host"
+          if printf '%s' "$ISSUE_BODY" | grep -q '<!-- SYNORA_MANUS_FILE_TEST -->'; then
+            printf '%s\\n' 'SYNORA-BINARY-FILE-CHECK: MAPLE-ORBIT-7391' > /tmp/synora-bridge-proof.txt
+            file_response_file="$(mktemp)"
+            if ! file_http_code="$(curl --silent --show-error --max-time 90 \\
+              -o "$file_response_file" -w "%{http_code}" \\
+              -X POST "$SYNORA_WORKER_URL/api/bridge/files/$ISSUE_NUMBER" \\
+              -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \\
+              -H "X-Synora-Filename: synora-bridge-proof.txt" \\
+              -H "Content-Type: text/plain" \\
+              --data-binary @/tmp/synora-bridge-proof.txt)"; then
+              echo "SYNORA file upload request failed before an HTTP response was received." >&2
+              rm -f "$file_response_file" /tmp/synora-bridge-proof.txt
+              exit 1
+            fi
+            echo "SYNORA file upload HTTP status: $file_http_code"
+            if [ "$file_http_code" -lt 200 ] || [ "$file_http_code" -ge 300 ] || ! jq -e '.ok == true and (.file.file_id | type == "string")' "$file_response_file" >/dev/null; then
+              if ! file_error="$(jq -r '.error.message // .error // .message // empty' "$file_response_file" 2>/dev/null)"; then
+                file_error=""
+              fi
+              if [ -z "$file_error" ]; then
+                file_error="$(head -c 1000 "$file_response_file" | tr '\\n' ' ')"
+              fi
+              echo "SYNORA file upload error: ${file_error:-unexpected response}" >&2
+              rm -f "$file_response_file" /tmp/synora-bridge-proof.txt
+              exit 1
+            fi
+            rm -f "$file_response_file" /tmp/synora-bridge-proof.txt
+            echo "Binary test file uploaded to Manus through SYNORA."
+          fi
           payload="$(jq -n \
             --argjson issue_number "$ISSUE_NUMBER" \
             --arg title "$ISSUE_TITLE" \
