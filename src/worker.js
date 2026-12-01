@@ -1008,7 +1008,7 @@ async function handleBridge(request, env, url) {
   const bridgeRate = await enforceRateLimit(
     env,
     "synora-bridge-global",
-    request.method === "POST" && (url.pathname === "/api/bridge/tasks" || /^\\/api\\/bridge\\/files\\/\\d+$/.test(url.pathname)) ? 10 : 1
+    request.method === "POST" && (url.pathname === "/api/bridge/tasks" || /^\/api\/bridge\/files\/\d+$/.test(url.pathname)) ? 10 : 1
   );
   if (bridgeRate) return bridgeRate;
   if (!env.SYNORA_HISTORY) {
