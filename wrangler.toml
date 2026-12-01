@@ -6,3 +6,11 @@ workers_dev = true
 [[kv_namespaces]]
 binding = "SYNORA_HISTORY"
 id = "54e3e8a19a4d4707bc47c4517f944349"
+
+[[ratelimits]]
+name = "SYNORA_RATE_LIMITER"
+namespace_id = "861203011245"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
