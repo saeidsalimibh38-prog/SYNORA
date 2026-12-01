@@ -633,7 +633,12 @@ async function callOpenRouter(env, messages, preferredModel = null) {
         "Content-Type": "application/json",
         "X-Title": "SYNORA"
       },
-      body: JSON.stringify({ model, messages, max_tokens: 4096 }),
+      body: JSON.stringify({
+        model, messages, max_tokens: 4096,
+        ...(messages.some(item => Array.isArray(item.content) && item.content.some(part => part && part.type === "file"))
+          ? { plugins: [{ id: "file-parser", pdf: { engine: "cloudflare-ai" } }] }
+          : {})
+      }),
       signal: AbortSignal.timeout(60000)
     });
   } catch (cause) {
@@ -1383,9 +1388,12 @@ async function readProviderFile(env, providerId, fileId) {
 }
 async function buildGeminiInput(env, message, attachments = []) {
   const input = [];
+  let totalBytes = 0;
   if (typeof message === "string" && message.trim()) input.push({ type: "text", text: message.trim() });
   for (const file of attachments) {
     const stored = await readProviderFile(env, "gemini", file.file_id);
+    totalBytes += Number(stored.metadata.size) || 0;
+    if (totalBytes > MAX_FILE_BYTES) { const error = new Error("مجموع حجم فایل‌های پیوست نباید بیشتر از ۲۰ مگابایت باشد."); error.status = 413; error.monitoringStage = "provider_file"; error.monitoringCode = "GEMINI_TOTAL_FILE_LIMIT"; error.retryable = false; throw error; }
     const extension = file.filename.split(".").pop().toLowerCase();
     if (extension === "txt") {
       const text = new TextDecoder("utf-8", { fatal: false }).decode(stored.bytes);
@@ -1398,9 +1406,12 @@ async function buildGeminiInput(env, message, attachments = []) {
 }
 async function buildOpenRouterContent(env, message, attachments = []) {
   const content = [];
+  let totalBytes = 0;
   if (typeof message === "string" && message.trim()) content.push({ type: "text", text: message.trim() });
   for (const file of attachments) {
     const stored = await readProviderFile(env, "openrouter", file.file_id);
+    totalBytes += Number(stored.metadata.size) || 0;
+    if (totalBytes > MAX_FILE_BYTES) { const error = new Error("مجموع حجم فایل‌های پیوست نباید بیشتر از ۲۰ مگابایت باشد."); error.status = 413; error.monitoringStage = "provider_file"; error.monitoringCode = "OPENROUTER_TOTAL_FILE_LIMIT"; error.retryable = false; throw error; }
     const mime = stored.metadata.mime_type;
     const extension = file.filename.split(".").pop().toLowerCase();
     if (extension === "txt") {
@@ -1549,7 +1560,7 @@ async function handle(request, env) {
         if (!uploadUrl || !uploadUrl.startsWith("https://")) return json({ ok: false, error: "نشانی بارگذاری Gemini معتبر نیست." }, 502);
         const uploaded = await fetch(uploadUrl, {
           method: "POST",
-          headers: { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize", "Content-Length": String(bytes.byteLength) },
+          headers: { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
           body: bytes,
           signal: AbortSignal.timeout(60000)
         });
