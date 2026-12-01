@@ -202,17 +202,18 @@ async function handleBridge(request, env, url) {
     const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "20" });
     const result = await manusRequest(env, "/v2/task.listMessages?" + query);
     const messages = Array.isArray(result.messages) ? result.messages : [];
-    const finalMessage = messages.find(item =>
-      item.assistant_message &&
-      typeof item.assistant_message.content === "string" &&
-      item.assistant_message.content.trim() &&
-      !["opening", "progress"].includes(item.assistant_message.delivery_kind)
-    );
+    const finalMessage = findFinalAssistantMessage(messages);
     return json({
       ok: true,
       issue_number: issueNumber,
       task_id: saved.task_id,
-      answer: finalMessage ? finalMessage.assistant_message.content : null
+      answer: finalMessage ? finalMessage.content : null,
+      diagnostics: {
+        messages_checked: messages.length,
+        assistant_messages_seen: messages.filter(item => item && item.assistant_message).length,
+        last_delivery_kind: finalMessage ? finalMessage.delivery_kind : null,
+        has_more: Boolean(result.has_more)
+      }
     });
   }
   return json({ ok: false, error: "Bridge route not found." }, 404);
