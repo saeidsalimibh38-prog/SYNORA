@@ -967,7 +967,7 @@ function findFinalAssistantMessage(messages) {
 }
 
 function isAllowedManusAttachmentUrl(value) {
-  try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password && (!url.port || url.port === "443") && (url.hostname === "manuscdn.com" || url.hostname.endsWith(".manuscdn.com")); } catch { return false; }
+  try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "private.manuscdn.com" && !url.username && !url.password && (!url.port || url.port === "443"); } catch { return false; }
 }
 
 async function storeManusImageAttachment(env, taskId, finalMessage) {
