@@ -127,21 +127,33 @@ jobs:
           sha256sum "$OUTPUT_ROOT/app-debug.apk" > "$OUTPUT_ROOT/SHA256SUMS.txt"
           ls -lh "$OUTPUT_ROOT"
 
-      - name: Return APK to SYNORA
+      - name: Upload APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synora-apk-${{ inputs.job_id }}
+          path: ${{ runner.temp }}/synora-output/*
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Return APK build result to SYNORA
+        if: success()
         env:
           WORKER_URL: ${{ inputs.worker_url }}
           JOB_ID: ${{ inputs.job_id }}
           BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           APK_PATH: ${{ runner.temp }}/synora-output/app-debug.apk
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
-          curl --fail --silent --show-error --max-time 180 \
+          export SHA256
+          python3 -c 'import json,os; print(json.dumps({"status":"completed","run_id":os.environ["RUN_ID"],"sha256":os.environ["SHA256"]}))' > "$RUNNER_TEMP/result.json"
+          curl --fail --silent --show-error --max-time 30 \
             -X POST \
             -H "Authorization: Bearer $BRIDGE_SECRET" \
-            -H "Content-Type: application/vnd.android.package-archive" \
-            -H "X-SYNORA-SHA256: $SHA256" \
-            --data-binary @"$APK_PATH" \
+            -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/result.json" \
             "$WORKER_URL/api/bridge/builds/$JOB_ID/result"
 
       - name: Report build failure to SYNORA
@@ -153,19 +165,10 @@ jobs:
         run: |
           set +e
           if [[ "$JOB_ID" =~ ^[a-f0-9]{32}$ ]] && [[ "$WORKER_URL" == https://*.workers.dev* ]] && [[ -n "$BRIDGE_SECRET" ]]; then
-            printf '%s' '{"error":"Android build failed. Check the GitHub Actions job log for details."}' |
+            printf '%s' '{"status":"failed","error":"Android build failed. Check the GitHub Actions job log for details."}' |
               curl --silent --show-error --max-time 20 -X POST \
                 -H "Authorization: Bearer $BRIDGE_SECRET" \
                 -H "Content-Type: application/json" \
                 --data-binary @- \
                 "$WORKER_URL/api/bridge/builds/$JOB_ID/result" >/dev/null
           fi
-
-      - name: Upload APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: synora-apk-${{ inputs.job_id }}
-          path: ${{ runner.temp }}/synora-output/*
-          if-no-files-found: error
-          retention-days: 2
