@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - synora-web-worker
+      - synora-image-integration-20261202
     paths:
       - 'src/worker.js'
       - '.github/workflows/synora-worker-check.yml'

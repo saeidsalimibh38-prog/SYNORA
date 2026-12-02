@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cloudflare-workers
+      - synora-image-integration-20261202
   pull_request:
     branches:
       - cloudflare-workers
