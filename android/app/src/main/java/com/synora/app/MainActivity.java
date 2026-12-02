@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
         bottom.setBackground(shape(Color.rgb(13, 24, 42), LINE, 18));
         page.addView(bottom, navp);
         bottom.addView(navItem("⌂", "خانه", true), new LinearLayout.LayoutParams(0, -1, 1));
-        TextView chatNav = navItem("◉", "گفتگو", false);
+        View chatNav = navItem("◉", "گفتگو", false);
         bottom.addView(chatNav, new LinearLayout.LayoutParams(0, -1, 1));
         chatNav.setOnClickListener(v -> openWorkspace());
         bottom.addView(navItem("▦", "ابزارها", false), new LinearLayout.LayoutParams(0, -1, 1));
