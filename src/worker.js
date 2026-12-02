@@ -953,6 +953,14 @@ function extractAssistantText(value) {
   return "";
 }
 
+function isManusImageAttachment(file) {
+  if (!file || typeof file !== "object") return false;
+  const type = String(file.type || "").toLowerCase();
+  const contentType = String(file.content_type || "").toLowerCase().split(";")[0].trim();
+  const filename = String(file.filename || "").toLowerCase();
+  return type === "image" || contentType.startsWith("image/") || /\\.(png|jpe?g|gif|webp|avif|bmp|tiff?)$/.test(filename);
+}
+
 function findFinalAssistantMessage(messages) {
   if (!Array.isArray(messages)) return null;
   let latestTextMessage = null;
@@ -970,7 +978,7 @@ function findFinalAssistantMessage(messages) {
       delivery_kind: deliveryKind || null,
       attachments: Array.isArray(message.attachments) ? message.attachments : []
     };
-    if (candidate.attachments.some(file => file && String(file.type || "").toLowerCase() === "image" && typeof file.url === "string")) return candidate;
+    if (candidate.attachments.some(file => isManusImageAttachment(file) && typeof file.url === "string" && file.url.trim())) return candidate;
     if (!latestTextMessage) latestTextMessage = candidate;
   }
   return latestTextMessage;
@@ -1018,7 +1026,7 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   if (!finalMessage || !Array.isArray(finalMessage.attachments)) return fail("select_attachment", "NO_MESSAGE_ATTACHMENTS");
 
   const imageAttachments = finalMessage.attachments.filter(item =>
-    item && String(item.type || "").toLowerCase() === "image" && typeof item.url === "string" && item.url.trim());
+    isManusImageAttachment(item) && typeof item.url === "string" && item.url.trim());
   diagnostics.attachment_count = finalMessage.attachments.length;
   diagnostics.image_attachment_count = imageAttachments.length;
   if (!imageAttachments.length) return fail("select_attachment", "NO_IMAGE_ATTACHMENT");
@@ -2717,7 +2725,19 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
         pagination_complete: paginationComplete,
         assistant_messages_seen: assistantMessages.length,
         assistant_messages_with_attachments: assistantMessages.filter(item => Array.isArray(item.assistant_message.attachments) && item.assistant_message.attachments.length > 0).length,
-        image_attachments_seen: assistantMessages.reduce((count, item) => count + (Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.filter(file => file && String(file.type || "").toLowerCase() === "image").length : 0), 0),
+        image_attachments_seen: assistantMessages.reduce((count, item) => count + (Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.filter(file => isManusImageAttachment(file)).length : 0), 0),
+        attachment_candidates: assistantMessages.flatMap(item => Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.map(file => {
+          let host = null;
+          try { host = file && typeof file.url === "string" ? new URL(file.url).hostname : null; } catch {}
+          return {
+            type: typeof file?.type === "string" ? file.type.slice(0, 30) : null,
+            filename: typeof file?.filename === "string" ? file.filename.slice(0, 120) : null,
+            content_type: typeof file?.content_type === "string" ? file.content_type.slice(0, 80) : null,
+            has_path: typeof file?.path === "string" && Boolean(file.path),
+            has_url: typeof file?.url === "string" && Boolean(file.url),
+            host
+          };
+        }) : []).slice(0, 12),
         media_attached: Boolean(media),
         image_stage: imageDiagnostics.stage,
         image_code: imageDiagnostics.code,
