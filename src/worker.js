@@ -2162,7 +2162,7 @@ function showPersistentImageError(detail,error){
   technical.rows=5;
   technical.setAttribute('aria-label','جزئیات خطای ساخت تصویر');
   technical.style.cssText='display:block;width:100%;box-sizing:border-box;resize:vertical;background:#0a1222;border:1px solid #405174;border-radius:10px;color:#dce7ff;padding:10px;font:13px/1.8 monospace;direction:auto';
-  technical.value=['SYNORA image generation error','Time: '+new Date().toISOString(),'HTTP status: '+(error&&error.httpStatus?error.httpStatus:'unknown'),'Error name: '+(error&&error.name?error.name:'Error'),'Message: '+detail,'API code: '+(error&&error.apiCode?error.apiCode:'not provided')].join('\n');
+  technical.value=['SYNORA image generation error','Time: '+new Date().toISOString(),'HTTP status: '+(error&&error.httpStatus?error.httpStatus:'unknown'),'Error name: '+(error&&error.name?error.name:'Error'),'Message: '+detail,'API code: '+(error&&error.apiCode?error.apiCode:'not provided')].join('\\n');
   const actions=document.createElement('div');
   actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px';
   const copy=document.createElement('button');
