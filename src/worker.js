@@ -1441,7 +1441,7 @@ async function buildGeminiInput(env, message, attachments = []) {
     if (totalBytes > MAX_FILE_BYTES) { const error = new Error("مجموع حجم فایل‌های پیوست نباید بیشتر از ۲۰ مگابایت باشد."); error.status = 413; error.monitoringStage = "provider_file"; error.monitoringCode = "GEMINI_TOTAL_FILE_LIMIT"; error.retryable = false; throw error; }
     const extension = file.filename.split(".").pop().toLowerCase();
     if (extension === "txt" || extension === "zip") {
-      const text = extension === "zip"
+      const text = extension === "zip" && !stored.metadata.extracted_from_zip
         ? await extractZipText(stored.bytes)
         : new TextDecoder("utf-8", { fatal: false }).decode(stored.bytes);
       input.push({ type: "text", text: "\n\n[فایل پیوست: " + file.filename + "]\n" + text });
@@ -1462,7 +1462,7 @@ async function buildOpenRouterContent(env, message, attachments = []) {
     const mime = stored.metadata.mime_type;
     const extension = file.filename.split(".").pop().toLowerCase();
     if (extension === "txt" || extension === "zip") {
-      const text = extension === "zip"
+      const text = extension === "zip" && !stored.metadata.extracted_from_zip
         ? await extractZipText(stored.bytes)
         : new TextDecoder("utf-8", { fatal: false }).decode(stored.bytes);
       content.push({ type: "text", text: "\n\n[فایل پیوست: " + file.filename + "]\n" + text });
