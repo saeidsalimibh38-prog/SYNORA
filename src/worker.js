@@ -191,7 +191,7 @@ async function readMonitoringSnapshot(env) {
     },
     components: {
       history_storage: Boolean(env.SYNORA_HISTORY),
-      apk_build_storage: Boolean(env.SYNORA_BUILDS),
+      apk_build_storage: Boolean(env.SYNORA_HISTORY),
       github_actions_token: Boolean(env.GITHUB_ACTIONS_TOKEN),
       idempotency_store: Boolean(env.SYNORA_IDEMPOTENCY),
       rate_limiter: Boolean(env.SYNORA_RATE_LIMITER && typeof env.SYNORA_RATE_LIMITER.limit === "function"),
@@ -1065,7 +1065,7 @@ const WEB_APP = "<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n<meta 
 
 
 const BUILD_SOURCE_MAX_BYTES = 20 * 1024 * 1024;
-const BUILD_RESULT_MAX_BYTES = 100 * 1024 * 1024;
+const BUILD_SOURCE_TTL_SECONDS = 2 * 24 * 60 * 60;
 const BUILD_META_TTL_SECONDS = 7 * 24 * 60 * 60;
 function buildMetaKey(id) { return "build:v1:" + id; }
 function validBuildId(id) { return /^[a-f0-9]{32}$/.test(id); }
@@ -1099,7 +1099,7 @@ async function dispatchAndroidBuild(env, workerUrl, jobId) {
   }
 }
 async function handleBuildApi(request, env, url) {
-  if (!env.SYNORA_BUILDS || !env.SYNORA_HISTORY) return json({ ok: false, error: "APK build storage is not configured. Configure the SYNORA_BUILDS R2 binding first." }, 503);
+  if (!env.SYNORA_HISTORY) return json({ ok: false, error: "APK build storage is not configured. The SYNORA_HISTORY KV binding is required." }, 503);
   if (request.method === "POST" && url.pathname === "/api/builds") {
     if (request.headers.get("x-synora-confirm-build") !== "true") return json({ ok: false, error: "برای شروع ساخت باید تأیید صریح ارسال شود." }, 400);
     const filename = (request.headers.get("x-synora-filename") || "").trim();
@@ -1111,9 +1111,9 @@ async function handleBuildApi(request, env, url) {
     const view = new Uint8Array(bytes);
     if (view[0] !== 0x50 || view[1] !== 0x4b) return json({ ok: false, error: "محتوای فایل ZIP معتبر نیست." }, 415);
     const id = crypto.randomUUID().replace(/-/g, "");
-    const sourceKey = "builds/" + id + "/source.zip";
-    const meta = { id, status: "queued", filename: filename.slice(0, 180), source_key: sourceKey, created_at: Date.now(), updated_at: Date.now(), artifact_key: null, error: null };
-    await env.SYNORA_BUILDS.put(sourceKey, bytes, { httpMetadata: { contentType: "application/zip" } });
+    const sourceKey = "build:source:v1:" + id;
+    const meta = { id, status: "queued", filename: filename.slice(0, 180), source_key: sourceKey, created_at: Date.now(), updated_at: Date.now(), artifact_url: null, run_id: null, error: null };
+    await env.SYNORA_HISTORY.put(sourceKey, bytes, { expirationTtl: BUILD_SOURCE_TTL_SECONDS });
     await putBuildMeta(env, meta);
     try {
       await dispatchAndroidBuild(env, url.origin, id);
@@ -1135,12 +1135,10 @@ async function handleBuildApi(request, env, url) {
     const meta = await getBuildMeta(env, id);
     if (!meta) return json({ ok: false, error: "درخواست ساخت پیدا نشد." }, 404);
     if (match[2] === "/download") {
-      if (meta.status !== "completed" || !meta.artifact_key) return json({ ok: false, error: "فایل APK هنوز آماده نیست." }, 409);
-      const object = await env.SYNORA_BUILDS.get(meta.artifact_key);
-      if (!object) return json({ ok: false, error: "فایل خروجی در دسترس نیست." }, 404);
-      return new Response(object.body, { headers: { "content-type": "application/vnd.android.package-archive", "content-length": String(object.size), "content-disposition": 'attachment; filename="synora-app-debug.apk"', "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+      if (meta.status !== "completed" || !meta.artifact_url) return json({ ok: false, error: "فایل APK هنوز آماده نیست." }, 409);
+      return Response.redirect(meta.artifact_url, 302);
     }
-    return json({ ok: true, build: { id: meta.id, status: meta.status, created_at: meta.created_at, updated_at: meta.updated_at, error: meta.error, sha256: meta.sha256 || null, artifact_size: meta.artifact_size || null } });
+    return json({ ok: true, build: { id: meta.id, status: meta.status, created_at: meta.created_at, updated_at: meta.updated_at, error: meta.error, sha256: meta.sha256 || null, artifact_url: meta.artifact_url || null, run_id: meta.run_id || null } });
   }
   return json({ ok: false, error: "Build route not found." }, 404);
 }
@@ -1157,6 +1155,43 @@ async function handleBridge(request, env, url) {
   if (bridgeRate) return bridgeRate;
   if (!env.SYNORA_HISTORY) {
     return json({ ok: false, error: "Bridge storage is not configured." }, 503);
+  }
+
+  const buildSourceMatch = url.pathname.match(/^\/api\/bridge\/builds\/([a-f0-9]{32})\/source$/);
+  if (request.method === "GET" && buildSourceMatch) {
+    const meta = await getBuildMeta(env, buildSourceMatch[1]);
+    if (!meta || typeof meta.source_key !== "string") return json({ ok: false, error: "Build source not found." }, 404);
+    const source = await env.SYNORA_HISTORY.get(meta.source_key, "arrayBuffer");
+    if (!source) return json({ ok: false, error: "Build source has expired." }, 404);
+    return new Response(source, { headers: { "content-type": "application/zip", "content-disposition": 'attachment; filename="source.zip"', "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  }
+
+  const buildResultMatch = url.pathname.match(/^\/api\/bridge\/builds\/([a-f0-9]{32})\/result$/);
+  if (request.method === "POST" && buildResultMatch) {
+    const meta = await getBuildMeta(env, buildResultMatch[1]);
+    if (!meta) return json({ ok: false, error: "Build request not found." }, 404);
+    const parsed = await readJson(request);
+    if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
+    const input = parsed.value;
+    if (input.status === "completed") {
+      const runId = String(input.run_id || "");
+      const sha256 = String(input.sha256 || "");
+      if (!/^\d{5,}$/.test(runId) || !/^[a-f0-9]{64}$/i.test(sha256)) return json({ ok: false, error: "Invalid successful build result." }, 400);
+      meta.status = "completed";
+      meta.run_id = runId;
+      meta.sha256 = sha256.toLowerCase();
+      meta.artifact_url = "https://github.com/saeidsalimibh38-prog/SYNORA/actions/runs/" + runId;
+      meta.error = null;
+    } else if (input.status === "failed") {
+      meta.status = "failed";
+      meta.error = typeof input.error === "string" ? input.error.slice(0, 500) : "Android build failed.";
+      meta.artifact_url = null;
+    } else {
+      return json({ ok: false, error: "Build result status must be completed or failed." }, 400);
+    }
+    meta.updated_at = Date.now();
+    await putBuildMeta(env, meta);
+    return json({ ok: true, build: { id: meta.id, status: meta.status, artifact_url: meta.artifact_url, run_id: meta.run_id } });
   }
 
   const bridgeFileMatch = url.pathname.match(/^\/api\/bridge\/files\/(\d+)$/);
