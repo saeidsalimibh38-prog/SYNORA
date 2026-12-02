@@ -127,14 +127,12 @@ public class MainActivity extends Activity {
         page.addView(hero, hp);
         TextView eyebrow = label("مرکز فرماندهی شخصی تو", 11, CYAN, true);
         hero.addView(eyebrow);
-        TextView title = label("ایده‌هایت را
-به نتیجه تبدیل کن.", 27, TEXT, true);
+        TextView title = label("ایده‌هایت را\nبه نتیجه تبدیل کن.", 27, TEXT, true);
         title.setGravity(Gravity.RIGHT);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
         tp.topMargin = dp(10);
         hero.addView(title, tp);
-        TextView desc = label("گفتگو، ساخت ابزار و مدیریت پروژه‌ها؛
-همه در یک فضای منظم و یکپارچه.", 13, MUTED, false);
+        TextView desc = label("گفتگو، ساخت ابزار و مدیریت پروژه‌ها؛\nهمه در یک فضای منظم و یکپارچه.", 13, MUTED, false);
         desc.setGravity(Gravity.RIGHT);
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-1, -2);
         dp.topMargin = dp(8);
