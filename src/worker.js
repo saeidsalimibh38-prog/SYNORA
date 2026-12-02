@@ -2066,7 +2066,8 @@ function synoraImageIntent(text){
   const value=String(text||'').trim().toLowerCase();
   if(!value)return false;
   const action=/(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|درست\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|draw|generate|create|make)\\s*.{0,200}(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork)|(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork).{0,200}(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|درست\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|draw|generate|create)/i;
-  return action.test(value);
+  const implicitImageAction=/(?:^|\\s)(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|generate|create|draw)\\s*[.!؟?]*$/i;
+  return action.test(value)||implicitImageAction.test(value);
 }
 function openSynoraImageViewer(src){
   if(!src)return;
