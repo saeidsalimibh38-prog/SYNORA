@@ -1025,7 +1025,7 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
 
   const content = String(finalMessage.content || "");
   const destinations = [];
-  const markdownLinks = content.matchAll(/!?\\[[^\\]]*\\]\\(\\s*(?:<([^>]+)>|([^\\s)]+))(?:\\s+["'][^)]*["'])?\\s*\\)/g);
+    const markdownLinks = content.matchAll(/!?\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^)]*["'])?\s*\)/g);
   for (const match of markdownLinks) destinations.push(normalizeManusAttachmentPath(match[1] || match[2]));
 
   let attachment = imageAttachments.find(item =>
