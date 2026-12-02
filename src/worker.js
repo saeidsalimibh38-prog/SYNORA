@@ -100,7 +100,7 @@ async function enforceRateLimit(env, key, delta = 1) {
 
 function monitoringRoute(path) {
   if (path === "/api/images/generate") return "image_generate";
-  if (/^\\/api\\/images\\/[a-f0-9]{32}$/.test(path)) return "image_read";
+  if (/^\/api\/images\/[a-f0-9]{32}$/.test(path)) return "image_read";
   if (path === "/api/tasks") return "task_create";
   if (path === "/api/tasks/continue") return "task_continue";
   if (/^\/api\/tasks\/[^/]+\/result$/.test(path)) return "task_result";
