@@ -697,7 +697,7 @@ async function callOpenRouter(env, messages, preferredModel = null) {
   if (!response.ok || data?.error) {
     const upstreamMessage = typeof data?.error?.message === "string" ? data.error.message.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 300) : "";
     const retryAfterHeader = response.headers.get("retry-after") || "";
-    const retryAfterSeconds = /^\\d{1,5}$/.test(retryAfterHeader) ? Math.min(86400, Number(retryAfterHeader)) : null;
+    const retryAfterSeconds = /^\d{1,5}$/.test(retryAfterHeader) ? Math.min(86400, Number(retryAfterHeader)) : null;
     const rateLimitMessage = response.status === 429
       ? "محدودیت درخواست OpenRouter (HTTP 429)." + (retryAfterSeconds !== null ? " زمان پیشنهادی برای تلاش دوباره: " + retryAfterSeconds + " ثانیه." : " زمان تلاش مجدد از طرف ارائه‌دهنده اعلام نشده است.") + (upstreamMessage ? " جزئیات ارائه‌دهنده: " + upstreamMessage : "")
       : "OpenRouter returned an upstream error (HTTP " + response.status + ")." + (upstreamMessage ? " " + upstreamMessage : "");
