@@ -25,3 +25,7 @@ new_sqlite_classes = ["IdempotencyStore"]
 
 [version_metadata]
 binding = "CF_VERSION_METADATA"
+
+[[r2_buckets]]
+binding = "SYNORA_BUILDS"
+bucket_name = "synora-build-artifacts"
