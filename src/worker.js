@@ -1511,7 +1511,7 @@ function hasZipAttachment(attachments = []) {
 function withZipProjectAnalysis(message, attachments = []) {
   if (!hasZipAttachment(attachments)) return typeof message === "string" ? message : "";
   const userMessage = typeof message === "string" && message.trim() ? message.trim() : "لطفاً پروژه داخل فایل ZIP را بررسی کن.";
-  return ZIP_PROJECT_ANALYSIS_INSTRUCTION + "\\n\\nدرخواست کاربر: " + userMessage;
+  return ZIP_PROJECT_ANALYSIS_INSTRUCTION + "\n\nدرخواست کاربر: " + userMessage;
 }
 
 function buildManusMessageContent(message, attachments = []) {
