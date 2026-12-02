@@ -1085,6 +1085,70 @@ WEB_APP = WEB_APP.replace("</body></html>", `
 .settings-hub-action span{color:#65d5f0;font-size:20px}
 .settings-hub-note{margin-top:14px;padding:12px;border:1px solid #263f5e;border-radius:13px;color:#9fb3ca;font-size:11px;line-height:1.8}
 @media(max-width:800px){.settings-hub-overlay{padding:10px 10px 88px}.settings-hub-shell{max-height:calc(100dvh - 112px);padding:16px;border-radius:19px}}
+
+/* Mobile viewport and bottom-navigation collision fix */
+@media(max-width:800px){
+  html,body{
+    width:100%;
+    max-width:100%;
+    min-height:100%;
+    margin:0;
+    overflow-x:hidden;
+  }
+  body{min-height:100dvh}
+  .app{
+    display:block;
+    width:100%;
+    max-width:100%;
+    height:100dvh;
+    min-height:100dvh;
+    padding:0 0 calc(88px + env(safe-area-inset-bottom));
+    overflow-x:hidden;
+  }
+  .main{
+    width:100%;
+    max-width:100%;
+    height:calc(100dvh - 88px - env(safe-area-inset-bottom));
+    min-height:0;
+    max-height:calc(100dvh - 88px - env(safe-area-inset-bottom));
+    overflow:hidden;
+    border-radius:0;
+  }
+  .messages{
+    flex:1 1 0;
+    min-height:0;
+    max-width:100%;
+    overflow-y:auto;
+    overflow-x:hidden;
+    overscroll-behavior:contain;
+  }
+  .composer-wrap{
+    flex:0 0 auto;
+    min-width:0;
+    max-width:100%;
+    padding-bottom:10px;
+  }
+  .composer,.provider-row,.topbar,.top-actions{
+    min-width:0;
+    max-width:100%;
+  }
+  .composer textarea{min-width:0}
+  .app-bottom-nav{
+    position:fixed;
+    z-index:1000;
+    right:12px;
+    left:12px;
+    bottom:max(8px,env(safe-area-inset-bottom));
+    width:auto;
+    max-width:calc(100vw - 24px);
+    height:66px;
+  }
+  .sidebar:not(.open){display:none!important}
+  aside:not(.sidebar),.mobile-sidebar,.drawer{
+    max-width:100vw;
+  }
+  [style*="left: -"],[style*="translateX(-"]{max-width:100vw}
+}
 </style>
 <div class="overlay settings-hub-overlay" id="settingsHub" role="dialog" aria-modal="true" aria-labelledby="settingsHubTitle">
  <section class="settings-hub-shell">
