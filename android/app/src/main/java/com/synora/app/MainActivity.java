@@ -227,7 +227,7 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private TextView navItem(String icon, String name, boolean selected) {
+    private View navItem(String icon, String name, boolean selected) {
         LinearLayout item = column();
         item.setGravity(Gravity.CENTER);
         TextView i = label(icon, 19, selected ? CYAN : MUTED, true);
@@ -236,16 +236,7 @@ public class MainActivity extends Activity {
         TextView t = label(name, 10, selected ? TEXT : MUTED, selected);
         t.setGravity(Gravity.CENTER);
         item.addView(t);
-        return wrapNav(item);
-    }
-
-    private TextView wrapNav(LinearLayout item) {
-        TextView proxy = label("", 1, TEXT, false);
-        proxy.setVisibility(View.GONE);
-        item.setOnClickListener(v -> { });
-        return new TextView(this) {{
-            setVisibility(View.GONE);
-        }};
+        return item;
     }
 
     private Button actionButton(String text, boolean primary) {
