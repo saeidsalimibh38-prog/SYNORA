@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
     private boolean showingWeb = false;
+    private String pendingWebAction = "";
     private static final int FILE_CHOOSER_REQUEST = 4107;
 
     @Override public void onCreate(Bundle state) {
@@ -187,8 +188,12 @@ public class MainActivity extends Activity {
         View chatNav = navItem("◉", "گفتگو", false);
         bottom.addView(chatNav, new LinearLayout.LayoutParams(0, -1, 1));
         chatNav.setOnClickListener(v -> openWorkspace());
-        bottom.addView(navItem("▦", "ابزارها", false), new LinearLayout.LayoutParams(0, -1, 1));
-        bottom.addView(navItem("⚙", "تنظیمات", false), new LinearLayout.LayoutParams(0, -1, 1));
+        View toolsNav = navItem("▦", "ابزارها", false);
+        bottom.addView(toolsNav, new LinearLayout.LayoutParams(0, -1, 1));
+        toolsNav.setOnClickListener(v -> openWorkspace("tools"));
+        View settingsNav = navItem("⚙", "تنظیمات", false);
+        bottom.addView(settingsNav, new LinearLayout.LayoutParams(0, -1, 1));
+        settingsNav.setOnClickListener(v -> openWorkspace("settings"));
 
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
     }
@@ -221,7 +226,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(9);
         card.addView(link, lp);
-        card.setOnClickListener(v -> openWorkspace());
+        card.setOnClickListener(v -> {
+            if ("ساخت اپلیکیشن".equals(title)) openWorkspace("tools");
+            else if ("اتصال‌ها و پل‌ها".equals(title)) openWorkspace("settings");
+            else openWorkspace();
+        });
         return card;
     }
 
@@ -248,13 +257,27 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private void openWorkspace() {
+    private void openWorkspace() { openWorkspace(""); }
+
+    private void openWorkspace(String action) {
+        if (action != null && !action.isEmpty()) pendingWebAction = action;
         if (webView == null) createWebView();
         showingWeb = true;
         root.removeAllViews();
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(progress, new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP));
         if (webView.getUrl() == null) webView.loadUrl(HOME);
+        else runPendingWebAction();
+    }
+
+    private void runPendingWebAction() {
+        if (webView == null || pendingWebAction.isEmpty()) return;
+        String target = "tools".equals(pendingWebAction) ? "bottomTools"
+                : "settings".equals(pendingWebAction) ? "bottomSettings" : "";
+        pendingWebAction = "";
+        if (!target.isEmpty()) {
+            webView.evaluateJavascript("(function(){var el=document.getElementById('" + target + "');if(el)el.click();})();", null);
+        }
     }
 
     private void createWebView() {
@@ -273,6 +296,9 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
         webView.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                runPendingWebAction();
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme();
