@@ -1,4 +1,4 @@
-import { Unzip, UnzipInflate } from "fflate";
+import { Unzip, UnzipInflate, UnzipPassThrough } from "fflate";
 const TASK_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -39,6 +39,7 @@ function extractZipText(bytes) {
       try { file.start(); } catch { failure = new Error("فشرده‌سازی این ZIP پشتیبانی نمی‌شود."); }
     });
     unzip.register(UnzipInflate);
+    unzip.register(UnzipPassThrough);
     try { unzip.push(bytes, true); } catch { failure = failure || new Error("خواندن ZIP ناموفق بود."); }
     if (failure) return reject(failure);
     if (!sections.length) return reject(new Error("در ZIP فایل متنی یا سورس قابل‌خواندن پیدا نشد."));
@@ -1565,7 +1566,7 @@ async function handle(request, env) {
     const providerAllowed = providerId === "manus"
       ? ["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(extension)
       : ["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(extension);
-    if (!filename || !mimeType || !providerAllowed) return json({ ok: false, error: providerId === "manus" ? "فقط PDF، DOCX، TXT، PNG، JPG و WEBP پشتیبانی می‌شوند." : "برای این ارائه‌دهنده فقط PDF، TXT و تصاویر PNG/JPG/WEBP پشتیبانی می‌شوند." }, 415);
+    if (!filename || !mimeType || !providerAllowed) return json({ ok: false, error: providerId === "manus" ? "فقط PDF، DOCX، TXT، ZIP، PNG، JPG و WEBP پشتیبانی می‌شوند." : "برای این ارائه‌دهنده PDF، TXT، ZIP و تصاویر PNG/JPG/WEBP پشتیبانی می‌شوند." }, 415);
     const declaredLength = Number(request.headers.get("content-length") || 0);
     if (declaredLength > MAX_FILE_BYTES) return json({ ok: false, error: "حجم هر فایل نباید بیشتر از ۲۰ مگابایت باشد." }, 413);
     const bytes = new Uint8Array(await request.arrayBuffer());
@@ -1863,7 +1864,7 @@ async function handle(request, env) {
     const attachments = normalizeAttachments(input.attachments);
     if (!attachments) return json({ ok: false, error: "فهرست فایل‌های پیوست معتبر نیست یا بیش از ۴ فایل انتخاب شده است." }, 400);
     if (attachments.length && provider.id === "manus" && attachments.some(file => !["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "نوع فایل پیوست برای Manus پشتیبانی نمی‌شود." }, 415);
-    if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT و تصاویر پشتیبانی می‌شوند." }, 415);
+    if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT، ZIP و تصاویر پشتیبانی می‌شوند." }, 415);
     const requestBody = {
       message: { content: provider.id === "manus" ? buildManusMessageContent(input.message, attachments) : input.message.trim() },
       attachments: provider.id === "manus" ? [] : attachments,
@@ -1930,7 +1931,7 @@ async function handle(request, env) {
     const attachments = normalizeAttachments(input.attachments);
     if (!attachments) return json({ ok: false, error: "فهرست فایل‌های پیوست معتبر نیست یا بیش از ۴ فایل انتخاب شده است." }, 400);
     if (attachments.length && provider.id === "manus" && attachments.some(file => !["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "نوع فایل پیوست برای Manus پشتیبانی نمی‌شود." }, 415);
-    if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT و تصاویر پشتیبانی می‌شوند." }, 415);
+    if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT، ZIP و تصاویر پشتیبانی می‌شوند." }, 415);
     const requestBody = { task_id: taskId, message: { content: provider.id === "manus" ? buildManusMessageContent(input.message, attachments) : input.message.trim() }, attachments: provider.id === "manus" ? [] : attachments };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.continue", provider_id: provider.id, body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
@@ -1976,7 +1977,7 @@ async function handle(request, env) {
       const attachments = normalizeAttachments(input.attachments);
       if (!attachments) return json({ ok: false, error: "فهرست فایل‌های پیوست معتبر نیست یا بیش از ۴ فایل انتخاب شده است." }, 400);
       if (attachments.length && provider.id === "manus" && attachments.some(file => !["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "نوع فایل پیوست برای Manus پشتیبانی نمی‌شود." }, 415);
-    if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT و تصاویر پشتیبانی می‌شوند." }, 415);
+    if (attachments.length && provider.id !== "manus" && attachments.some(file => !["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(file.filename.split(".").pop().toLowerCase()))) return json({ ok: false, error: "برای Gemini و OpenRouter فقط PDF، TXT، ZIP و تصاویر پشتیبانی می‌شوند." }, 415);
       const requestBody = { task_id: taskId, message: { content: provider.id === "manus" ? buildManusMessageContent(input.message, attachments) : input.message.trim() }, attachments: provider.id === "manus" ? [] : attachments };
       const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.sendMessage", provider_id: provider.id, body: requestBody }));
       return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
