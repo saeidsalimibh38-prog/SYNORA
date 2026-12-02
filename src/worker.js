@@ -2100,7 +2100,7 @@ async function attachImageToMessage(wrap,id){
   const image=document.createElement('img');
   image.className='generated-image';
   image.alt='تصویر تولیدشده در SYNORA؛ برای نمایش بزرگ لمس کن';
-  image.loading='lazy';
+  image.loading='eager';
   image.decoding='async';
   image.tabIndex=0;
   const open=()=>{if(image.dataset.viewerSrc)openSynoraImageViewer(image.dataset.viewerSrc)};
@@ -2108,19 +2108,36 @@ async function attachImageToMessage(wrap,id){
   image.addEventListener('keydown',(event)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open()}});
   const status=document.createElement('div');
   status.className='generated-image-status';
-  status.textContent='در حال بارگذاری تصویر ذخیره‌شده…';
+  status.textContent='در حال بارگذاری تصویر دریافتی…';
   wrap.append(image,status);
+  let objectUrl=null;
   try{
     const response=await fetch('/api/images/'+id,{headers:{Authorization:'Bearer '+token}});
-    if(!response.ok)throw new Error(response.status===404?'فایل تصویر منقضی یا حذف شده است.':'دریافت تصویر ناموفق بود.');
+    const contentType=response.headers.get('content-type')||'نامشخص';
+    if(!response.ok){
+      let detail='';
+      try{const data=await response.clone().json();if(typeof data.error==='string')detail='؛ توضیح سرور: '+data.error}catch{}
+      throw new Error('HTTP '+response.status+'؛ نوع پاسخ: '+contentType+detail);
+    }
     const blob=await response.blob();
-    if(!blob.type.startsWith('image/'))throw new Error('قالب تصویر معتبر نیست.');
-    const objectUrl=URL.createObjectURL(blob);
+    if(!blob.type.startsWith('image/'))throw new Error('پاسخ سرور تصویر نیست؛ نوع: '+(blob.type||contentType)+'؛ حجم: '+blob.size+' بایت');
+    const head=new Uint8Array(await blob.slice(0,16).arrayBuffer());
+    const signature=Array.from(head).map(value=>value.toString(16).padStart(2,'0')).join(' ');
+    objectUrl=URL.createObjectURL(blob);
     image.onload=()=>{status.remove()};
-    image.onerror=()=>{URL.revokeObjectURL(objectUrl);image.dataset.viewerSrc='';status.textContent='نمایش تصویر ممکن نشد.'};
+    image.onerror=()=>{
+      if(objectUrl)URL.revokeObjectURL(objectUrl);
+      image.dataset.viewerSrc='';
+      status.textContent='تصویر دریافت شد اما مرورگر نتوانست آن را باز کند؛ نوع: '+(blob.type||contentType)+'؛ حجم: '+blob.size+' بایت؛ امضای فایل: '+(signature||'خالی');
+    };
     image.dataset.viewerSrc=objectUrl;
     image.src=objectUrl;
-  }catch(error){image.remove();status.textContent=error.message||'دریافت تصویر ناموفق بود.'}
+  }catch(error){
+    image.remove();
+    const name=error&&error.name?String(error.name):'Error';
+    const message=error&&error.message?String(error.message):'خطای نامشخص';
+    status.textContent='دریافت تصویر ناموفق بود: '+message+(name==='TypeError'?' (خطای شبکه یا دسترسی مرورگر به Worker)':'');
+  }
 }
 function showPersistentImageError(detail,error){
   document.getElementById('imageErrorDialog')?.remove();
