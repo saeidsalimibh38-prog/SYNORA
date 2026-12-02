@@ -1,0 +1,171 @@
+name: SYNORA APK Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "SYNORA build job identifier"
+        required: true
+        type: string
+      worker_url:
+        description: "SYNORA Worker base URL"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-apk-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate request and download source
+        id: source
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$JOB_ID" =~ ^[a-f0-9]{32}$ ]] || { echo "Invalid job id"; exit 1; }
+          python3 - <<'PY'
+          import os, urllib.parse
+          u = urllib.parse.urlparse(os.environ["WORKER_URL"])
+          if u.scheme != "https" or not u.hostname or u.username or u.password or u.path not in ("", "/") or u.query or u.fragment:
+              raise SystemExit("Worker URL must be a clean HTTPS origin.")
+          if not u.hostname.endswith(".workers.dev"):
+              raise SystemExit("Worker URL host is not an approved workers.dev host.")
+          PY
+          test -n "$BRIDGE_SECRET" || { echo "SYNORA_BRIDGE_SECRET is not configured"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/synora-source" "$RUNNER_TEMP/synora-output"
+          curl --fail --silent --show-error --location --max-time 120 \
+            -H "Authorization: Bearer $BRIDGE_SECRET" \
+            --max-filesize 20971520 \
+            "$WORKER_URL/api/bridge/builds/$JOB_ID/source" \
+            --output "$RUNNER_TEMP/source.zip"
+          python3 - <<'PY'
+          import os, zipfile
+          p = os.path.join(os.environ["RUNNER_TEMP"], "source.zip")
+          with zipfile.ZipFile(p) as z:
+              infos = z.infolist()
+              if not infos or len(infos) > 5000:
+                  raise SystemExit("ZIP is empty or contains too many entries.")
+              total = 0
+              for i in infos:
+                  n = i.filename.replace("\\", "/")
+                  if n.startswith("/") or any(x == ".." for x in n.split("/")):
+                      raise SystemExit("Unsafe ZIP path detected.")
+                  total += i.file_size
+                  if i.file_size > 100 * 1024 * 1024 or total > 500 * 1024 * 1024:
+                      raise SystemExit("Expanded ZIP size limit exceeded.")
+              z.extractall(os.path.join(os.environ["RUNNER_TEMP"], "synora-source"))
+          PY
+
+      - name: Detect Android Gradle project
+        id: detect
+        env:
+          ROOT: ${{ runner.temp }}/synora-source
+        run: |
+          set -euo pipefail
+          mapfile -t manifests < <(find "$ROOT" -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -20)
+          if [ "${#manifests[@]}" -eq 0 ]; then
+            echo "Unsupported project: no Gradle settings file found. Initial builder supports Android Native Java/Kotlin projects." >&2
+            exit 2
+          fi
+          project_root="$(dirname "${manifests[0]}")"
+          if ! find "$project_root" -type f -name AndroidManifest.xml -print -quit | grep -q .; then
+            echo "Gradle project found, but AndroidManifest.xml is missing." >&2
+            exit 2
+          fi
+          echo "project_root=$project_root" >> "$GITHUB_OUTPUT"
+          echo "Detected Android Gradle project at $project_root"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        working-directory: ${{ steps.detect.outputs.project_root }}
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.parallel=false"
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace --max-workers=2 assembleDebug
+
+      - name: Collect APK
+        env:
+          PROJECT_ROOT: ${{ steps.detect.outputs.project_root }}
+          OUTPUT_ROOT: ${{ runner.temp }}/synora-output
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find "$PROJECT_ROOT" -type f -path "*/build/outputs/apk/*/*.apk" -not -path "*/build/intermediates/*")
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "Build finished but no APK was found." >&2
+            exit 3
+          fi
+          cp "${apks[0]}" "$OUTPUT_ROOT/app-debug.apk"
+          sha256sum "$OUTPUT_ROOT/app-debug.apk" > "$OUTPUT_ROOT/SHA256SUMS.txt"
+          ls -lh "$OUTPUT_ROOT"
+
+      - name: Return APK to SYNORA
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          APK_PATH: ${{ runner.temp }}/synora-output/app-debug.apk
+        run: |
+          set -euo pipefail
+          SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          curl --fail --silent --show-error --max-time 180 \
+            -X POST \
+            -H "Authorization: Bearer $BRIDGE_SECRET" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "X-SYNORA-SHA256: $SHA256" \
+            --data-binary @"$APK_PATH" \
+            "$WORKER_URL/api/bridge/builds/$JOB_ID/result"
+
+      - name: Report build failure to SYNORA
+        if: failure()
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set +e
+          if [[ "$JOB_ID" =~ ^[a-f0-9]{32}$ ]] && [[ "$WORKER_URL" == https://*.workers.dev* ]] && [[ -n "$BRIDGE_SECRET" ]]; then
+            printf '%s' '{"error":"Android build failed. Check the GitHub Actions job log for details."}' |
+              curl --silent --show-error --max-time 20 -X POST \
+                -H "Authorization: Bearer $BRIDGE_SECRET" \
+                -H "Content-Type: application/json" \
+                --data-binary @- \
+                "$WORKER_URL/api/bridge/builds/$JOB_ID/result" >/dev/null
+          fi
+
+      - name: Upload APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synora-apk-${{ inputs.job_id }}
+          path: ${{ runner.temp }}/synora-output/*
+          if-no-files-found: error
+          retention-days: 2
