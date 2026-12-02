@@ -2678,10 +2678,10 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       messages.push(...pageMessages);
       pagesFetched++;
       cursor = typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null;
-      if (!page.has_more || !cursor) {
+      if (!page.has_more) {
         paginationComplete = true;
         cursor = null;
-      } else if (pagesFetched >= maxPages) {
+      } else if (!cursor || pagesFetched >= maxPages) {
         paginationComplete = false;
         cursor = null;
       }
