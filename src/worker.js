@@ -1103,7 +1103,7 @@ async function handleBuildApi(request, env, url) {
   if (request.method === "POST" && url.pathname === "/api/builds") {
     if (request.headers.get("x-synora-confirm-build") !== "true") return json({ ok: false, error: "برای شروع ساخت باید تأیید صریح ارسال شود." }, 400);
     const filename = (request.headers.get("x-synora-filename") || "").trim();
-    if (!filename.toLowerCase().endsWith(".zip") || filename.includes("/") || filename.includes("\\\\")) return json({ ok: false, error: "یک فایل ZIP معتبر انتخاب کن." }, 415);
+    if (!filename.toLowerCase().endsWith(".zip") || filename.includes("/") || filename.includes("\\")) return json({ ok: false, error: "یک فایل ZIP معتبر انتخاب کن." }, 415);
     const declaredLength = Number(request.headers.get("content-length") || 0);
     if (declaredLength > BUILD_SOURCE_MAX_BYTES) return json({ ok: false, error: "حجم ZIP نباید بیشتر از ۲۰ مگابایت باشد." }, 413);
     const bytes = await request.arrayBuffer();
