@@ -1218,7 +1218,7 @@ WEB_APP = WEB_APP.replace("</body></html>", `
 function synoraImageIntent(text){
   const value=String(text||'').trim().toLowerCase();
   if(!value)return false;
-  const action=/(?:بساز(?:ش)?|تولید\\s*کن|ایجاد\\s*کن|طراحی\\s*کن|نقاشی\\s*کن|draw|generate|create|make)\\s*.{0,70}(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork)|(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork).{0,70}(?:بساز(?:ش)?|تولید\\s*کن|ایجاد\\s*کن|طراحی\\s*کن|نقاشی\\s*کن|draw|generate|create)/i;
+  const action=/(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|درست\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|draw|generate|create|make)\\s*.{0,70}(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork)|(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork).{0,70}(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|درست\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|draw|generate|create)/i;
   return action.test(value);
 }
 async function attachImageToMessage(wrap,id){
