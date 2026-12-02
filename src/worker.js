@@ -1068,7 +1068,74 @@ WEB_APP = WEB_APP.replace("</script>\n</body>", "\nlet apkBuildPollTimer = null;
 
 
 WEB_APP = WEB_APP.replace("</body></html>", "\n<div class=\"overlay\" id=\"apkBuilderModal\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"apkBuilderTitle\">\n  <div class=\"modal\" style=\"width:min(560px,100%);max-height:90dvh;overflow:auto\">\n    <h3 id=\"apkBuilderTitle\">ساخت APK از پروژهٔ اندروید</h3>\n    <p>فایل ZIP سورس پروژه را انتخاب کن. حداکثر حجم ۲۰ مگابایت است. در حال حاضر پروژه‌های Android Native با Gradle و Java/Kotlin پشتیبانی می‌شوند؛ پروژه‌های Flutter هنوز پشتیبانی نمی‌شوند.</p>\n    <label for=\"apkZipInput\" style=\"display:block;margin:12px 0 6px;font-size:13px;color:var(--muted)\">فایل ZIP پروژه</label>\n    <input id=\"apkZipInput\" type=\"file\" accept=\".zip,application/zip\" style=\"direction:rtl\">\n    <div id=\"apkZipInfo\" style=\"font-size:12px;color:var(--muted);margin-top:7px\">هنوز فایلی انتخاب نشده است.</div>\n    <label style=\"display:flex;align-items:flex-start;gap:9px;margin-top:15px;font-size:13px;line-height:1.6\">\n      <input id=\"apkBuildConfirm\" type=\"checkbox\" style=\"width:18px;height:18px;flex:0 0 18px;margin-top:3px\">\n      <span>تأیید می‌کنم که فایل انتخاب‌شده سورس پروژهٔ خودم است و می‌خواهم فرایند ساخت APK در GitHub Actions آغاز شود.</span>\n    </label>\n    <div id=\"apkBuildStatus\" role=\"status\" aria-live=\"polite\" style=\"margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:11px;background:#0c1426;font-size:13px;white-space:pre-wrap\">برای شروع، فایل ZIP را انتخاب کن.</div>\n    <div id=\"apkBuildResult\" style=\"margin-top:10px;font-size:13px\"></div>\n    <h4 style=\"margin:18px 0 6px\">تاریخچهٔ ساخت APK</h4>\n    <div id=\"apkBuildHistory\" style=\"font-size:13px;max-height:260px;overflow:auto\">در حال بارگذاری تاریخچه…</div>\n    <div class=\"modal-actions\">\n      <button class=\"primary\" id=\"apkBuildStart\" type=\"button\">شروع ساخت APK</button>\n      <button class=\"secondary\" id=\"apkBuilderClose\" type=\"button\">بستن</button>\n    </div>\n  </div>\n</div>" + "</body></html>");
-WEB_APP = WEB_APP.replace("</body></html>", "<script>\n(function(){\n  const nav=document.querySelector('.app-bottom-nav');\n  if(!nav)return;\n  const setActive=id=>nav.querySelectorAll('button').forEach(button=>button.classList.toggle('active',button.dataset.tab===id));\n  const closeTools=()=>{const modal=$('toolsModal');if(modal)modal.classList.remove('show');};\n  $('bottomHome').addEventListener('click',()=>{setActive('home');closeTools();$('messages').scrollTop=0;$('prompt').blur();});\n  $('bottomChat').addEventListener('click',()=>{setActive('chat');closeTools();$('prompt').focus();});\n  $('bottomTools').addEventListener('click',()=>{setActive('tools');$('toolsModal').classList.add('show');});\n  $('bottomSettings').addEventListener('click',()=>{setActive('settings');closeTools();showModal();});\n  $('closeToolsModal').addEventListener('click',()=>{closeTools();setActive('home');});\n  $('toolsApk').addEventListener('click',()=>{closeTools();setActive('tools');const button=$('apkBuilderOpen');if(button)button.click();});\n  $('toolsBackup').addEventListener('click',()=>{closeTools();const button=$('exportBackup');if(button)button.click();});\n  $('toolsImport').addEventListener('click',()=>{closeTools();const button=$('importBackup');if(button)button.click();});\n  $('toolsLogs').addEventListener('click',()=>{closeTools();const panel=$('statusLog');if(panel){panel.open=true;panel.scrollIntoView({behavior:'smooth',block:'center'});}});\n  $('toolsModal').addEventListener('click',event=>{if(event.target===$('toolsModal'))closeTools();});\n  $('closeModal').addEventListener('click',()=>setActive('home'));\n})();\n</script></body></html>");
+WEB_APP = WEB_APP.replace("</body></html>", `
+<style>
+.settings-hub-overlay{z-index:70;padding:14px 14px 90px;align-items:flex-start}
+.settings-hub-shell{width:min(680px,100%);max-height:calc(100dvh - 120px);overflow:auto;padding:20px;border:1px solid #2b4667;border-radius:22px;background:linear-gradient(155deg,#081326,#0c1c32);box-shadow:0 24px 70px #000b}
+.settings-hub-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:15px;border-bottom:1px solid #2b4667;margin-bottom:16px}
+.settings-hub-head h3{margin:0;color:#f1f7ff;font-size:20px}
+.settings-hub-head p{margin:5px 0 0;color:#9eb2ca;font-size:12px}
+.settings-hub-close{width:40px;height:40px;border:1px solid #34516f;border-radius:13px;background:#142641;color:#eaf5ff;font-size:23px}
+.settings-group-title{margin:17px 0 9px;color:#75dff5;font-size:12px;font-weight:700}
+.settings-hub-list{display:grid;gap:8px}
+.settings-hub-action{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:13px 14px;border:1px solid #263f5e;border-radius:14px;background:#101f35;color:#e7f0fc;text-align:right;font:inherit}
+.settings-hub-action:active{background:#173451}
+.settings-hub-action strong{display:block;font-size:13px}
+.settings-hub-action small{display:block;margin-top:4px;color:#91a7c2;font-size:11px;line-height:1.6}
+.settings-hub-action span{color:#65d5f0;font-size:20px}
+.settings-hub-note{margin-top:14px;padding:12px;border:1px solid #263f5e;border-radius:13px;color:#9fb3ca;font-size:11px;line-height:1.8}
+@media(max-width:800px){.settings-hub-overlay{padding:10px 10px 88px}.settings-hub-shell{max-height:calc(100dvh - 112px);padding:16px;border-radius:19px}}
+</style>
+<div class="overlay settings-hub-overlay" id="settingsHub" role="dialog" aria-modal="true" aria-labelledby="settingsHubTitle">
+ <section class="settings-hub-shell">
+  <header class="settings-hub-head"><div><h3 id="settingsHubTitle">تنظیمات SYNORA</h3><p>مدیریت اتصال، سرویس‌ها و فضای کاری</p></div><button class="settings-hub-close" id="settingsHubClose" type="button" aria-label="بستن">×</button></header>
+  <div class="settings-group-title">اتصال و حساب</div>
+  <div class="settings-hub-list">
+   <button class="settings-hub-action" id="hubConnection" type="button"><div><strong>اتصال و توکن SYNORA</strong><small>بررسی اتصال یا تغییر توکن نشست فعلی</small></div><span>›</span></button>
+   <button class="settings-hub-action" id="hubProviders" type="button"><div><strong>مدیریت ارائه‌دهندگان و مدل‌ها</strong><small>مشاهدهٔ وضعیت Manus و سایر ارائه‌دهندگان</small></div><span>›</span></button>
+  </div>
+  <div class="settings-group-title">وضعیت و اطلاعات سیستم</div>
+  <div class="settings-hub-list">
+   <button class="settings-hub-action" id="hubHealth" type="button"><div><strong>سلامت و مصرف سرویس</strong><small>بررسی وضعیت سرویس و اجزای متصل</small></div><span>›</span></button>
+   <button class="settings-hub-action" id="hubReleases" type="button"><div><strong>تاریخچهٔ تغییرات و انتشارها</strong><small>نسخه‌های ثبت‌شدهٔ SYNORA</small></div><span>›</span></button>
+   <button class="settings-hub-action" id="hubLogs" type="button"><div><strong>گزارش‌ها و خطاها</strong><small>مشاهده و مدیریت گزارش‌های محلی</small></div><span>›</span></button>
+   <button class="settings-hub-action" id="hubHistory" type="button"><div><strong>گفتگوها و سطل زباله</strong><small>جست‌وجو، مرتب‌سازی و بازیابی گفتگوها</small></div><span>›</span></button>
+  </div>
+  <div class="settings-hub-note">تنظیمات محرمانه مثل توکن فقط در نشست مرورگر نگهداری می‌شوند. این صفحه کلیدهای محرمانهٔ سرویس را نمایش نمی‌دهد.</div>
+ </section>
+</div>
+<script>
+(function(){
+ const nav=document.querySelector('.app-bottom-nav'); if(!nav)return;
+ const setActive=id=>nav.querySelectorAll('button').forEach(button=>button.classList.toggle('active',button.dataset.tab===id));
+ const closeTools=()=>{const el=$('toolsModal');if(el)el.classList.remove('show');};
+ const closeSettings=()=>{$('settingsHub').classList.remove('show');};
+ const openSideDetail=(id,buttonId)=>{
+   closeSettings();closeTools();$('sidebar').classList.add('open');
+   const detail=$(id);if(detail){detail.open=true;detail.scrollIntoView({behavior:'smooth',block:'center'});}
+   const button=$(buttonId);if(button)button.click();
+ };
+ $('bottomHome').addEventListener('click',()=>{setActive('home');closeTools();closeSettings();$('sidebar').classList.remove('open');$('messages').scrollTop=0;$('prompt').blur();});
+ $('bottomChat').addEventListener('click',()=>{setActive('chat');closeTools();closeSettings();$('sidebar').classList.remove('open');$('prompt').focus();});
+ $('bottomTools').addEventListener('click',()=>{setActive('tools');closeSettings();$('toolsModal').classList.add('show');});
+ $('bottomSettings').addEventListener('click',()=>{setActive('settings');closeTools();$('sidebar').classList.remove('open');$('settingsHub').classList.add('show');});
+ $('settingsHubClose').addEventListener('click',()=>{closeSettings();setActive('home');});
+ $('hubConnection').addEventListener('click',()=>{closeSettings();showModal();});
+ $('hubProviders').addEventListener('click',()=>openSideDetail('providerAdminAccordion','providerAdminRefresh'));
+ $('hubHealth').addEventListener('click',()=>openSideDetail('monitorRefresh','monitorRefresh'));
+ $('hubReleases').addEventListener('click',()=>openSideDetail('releaseRefresh','releaseRefresh'));
+ $('hubLogs').addEventListener('click',()=>openSideDetail('statusLog','statusLog'));
+ $('hubHistory').addEventListener('click',()=>{closeSettings();$('sidebar').classList.add('open');$('historyAccordion').open=true;$('historyAccordion').scrollIntoView({behavior:'smooth',block:'center'});});
+ $('closeToolsModal').addEventListener('click',()=>{closeTools();setActive('home');});
+ $('toolsApk').addEventListener('click',()=>{closeTools();setActive('tools');const b=$('apkBuilderOpen');if(b)b.click();});
+ $('toolsBackup').addEventListener('click',()=>{closeTools();const b=$('exportBackup');if(b)b.click();});
+ $('toolsImport').addEventListener('click',()=>{closeTools();const b=$('importBackup');if(b)b.click();});
+ $('toolsLogs').addEventListener('click',()=>{closeTools();setActive('settings');openSideDetail('statusLog','statusLog');});
+ $('toolsModal').addEventListener('click',e=>{if(e.target===$('toolsModal'))closeTools();});
+ $('settingsHub').addEventListener('click',e=>{if(e.target===$('settingsHub'))closeSettings();});
+ $('closeModal').addEventListener('click',()=>{setActive('settings');});
+})();
+</script></body></html>`);
 const BUILD_SOURCE_MAX_BYTES = 20 * 1024 * 1024;
 const BUILD_SOURCE_TTL_SECONDS = 2 * 24 * 60 * 60;
 const BUILD_META_TTL_SECONDS = 7 * 24 * 60 * 60;
