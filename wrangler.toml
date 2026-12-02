@@ -9,7 +9,7 @@ id = "REPLACE_WITH_LAB_KV_NAMESPACE_ID"
 
 [[ratelimits]]
 name = "SYNORA_RATE_LIMITER"
-namespace_id = "861203011246"
+namespace_id = "96261202024617"
 
   [ratelimits.simple]
   limit = 120
