@@ -2385,7 +2385,15 @@ async function handle(request, env) {
       }
       let generated;
       try {
-        generated = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
+        const imagePrompt = [
+          "Create one image that faithfully depicts the user's requested subject and scene.",
+          "The user's description may be written in Persian or another language. Interpret the meaning of the original description; do not turn it into a logo, seal, badge, plate, label, poster, or decorative text design unless explicitly requested.",
+          "Prioritize the exact objects, actions, setting, and composition named by the user. Do not substitute a different subject.",
+          "Use the visual medium and style requested by the user; if none is specified, create a clear, coherent, high-quality natural-looking image.",
+          "Do not add writing, lettering, calligraphy, logos, watermarks, borders, stamps, or emblems unless the user explicitly asks for them.",
+          "User's original description: " + prompt
+        ].join("\\n");
+        generated = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: imagePrompt, steps: 4 });
       } catch (cause) {
         const error = new Error("ساخت تصویر انجام نشد. ممکن است سهمیهٔ رایگان Cloudflare AI موقتاً تمام شده باشد؛ هیچ مدل پولی جایگزین نمی‌شود.");
         error.status = 503;
