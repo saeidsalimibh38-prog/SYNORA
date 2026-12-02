@@ -1,15 +1,15 @@
-name = "synora-web"
+name = "synora-image-lab"
 main = "src/worker.js"
 compatibility_date = "2026-11-27"
 workers_dev = true
 
 [[kv_namespaces]]
 binding = "SYNORA_HISTORY"
-id = "54e3e8a19a4d4707bc47c4517f944349"
+id = "REPLACE_WITH_LAB_KV_NAMESPACE_ID"
 
 [[ratelimits]]
 name = "SYNORA_RATE_LIMITER"
-namespace_id = "861203011245"
+namespace_id = "REPLACE_WITH_LAB_RATE_LIMIT_NAMESPACE_ID"
 
   [ratelimits.simple]
   limit = 120
