@@ -2250,11 +2250,14 @@ async function sendSynoraImage(){
 document.addEventListener('click',function(event){
   const button=event.target&&event.target.closest?event.target.closest('#sendBtn'):null;
   if(!button)return;
-  const text=$('prompt').value.trim();
-  if(!synoraImageIntent(text)||selectedFiles.length)return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  sendSynoraImage();
+  const text=$('prompt').value.trim();
+  if(text&&synoraImageIntent(text)&&selectedFiles.length===0){
+    sendSynoraImage();
+    return;
+  }
+  send();
 },true);
 document.addEventListener('keydown',function(event){
   if(event.target!==$('prompt')||event.key!=='Enter'||event.shiftKey)return;
