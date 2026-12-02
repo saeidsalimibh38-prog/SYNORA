@@ -47,3 +47,7 @@ This is an initial bridge, not a complete orchestration platform. It does not ye
 ## Security
 
 Never place real API keys, passwords, access tokens, or private credentials in source files, issues, logs, or chat messages. Use deployment secrets. Manus tasks are created with private visibility by default.
+
+## Image generation lab deployment
+
+The experimental Cloudflare Worker `synora-image-lab` is deployed from the `synora-image-generation-lab` branch. Configure `MANUS_API_KEY` and `SYNORA_API_TOKEN` as Production Worker Secrets in Cloudflare; never commit their values to this repository. Changes pushed to this branch trigger the connected deployment workflow.
