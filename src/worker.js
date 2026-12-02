@@ -1284,8 +1284,11 @@ async function sendSynoraImage(){
     const remaining=Number(result.quota&&result.quota.remaining);
     setStatus(Number.isFinite(remaining)?'تصویر ساخته شد؛ سهمیهٔ امروز: '+remaining+' مورد باقی مانده.':'تصویر ساخته شد.','good');
   }catch(error){
-    setStatus(error.message||'ساخت تصویر ناموفق بود.','bad');
-    addStatusLog('خطای ساخت تصویر: '+String(error.message||error).slice(0,500),'bad');
+    const detail=error.message||'ساخت تصویر ناموفق بود.';
+    setStatus(detail,'bad');
+    addStatusLog('خطای ساخت تصویر: '+String(detail).slice(0,500),'bad');
+    const last=$('messages').querySelector('.msg.assistant:last-child .bubble');
+    if(last&&last.textContent==='در حال ساخت تصویر با مدل رایگان…')last.textContent='ساخت تصویر انجام نشد: '+detail;
   }finally{
     busy=false;
     $('sendBtn').disabled=false;
@@ -2364,7 +2367,7 @@ async function handle(request, env) {
         error.retryable = true;
         throw error;
       }
-      if (!generated || typeof generated.image !== "string" || generated.image.length < 100 || generated.image.length > 12 * 1024 * 1024) {
+      if (!generated || typeof generated.image !== "string" || generated.image.length < 100 || generated.image.length > 2 * 1024 * 1024) {
         const error = new Error("خروجی تصویر از سرویس معتبر نبود.");
         error.status = 502;
         error.monitoringStage = "workers_ai_image";
@@ -2383,7 +2386,7 @@ async function handle(request, env) {
       }
       const bytes = new Uint8Array(binary.length);
       for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-      if (bytes.byteLength < 4 || bytes.byteLength > 8 * 1024 * 1024 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+      if (bytes.byteLength < 4 || bytes.byteLength > 1536 * 1024 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
         const error = new Error("قالب یا حجم تصویر خروجی معتبر نیست.");
         error.status = 502;
         error.monitoringStage = "workers_ai_image";
