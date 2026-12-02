@@ -976,7 +976,14 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   const cached = await env.SYNORA_HISTORY.get(cacheKey);
   if (cached) { try { const media = JSON.parse(cached); if (media && /^[a-f0-9]{32}$/.test(media.id)) return { type: "image", id: media.id }; } catch {} }
   const content = String(finalMessage.content || "");
-  const attachment = finalMessage.attachments.find(item => item && String(item.type || "").toLowerCase() === "image" && typeof item.path === "string" && item.path.trim().startsWith("/") && content.includes(item.path.trim()) && typeof item.url === "string");
+  const destinations = [];
+  const markdownLinks = content.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)/g);
+  for (const match of markdownLinks) {
+    try { destinations.push(decodeURIComponent(match[1])); } catch { destinations.push(match[1]); }
+  }
+  const attachment = finalMessage.attachments.find(item => item && String(item.type || "").toLowerCase() === "image" &&
+    typeof item.path === "string" && item.path.trim().startsWith("/") && destinations.includes(item.path.trim()) &&
+    typeof item.url === "string");
   if (!attachment || !isAllowedManusAttachmentUrl(attachment.url)) return null;
   let currentUrl = attachment.url, response = null;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -990,7 +997,19 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) return null;
   if (Number(response.headers.get("content-length") || 0) > 1536 * 1024) return null;
-  const bytes = new Uint8Array(await response.arrayBuffer()); if (bytes.byteLength < 12 || bytes.byteLength > 1536 * 1024) return null;
+  const reader = response.body && response.body.getReader ? response.body.getReader() : null;
+  if (!reader) return null;
+  const chunks = []; let totalBytes = 0;
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    totalBytes += part.value.byteLength;
+    if (totalBytes > 1536 * 1024) { try { await reader.cancel(); } catch {} return null; }
+    chunks.push(part.value);
+  }
+  if (totalBytes < 12) return null;
+  const bytes = new Uint8Array(totalBytes); let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   const isJpeg = mimeType === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   const isPng = mimeType === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
   const isWebp = mimeType === "image/webp" && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
