@@ -2038,8 +2038,14 @@ function buildManusMessageContent(message, attachments = []) {
 
 WEB_APP = WEB_APP.replace("</body></html>", `
 <style>
-.generated-image{display:block;width:min(100%,560px);height:auto;max-height:70vh;object-fit:contain;border-radius:14px;border:1px solid var(--line);margin-top:10px;background:#0b1020}
+.msg.has-generated-image{width:min(1100px,96%);max-width:1100px}
+.generated-image{display:block;width:100%;max-width:100%;height:auto;max-height:78vh;object-fit:contain;object-position:center;border-radius:16px;border:1px solid var(--line);margin-top:10px;background:#0b1020;cursor:zoom-in}
+.generated-image:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .generated-image-status{font-size:12px;color:var(--muted);margin-top:8px}
+.synora-image-viewer{position:fixed;inset:0;z-index:10060;display:grid;place-items:center;padding:18px;background:rgba(2,6,16,.94);backdrop-filter:blur(8px)}
+.synora-image-viewer img{display:block;max-width:96vw;max-height:92vh;width:auto;height:auto;object-fit:contain;border-radius:10px;box-shadow:0 18px 70px #000b}
+.synora-image-viewer-close{position:absolute;top:14px;right:14px;width:44px;height:44px;border:1px solid #ffffff55;border-radius:50%;background:#17243c;color:#fff;font-size:26px;line-height:1;cursor:pointer}
+@media(max-width:600px){.msg.has-generated-image{width:100%;max-width:100%}.generated-image{max-height:74vh;border-radius:12px}.synora-image-viewer{padding:8px}.synora-image-viewer img{max-width:98vw;max-height:90vh}}
 </style>
 <script>
 function synoraImageIntent(text){
@@ -2048,13 +2054,44 @@ function synoraImageIntent(text){
   const action=/(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|درست\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|draw|generate|create|make)\\s*.{0,200}(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork)|(?:عکس|تصویر|پوستر|نقاشی|illustration|image|picture|poster|artwork).{0,200}(?:بساز(?:ی|ید|ش)?|تولید\\s*کن(?:ی|ید)?|ایجاد\\s*کن(?:ی|ید)?|طراحی\\s*کن(?:ی|ید)?|نقاشی\\s*کن(?:ی|ید)?|درست\\s*کن(?:ی|ید)?|بکش(?:ی|ید)?|رسم\\s*کن(?:ی|ید)?|draw|generate|create)/i;
   return action.test(value);
 }
+function openSynoraImageViewer(src){
+  if(!src)return;
+  document.getElementById('synoraImageViewer')?.remove();
+  const overlay=document.createElement('div');
+  overlay.id='synoraImageViewer';
+  overlay.className='synora-image-viewer';
+  overlay.setAttribute('role','dialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-label','نمایش بزرگ تصویر');
+  const full=document.createElement('img');
+  full.src=src;
+  full.alt='نمایش بزرگ تصویر تولیدشده';
+  const close=document.createElement('button');
+  close.type='button';
+  close.className='synora-image-viewer-close';
+  close.textContent='×';
+  close.setAttribute('aria-label','بستن تصویر بزرگ');
+  const dismiss=()=>{overlay.remove();document.removeEventListener('keydown',onKey)};
+  const onKey=(event)=>{if(event.key==='Escape')dismiss()};
+  close.addEventListener('click',dismiss);
+  overlay.addEventListener('click',(event)=>{if(event.target===overlay)dismiss()});
+  overlay.append(full,close);
+  document.body.append(overlay);
+  document.addEventListener('keydown',onKey);
+  close.focus();
+}
 async function attachImageToMessage(wrap,id){
   if(!wrap||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return;
+  wrap.classList.add('has-generated-image');
   const image=document.createElement('img');
   image.className='generated-image';
-  image.alt='تصویر تولیدشده در SYNORA';
+  image.alt='تصویر تولیدشده در SYNORA؛ برای نمایش بزرگ لمس کن';
   image.loading='lazy';
   image.decoding='async';
+  image.tabIndex=0;
+  const open=()=>{if(image.dataset.viewerSrc)openSynoraImageViewer(image.dataset.viewerSrc)};
+  image.addEventListener('click',open);
+  image.addEventListener('keydown',(event)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open()}});
   const status=document.createElement('div');
   status.className='generated-image-status';
   status.textContent='در حال بارگذاری تصویر ذخیره‌شده…';
@@ -2066,7 +2103,8 @@ async function attachImageToMessage(wrap,id){
     if(!blob.type.startsWith('image/'))throw new Error('قالب تصویر معتبر نیست.');
     const objectUrl=URL.createObjectURL(blob);
     image.onload=()=>{status.remove()};
-    image.onerror=()=>{URL.revokeObjectURL(objectUrl);status.textContent='نمایش تصویر ممکن نشد.'};
+    image.onerror=()=>{URL.revokeObjectURL(objectUrl);image.dataset.viewerSrc='';status.textContent='نمایش تصویر ممکن نشد.'};
+    image.dataset.viewerSrc=objectUrl;
     image.src=objectUrl;
   }catch(error){image.remove();status.textContent=error.message||'دریافت تصویر ناموفق بود.'}
 }
