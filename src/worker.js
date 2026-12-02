@@ -971,7 +971,9 @@ function findFinalAssistantMessage(messages) {
 }
 
 function normalizeManusAttachmentPath(value) {
-  return String(value || "").replace(/\\\//g, "/").trim();
+  let path = String(value || "").replace(/\\\//g, "/").trim();
+  try { path = decodeURIComponent(path); } catch {}
+  return path.replace(/^<|>$/g, "").trim();
 }
 
 function isAllowedManusAttachmentUrl(value) {
@@ -985,13 +987,19 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   if (cached) { try { const media = JSON.parse(cached); if (media && /^[a-f0-9]{32}$/.test(media.id)) return { type: "image", id: media.id }; } catch {} }
   const content = String(finalMessage.content || "");
   const destinations = [];
-  const markdownLinks = content.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)/g);
-  for (const match of markdownLinks) {
-    try { destinations.push(normalizeManusAttachmentPath(decodeURIComponent(match[1]))); } catch { destinations.push(normalizeManusAttachmentPath(match[1])); }
-  }
-  const attachment = finalMessage.attachments.find(item => item && String(item.type || "").toLowerCase() === "image" &&
-    typeof item.path === "string" && item.path.trim().startsWith("/") && destinations.includes(normalizeManusAttachmentPath(item.path)) &&
+  // Manus may emit Markdown links with whitespace after "(" and may escape slashes.
+  // Accept both inline image syntax and ordinary download links.
+  const markdownLinks = content.matchAll(/!?\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^)]*["'])?\s*\)/g);
+  for (const match of markdownLinks) destinations.push(normalizeManusAttachmentPath(match[1]));
+  const imageAttachments = finalMessage.attachments.filter(item =>
+    item && String(item.type || "").toLowerCase() === "image" &&
+    typeof item.path === "string" && item.path.trim().startsWith("/") &&
     typeof item.url === "string");
+  // Prefer an exact path match. If Manus supplies exactly one image attachment,
+  // it is unambiguous even when its generated Markdown path is formatted unusually.
+  const attachment = imageAttachments.find(item =>
+    destinations.includes(normalizeManusAttachmentPath(item.path))) ||
+    (imageAttachments.length === 1 ? imageAttachments[0] : null);
   if (!attachment || !isAllowedManusAttachmentUrl(attachment.url)) return null;
   let currentUrl = attachment.url, response = null;
   for (let attempt = 0; attempt < 4; attempt++) {
