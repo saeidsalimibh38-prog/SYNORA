@@ -2248,16 +2248,24 @@ async function sendSynoraImage(){
   }
 }
 document.addEventListener('click',function(event){
-  const button=event.target&&event.target.closest?event.target.closest('#sendBtn'):null;
+  const target=event.target&&event.target.nodeType===1?event.target:event.target&&event.target.parentElement;
+  const button=target&&target.closest?target.closest('#sendBtn'):null;
   if(!button)return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  const text=$('prompt').value.trim();
-  if(text&&synoraImageIntent(text)&&selectedFiles.length===0){
-    sendSynoraImage();
-    return;
+  if(button.disabled)return;
+  try{
+    const prompt=$('prompt');
+    const text=prompt?prompt.value.trim():'';
+    if(text&&synoraImageIntent(text)&&selectedFiles.length===0){
+      void sendSynoraImage();
+      return;
+    }
+    void send();
+  }catch(error){
+    setStatus('خطا در اجرای ارسال: '+(error&&error.message?error.message:String(error)),'bad');
+    addStatusLog('خطا در اجرای ارسال: '+(error&&error.stack?error.stack:String(error)),'bad');
   }
-  send();
 },true);
 document.addEventListener('keydown',function(event){
   if(event.target!==$('prompt')||event.key!=='Enter'||event.shiftKey)return;
