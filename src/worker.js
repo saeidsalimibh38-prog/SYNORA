@@ -958,7 +958,7 @@ function isManusImageAttachment(file) {
   const type = String(file.type || "").toLowerCase();
   const contentType = String(file.content_type || "").toLowerCase().split(";")[0].trim();
   const filename = String(file.filename || "").toLowerCase();
-  return type === "image" || contentType.startsWith("image/") || /\\.(png|jpe?g|gif|webp|avif|bmp|tiff?)$/.test(filename);
+  return type === "image" || contentType.startsWith("image/") || [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".tif", ".tiff"].some(ext => filename.endsWith(ext));
 }
 
 function findFinalAssistantMessage(messages) {
