@@ -1112,8 +1112,8 @@ WEB_APP = WEB_APP.replace("</body></html>", `
  const closeSettings=()=>{$('settingsHub').classList.remove('show');};
  const openSideDetail=(id,buttonId)=>{
    closeSettings();closeTools();$('sidebar').classList.add('open');
-   const detail=$(id);if(detail){detail.open=true;detail.scrollIntoView({behavior:'smooth',block:'center'});}
-   const button=$(buttonId);if(button)button.click();
+   const target=$(id);const detail=target&&(target.matches('details')?target:target.closest('details'));if(detail)detail.open=true;if(target)target.scrollIntoView({behavior:'smooth',block:'center'});
+   const button=$(buttonId);if(button&&button.tagName==='BUTTON')button.click();
  };
  $('bottomHome').addEventListener('click',()=>{setActive('home');closeTools();closeSettings();$('sidebar').classList.remove('open');$('messages').scrollTop=0;$('prompt').blur();});
  $('bottomChat').addEventListener('click',()=>{setActive('chat');closeTools();closeSettings();$('sidebar').classList.remove('open');$('prompt').focus();});
