@@ -955,15 +955,23 @@ function extractAssistantText(value) {
 
 function findFinalAssistantMessage(messages) {
   if (!Array.isArray(messages)) return null;
+  let latestTextMessage = null;
   for (const item of messages) {
     const message = item && item.assistant_message;
     if (!message || typeof message !== "object") continue;
     const deliveryKind = String(message.delivery_kind || "").toLowerCase();
     if (["opening", "progress"].includes(deliveryKind)) continue;
     const content = extractAssistantText(message.content ?? message.text ?? message);
-    if (content) return { content, delivery_kind: deliveryKind || null, attachments: Array.isArray(message.attachments) ? message.attachments : [] };
+    if (!content) continue;
+    const candidate = { content, delivery_kind: deliveryKind || null, attachments: Array.isArray(message.attachments) ? message.attachments : [] };
+    if (candidate.attachments.length) return candidate;
+    if (!latestTextMessage) latestTextMessage = candidate;
   }
-  return null;
+  return latestTextMessage;
+}
+
+function normalizeManusAttachmentPath(value) {
+  return String(value || "").replace(/\\\//g, "/").trim();
 }
 
 function isAllowedManusAttachmentUrl(value) {
@@ -979,10 +987,10 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   const destinations = [];
   const markdownLinks = content.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)/g);
   for (const match of markdownLinks) {
-    try { destinations.push(decodeURIComponent(match[1])); } catch { destinations.push(match[1]); }
+    try { destinations.push(normalizeManusAttachmentPath(decodeURIComponent(match[1]))); } catch { destinations.push(normalizeManusAttachmentPath(match[1])); }
   }
   const attachment = finalMessage.attachments.find(item => item && String(item.type || "").toLowerCase() === "image" &&
-    typeof item.path === "string" && item.path.trim().startsWith("/") && destinations.includes(item.path.trim()) &&
+    typeof item.path === "string" && item.path.trim().startsWith("/") && destinations.includes(normalizeManusAttachmentPath(item.path)) &&
     typeof item.url === "string");
   if (!attachment || !isAllowedManusAttachmentUrl(attachment.url)) return null;
   let currentUrl = attachment.url, response = null;
@@ -996,7 +1004,7 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   if (!response || !response.ok) return null;
   const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) return null;
-  if (Number(response.headers.get("content-length") || 0) > 1536 * 1024) return null;
+  if (Number(response.headers.get("content-length") || 0) > 8 * 1024 * 1024) return null;
   const reader = response.body && response.body.getReader ? response.body.getReader() : null;
   if (!reader) return null;
   const chunks = []; let totalBytes = 0;
@@ -1004,7 +1012,7 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
     const part = await reader.read();
     if (part.done) break;
     totalBytes += part.value.byteLength;
-    if (totalBytes > 1536 * 1024) { try { await reader.cancel(); } catch {} return null; }
+    if (totalBytes > 8 * 1024 * 1024) { try { await reader.cancel(); } catch {} return null; }
     chunks.push(part.value);
   }
   if (totalBytes < 12) return null;
@@ -2578,6 +2586,9 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       diagnostics: {
         messages_checked: messages.length,
         assistant_messages_seen: assistantCount,
+        assistant_messages_with_attachments: messages.filter(item => item && item.assistant_message && Array.isArray(item.assistant_message.attachments) && item.assistant_message.attachments.length > 0).length,
+        image_attachments_seen: messages.reduce((count, item) => count + (item && item.assistant_message && Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.filter(file => file && String(file.type || "").toLowerCase() === "image").length : 0), 0),
+        media_attached: Boolean(media),
         last_delivery_kind: finalMessage ? finalMessage.delivery_kind : null,
         has_more: Boolean(result.has_more)
       }
