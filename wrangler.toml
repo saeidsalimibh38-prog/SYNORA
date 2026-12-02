@@ -5,7 +5,7 @@ workers_dev = true
 
 [[kv_namespaces]]
 binding = "SYNORA_HISTORY"
-id = "REPLACE_WITH_LAB_KV_NAMESPACE_ID"
+id = "df84ec1c288944dca38b97dec89655f0"
 
 [[ratelimits]]
 name = "SYNORA_RATE_LIMITER"
@@ -28,4 +28,3 @@ binding = "CF_VERSION_METADATA"
 
 [ai]
 binding = "AI"
-
