@@ -956,6 +956,8 @@ function extractAssistantText(value) {
 function findFinalAssistantMessage(messages) {
   if (!Array.isArray(messages)) return null;
   let latestTextMessage = null;
+  // task.listMessages is requested newest-first. Keep image resolution scoped
+  // to the exact assistant message that contains both the text and attachment.
   for (const item of messages) {
     const message = item && item.assistant_message;
     if (!message || typeof message !== "object") continue;
@@ -963,8 +965,12 @@ function findFinalAssistantMessage(messages) {
     if (["opening", "progress"].includes(deliveryKind)) continue;
     const content = extractAssistantText(message.content ?? message.text ?? message);
     if (!content) continue;
-    const candidate = { content, delivery_kind: deliveryKind || null, attachments: Array.isArray(message.attachments) ? message.attachments : [] };
-    if (candidate.attachments.length) return candidate;
+    const candidate = {
+      content,
+      delivery_kind: deliveryKind || null,
+      attachments: Array.isArray(message.attachments) ? message.attachments : []
+    };
+    if (candidate.attachments.some(file => file && String(file.type || "").toLowerCase() === "image" && typeof file.url === "string")) return candidate;
     if (!latestTextMessage) latestTextMessage = candidate;
   }
   return latestTextMessage;
@@ -972,69 +978,151 @@ function findFinalAssistantMessage(messages) {
 
 function normalizeManusAttachmentPath(value) {
   let path = String(value || "").replace(/\\\//g, "/").trim();
+  path = path.replace(/^<|>$/g, "").trim();
   try { path = decodeURIComponent(path); } catch {}
-  return path.replace(/^<|>$/g, "").trim();
+  return path;
 }
 
 function isAllowedManusAttachmentUrl(value) {
-  try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "private.manuscdn.com" && !url.username && !url.password && (!url.port || url.port === "443"); } catch { return false; }
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const allowedHost = host === "manuscdn.com" || host.endsWith(".manuscdn.com");
+    return url.protocol === "https:" && allowedHost && !url.username && !url.password && (!url.port || url.port === "443");
+  } catch { return false; }
+}
+
+function detectManusImage(bytes) {
+  if (bytes.length >= 8 &&
+      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 6) {
+    const signature = String.fromCharCode(...bytes.subarray(0, 6));
+    if (signature === "GIF87a" || signature === "GIF89a") return "image/gif";
+  }
+  if (bytes.length >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  return null;
 }
 
 async function storeManusImageAttachment(env, taskId, finalMessage) {
-  if (!env.SYNORA_HISTORY || !finalMessage || !Array.isArray(finalMessage.attachments)) return null;
-  const cacheKey = "task:media:v1:" + taskId;
-  const cached = await env.SYNORA_HISTORY.get(cacheKey);
-  if (cached) { try { const media = JSON.parse(cached); if (media && /^[a-f0-9]{32}$/.test(media.id)) return { type: "image", id: media.id }; } catch {} }
+  const diagnostics = { stage: "select_attachment", code: null, attachment_count: 0, image_attachment_count: 0 };
+  const fail = (stage, code) => {
+    diagnostics.stage = stage;
+    diagnostics.code = code;
+    return { media: null, diagnostics };
+  };
+  if (!env.SYNORA_HISTORY) return fail("storage", "HISTORY_KV_UNAVAILABLE");
+  if (!finalMessage || !Array.isArray(finalMessage.attachments)) return fail("select_attachment", "NO_MESSAGE_ATTACHMENTS");
+
+  const imageAttachments = finalMessage.attachments.filter(item =>
+    item && String(item.type || "").toLowerCase() === "image" && typeof item.url === "string" && item.url.trim());
+  diagnostics.attachment_count = finalMessage.attachments.length;
+  diagnostics.image_attachment_count = imageAttachments.length;
+  if (!imageAttachments.length) return fail("select_attachment", "NO_IMAGE_ATTACHMENT");
+
   const content = String(finalMessage.content || "");
   const destinations = [];
-  // Manus may emit Markdown links with whitespace after "(" and may escape slashes.
-  // Accept both inline image syntax and ordinary download links.
-  const markdownLinks = content.matchAll(/!?\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^)]*["'])?\s*\)/g);
-  for (const match of markdownLinks) destinations.push(normalizeManusAttachmentPath(match[1]));
-  const imageAttachments = finalMessage.attachments.filter(item =>
-    item && String(item.type || "").toLowerCase() === "image" &&
-    typeof item.path === "string" && item.path.trim().startsWith("/") &&
-    typeof item.url === "string");
-  // Prefer an exact path match. If Manus supplies exactly one image attachment,
-  // it is unambiguous even when its generated Markdown path is formatted unusually.
-  const attachment = imageAttachments.find(item =>
-    destinations.includes(normalizeManusAttachmentPath(item.path))) ||
-    (imageAttachments.length === 1 ? imageAttachments[0] : null);
-  if (!attachment || !isAllowedManusAttachmentUrl(attachment.url)) return null;
-  let currentUrl = attachment.url, response = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    if (!isAllowedManusAttachmentUrl(currentUrl)) return null;
-    response = await fetch(currentUrl, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15000) });
-    if (![301, 302, 303, 307, 308].includes(response.status)) break;
-    const location = response.headers.get("location"); if (!location) return null;
-    currentUrl = new URL(location, currentUrl).toString();
+  const markdownLinks = content.matchAll(/!?\\[[^\\]]*\\]\\(\\s*(?:<([^>]+)>|([^\\s)]+))(?:\\s+["'][^)]*["'])?\\s*\\)/g);
+  for (const match of markdownLinks) destinations.push(normalizeManusAttachmentPath(match[1] || match[2]));
+
+  let attachment = imageAttachments.find(item =>
+    typeof item.path === "string" &&
+    destinations.includes(normalizeManusAttachmentPath(item.path)));
+  if (!attachment && imageAttachments.length === 1) {
+    // Safe fallback: exactly one image in this same assistant message.
+    attachment = imageAttachments[0];
   }
-  if (!response || !response.ok) return null;
-  const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) return null;
-  if (Number(response.headers.get("content-length") || 0) > 8 * 1024 * 1024) return null;
+  if (!attachment) return fail("match_attachment", "AMBIGUOUS_OR_UNMATCHED_IMAGE_ATTACHMENT");
+  if (!isAllowedManusAttachmentUrl(attachment.url)) return fail("validate_url", "UNTRUSTED_ATTACHMENT_HOST");
+
+  const identity = attachment.file_uid && attachment.version_uid
+    ? "manus:" + attachment.file_uid + ":" + attachment.version_uid
+    : "manus-task:" + taskId + ":" + String(attachment.filename || "") + ":" + normalizeManusAttachmentPath(attachment.path || "");
+  const identityHash = await sha256Hex(identity);
+  const imageId = identityHash.slice(0, 32);
+  const cacheKey = "manus:image:v2:" + identityHash;
+  try {
+    const existing = await env.SYNORA_HISTORY.get(cacheKey);
+    if (existing) {
+      const cached = JSON.parse(existing);
+      if (cached && cached.id === imageId) {
+        const existingBytes = await env.SYNORA_HISTORY.get("image:v1:" + imageId, "arrayBuffer");
+        if (existingBytes) {
+          diagnostics.stage = "complete";
+          diagnostics.code = "CACHED_IMAGE";
+          return { media: { type: "image", id: imageId }, diagnostics };
+        }
+      }
+    }
+  } catch {}
+
+  let currentUrl = attachment.url;
+  let response = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (!isAllowedManusAttachmentUrl(currentUrl)) return fail("validate_redirect", "UNTRUSTED_REDIRECT_HOST");
+    try {
+      response = await fetch(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: AbortSignal.timeout(20000)
+      });
+    } catch (error) {
+      return fail("download", error && error.name === "TimeoutError" ? "DOWNLOAD_TIMEOUT" : "DOWNLOAD_NETWORK_ERROR");
+    }
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get("location");
+    if (!location) return fail("download", "REDIRECT_WITHOUT_LOCATION");
+    try { currentUrl = new URL(location, currentUrl).toString(); }
+    catch { return fail("validate_redirect", "INVALID_REDIRECT_URL"); }
+  }
+  if (!response || !response.ok) return fail("download", "DOWNLOAD_HTTP_" + String(response ? response.status : "NO_RESPONSE"));
+  const declaredMime = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (declaredMime === "image/svg+xml" || declaredMime === "text/html") return fail("validate_content", "UNSAFE_DECLARED_CONTENT_TYPE");
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  const maxBytes = 8 * 1024 * 1024;
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) return fail("validate_size", "IMAGE_TOO_LARGE");
+
   const reader = response.body && response.body.getReader ? response.body.getReader() : null;
-  if (!reader) return null;
-  const chunks = []; let totalBytes = 0;
+  if (!reader) return fail("download", "EMPTY_RESPONSE_BODY");
+  const chunks = [];
+  let totalBytes = 0;
   while (true) {
-    const part = await reader.read();
+    let part;
+    try { part = await reader.read(); }
+    catch { try { await reader.cancel(); } catch {} return fail("download", "STREAM_READ_FAILED"); }
     if (part.done) break;
     totalBytes += part.value.byteLength;
-    if (totalBytes > 8 * 1024 * 1024) { try { await reader.cancel(); } catch {} return null; }
+    if (totalBytes > maxBytes) {
+      try { await reader.cancel(); } catch {}
+      return fail("validate_size", "IMAGE_TOO_LARGE");
+    }
     chunks.push(part.value);
   }
-  if (totalBytes < 12) return null;
-  const bytes = new Uint8Array(totalBytes); let offset = 0;
+  if (totalBytes < 12) return fail("validate_content", "IMAGE_TOO_SMALL");
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  const isJpeg = mimeType === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  const isPng = mimeType === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
-  const isWebp = mimeType === "image/webp" && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
-  if (!isJpeg && !isPng && !isWebp) return null;
-  const imageId = crypto.randomUUID().replace(/-/g, ""), buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), ttl = 60 * 60 * 24 * 30;
-  await env.SYNORA_HISTORY.put("image:v1:" + imageId, buffer, { expirationTtl: ttl });
-  await env.SYNORA_HISTORY.put("image-meta:v1:" + imageId, mimeType, { expirationTtl: ttl });
-  await env.SYNORA_HISTORY.put(cacheKey, JSON.stringify({ id: imageId, mime_type: mimeType }), { expirationTtl: ttl });
-  return { type: "image", id: imageId };
+  const mimeType = detectManusImage(bytes);
+  if (!mimeType) return fail("validate_signature", "UNSUPPORTED_OR_INVALID_IMAGE_SIGNATURE");
+  if (declaredMime.startsWith("image/") && declaredMime !== mimeType) return fail("validate_content", "MIME_SIGNATURE_MISMATCH");
+
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const ttl = 60 * 60 * 24 * 30;
+  try {
+    await env.SYNORA_HISTORY.put("image:v1:" + imageId, buffer, { expirationTtl: ttl });
+    await env.SYNORA_HISTORY.put("image-meta:v1:" + imageId, mimeType, { expirationTtl: ttl });
+    await env.SYNORA_HISTORY.put(cacheKey, JSON.stringify({ id: imageId, mime_type: mimeType }), { expirationTtl: ttl });
+  } catch {
+    return fail("storage", "KV_WRITE_FAILED");
+  }
+  diagnostics.stage = "complete";
+  diagnostics.code = "IMAGE_STORED";
+  diagnostics.mime_type = mimeType;
+  diagnostics.bytes = totalBytes;
+  return { media: { type: "image", id: imageId }, diagnostics };
 }
 
 const LEGACY_VERIFIED_RELEASES = [
@@ -2447,13 +2535,16 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
   if (request.method === "GET" && imageReadMatch) {
     if (!env.SYNORA_HISTORY) return json({ ok: false, error: "ذخیره‌سازی تصویر در دسترس نیست." }, 503);
     const stored = await env.SYNORA_HISTORY.get("image:v1:" + imageReadMatch[1], "arrayBuffer");
-    if (!stored) return json({ ok: false, error: "این تصویر دیگر در فضای ذخیره‌سازی موجود نیست." }, 404);
-    const mimeType = await env.SYNORA_HISTORY.get("image-meta:v1:" + imageReadMatch[1]) || "image/jpeg";
+    if (!stored) return json({ ok: false, error: "این تصویر هنوز در فضای ذخیره‌سازی در دسترس نیست." }, 404);
+    const mimeType = await env.SYNORA_HISTORY.get("image-meta:v1:" + imageReadMatch[1]);
+    const safeMime = ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(mimeType) ? mimeType : null;
+    if (!safeMime) return json({ ok: false, error: "نوع تصویر ذخیره‌شده معتبر نیست." }, 415);
     return new Response(stored, {
       headers: {
-        "content-type": ["image/jpeg", "image/png", "image/webp"].includes(mimeType) ? mimeType : "image/jpeg",
-        "cache-control": "private, max-age=3600",
+        "content-type": safeMime,
+        "cache-control": "private, no-store",
         "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
         "content-length": String(stored.byteLength)
       }
     });
@@ -2571,38 +2662,72 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
   const resultMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/result$/);
   if (resultMatch && request.method === "GET") {
     const taskId = resultMatch[1];
-    if (!TASK_ID.test(taskId)) {
-      return json({ ok: false, error: "Invalid task ID." }, 400);
-    }
+    if (!TASK_ID.test(taskId)) return json({ ok: false, error: "Invalid task ID." }, 400);
     const provider = await resolveTaskProvider(env, taskId);
-    const query = new URLSearchParams({
-      task_id: taskId,
-      order: "desc",
-      limit: "20"
-    });
-    const result = await provider.listMessages(env, query);
-    const messages = Array.isArray(result.messages) ? result.messages : [];
+    const messages = [];
+    let cursor = null;
+    let pagesFetched = 0;
+    let paginationComplete = true;
+    const pageLimit = 200;
+    const maxPages = 10;
+    do {
+      const query = new URLSearchParams({ task_id: taskId, order: "desc", limit: String(pageLimit) });
+      if (cursor) query.set("cursor", cursor);
+      const page = await provider.listMessages(env, query);
+      const pageMessages = Array.isArray(page.messages) ? page.messages : [];
+      messages.push(...pageMessages);
+      pagesFetched++;
+      cursor = typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null;
+      if (!page.has_more || !cursor) {
+        paginationComplete = true;
+        cursor = null;
+      } else if (pagesFetched >= maxPages) {
+        paginationComplete = false;
+        cursor = null;
+      }
+    } while (cursor);
+
     const finalMessage = findFinalAssistantMessage(messages);
     const answer = finalMessage && typeof finalMessage.content === "string" && finalMessage.content.trim()
       ? finalMessage.content
       : null;
     let media = null;
-    if (provider.id === "manus" && answer && finalMessage.attachments.length) { try { media = await storeManusImageAttachment(env, taskId, finalMessage); } catch { media = null; } }
-    const assistantCount = messages.filter(item => item && item.assistant_message).length;
-    return json({ ok: true, answer, ...(media ? { media } : {}),
+    let imageDiagnostics = { stage: "not_attempted", code: provider.id === "manus" ? "NO_ASSISTANT_IMAGE_MESSAGE" : "NON_MANUS_PROVIDER" };
+    if (provider.id === "manus" && finalMessage) {
+      try {
+        const stored = await storeManusImageAttachment(env, taskId, finalMessage);
+        media = stored.media;
+        imageDiagnostics = stored.diagnostics;
+      } catch (error) {
+        imageDiagnostics = {
+          stage: typeof error?.imageStage === "string" ? error.imageStage : "unexpected",
+          code: typeof error?.imageCode === "string" ? error.imageCode : "UNEXPECTED_IMAGE_PROCESSING_ERROR"
+        };
+      }
+    }
+    const assistantMessages = messages.filter(item => item && item.assistant_message);
+    return json({
+      ok: true,
+      answer,
+      ...(media ? { media } : {}),
       cached: Boolean(answer),
       diagnostics: {
         messages_checked: messages.length,
-        assistant_messages_seen: assistantCount,
-        assistant_messages_with_attachments: messages.filter(item => item && item.assistant_message && Array.isArray(item.assistant_message.attachments) && item.assistant_message.attachments.length > 0).length,
-        image_attachments_seen: messages.reduce((count, item) => count + (item && item.assistant_message && Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.filter(file => file && String(file.type || "").toLowerCase() === "image").length : 0), 0),
+        pages_fetched: pagesFetched,
+        pagination_complete: paginationComplete,
+        assistant_messages_seen: assistantMessages.length,
+        assistant_messages_with_attachments: assistantMessages.filter(item => Array.isArray(item.assistant_message.attachments) && item.assistant_message.attachments.length > 0).length,
+        image_attachments_seen: assistantMessages.reduce((count, item) => count + (Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.filter(file => file && String(file.type || "").toLowerCase() === "image").length : 0), 0),
         media_attached: Boolean(media),
+        image_stage: imageDiagnostics.stage,
+        image_code: imageDiagnostics.code,
+        image_mime_type: imageDiagnostics.mime_type || null,
+        image_bytes: imageDiagnostics.bytes || null,
         last_delivery_kind: finalMessage ? finalMessage.delivery_kind : null,
-        has_more: Boolean(result.has_more)
+        has_more: !paginationComplete
       }
     });
   }
-
   if (request.method === "POST" && url.pathname === "/api/tasks/continue") {
     const parsed = await readJson(request);
     if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
