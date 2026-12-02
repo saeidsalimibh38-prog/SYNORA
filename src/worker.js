@@ -1394,48 +1394,7 @@ async function handleBridge(request, env, url) {
     });
   }
 
-  const buildSourceMatch = url.pathname.match(/^\/api\/bridge\/builds\/([a-f0-9]{32})\/source$/);
-  if (buildSourceMatch && request.method === "GET") {
-    if (!env.SYNORA_BUILDS || !env.SYNORA_HISTORY) return json({ ok: false, error: "Build storage is not configured." }, 503);
-    const meta = await getBuildMeta(env, buildSourceMatch[1]);
-    if (!meta) return json({ ok: false, error: "Build not found." }, 404);
-    const object = await env.SYNORA_BUILDS.get(meta.source_key);
-    if (!object) return json({ ok: false, error: "Build source not found." }, 404);
-    return new Response(object.body, { headers: { "content-type": "application/zip", "content-length": String(object.size), "cache-control": "no-store" } });
-  }
-  const buildResultMatch = url.pathname.match(/^\/api\/bridge\/builds\/([a-f0-9]{32})\/result$/);
-  if (buildResultMatch && request.method === "POST") {
-    if (!env.SYNORA_BUILDS || !env.SYNORA_HISTORY) return json({ ok: false, error: "Build storage is not configured." }, 503);
-    const meta = await getBuildMeta(env, buildResultMatch[1]);
-    if (!meta) return json({ ok: false, error: "Build not found." }, 404);
-    const contentType = request.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
-      const parsed = await readJson(request);
-      if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
-      meta.status = "failed";
-      meta.error = typeof parsed.value.error === "string" ? parsed.value.error.slice(0, 500) : "Build failed.";
-      meta.updated_at = Date.now();
-      await putBuildMeta(env, meta);
-      return json({ ok: true, updated: true });
-    }
-    const declaredLength = Number(request.headers.get("content-length") || 0);
-    if (declaredLength > BUILD_RESULT_MAX_BYTES) return json({ ok: false, error: "APK exceeds 100 MB." }, 413);
-    const bytes = await request.arrayBuffer();
-    if (!bytes.byteLength || bytes.byteLength > BUILD_RESULT_MAX_BYTES) return json({ ok: false, error: "APK is empty or exceeds 100 MB." }, bytes.byteLength ? 413 : 400);
-    const key = "builds/" + meta.id + "/app-debug.apk";
-    const sha256 = request.headers.get("x-synora-sha256") || "";
-    await env.SYNORA_BUILDS.put(key, bytes, { httpMetadata: { contentType: "application/vnd.android.package-archive" } });
-    meta.status = "completed";
-    meta.artifact_key = key;
-    meta.artifact_size = bytes.byteLength;
-    meta.sha256 = /^[a-f0-9]{64}$/i.test(sha256) ? sha256.toLowerCase() : null;
-    meta.updated_at = Date.now();
-    meta.error = null;
-    await putBuildMeta(env, meta);
-    return json({ ok: true, status: "completed", size: bytes.byteLength });
-  }
-
-  return json({ ok: false, error: "Bridge route not found." }, 404);
+    return json({ ok: false, error: "Bridge route not found." }, 404);
 }
 
 export class IdempotencyStore {
