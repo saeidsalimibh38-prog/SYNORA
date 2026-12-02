@@ -2700,7 +2700,9 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       }
       const imageId = crypto.randomUUID().replace(/-/g, "");
       const imageBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      await env.SYNORA_HISTORY.put("image:v1:" + imageId, imageBuffer, { expirationTtl: 60 * 60 * 24 * 30 });
+      const imageTtl = 60 * 60 * 24 * 30;
+      await env.SYNORA_HISTORY.put("image:v1:" + imageId, imageBuffer, { expirationTtl: imageTtl });
+      await env.SYNORA_HISTORY.put("image-meta:v1:" + imageId, "image/jpeg", { expirationTtl: imageTtl });
       return json({ ok: true, image: { id: imageId, mime_type: "image/jpeg", prompt, created_at: Date.now() }, quota: { limit: quota.limit, used: quota.used, remaining: quota.remaining, resets_at: "00:00 UTC" } }, 201);
     });
   }
