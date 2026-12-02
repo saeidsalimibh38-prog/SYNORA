@@ -3,12 +3,12 @@ name: SYNORA APK Build
 on:
   workflow_dispatch:
     inputs:
-      source_url:
-        description: "Short-lived HTTPS URL for the uploaded project ZIP"
-        required: true
-        type: string
       job_id:
         description: "SYNORA build job identifier"
+        required: true
+        type: string
+      worker_url:
+        description: "SYNORA Worker base URL"
         required: true
         type: string
 
@@ -27,24 +27,30 @@ jobs:
       - name: Validate request and download source
         id: source
         env:
-          SOURCE_URL: ${{ inputs.source_url }}
+          WORKER_URL: ${{ inputs.worker_url }}
           JOB_ID: ${{ inputs.job_id }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
         run: |
           set -euo pipefail
-          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{12,80}$ ]] || { echo "Invalid job id"; exit 1; }
+          [[ "$JOB_ID" =~ ^[a-f0-9]{32}$ ]] || { echo "Invalid job id"; exit 1; }
           python3 - <<'PY'
           import os, urllib.parse
-          u = urllib.parse.urlparse(os.environ["SOURCE_URL"])
-          if u.scheme != "https" or not u.hostname or u.username or u.password:
-              raise SystemExit("Source URL must be an HTTPS URL without embedded credentials.")
+          u = urllib.parse.urlparse(os.environ["WORKER_URL"])
+          if u.scheme != "https" or not u.hostname or u.username or u.password or u.path not in ("", "/") or u.query or u.fragment:
+              raise SystemExit("Worker URL must be a clean HTTPS origin.")
+          if not u.hostname.endswith(".workers.dev"):
+              raise SystemExit("Worker URL host is not an approved workers.dev host.")
           PY
+          test -n "$BRIDGE_SECRET" || { echo "SYNORA_BRIDGE_SECRET is not configured"; exit 1; }
           mkdir -p "$RUNNER_TEMP/synora-source" "$RUNNER_TEMP/synora-output"
           curl --fail --silent --show-error --location --max-time 120 \
-            --max-filesize 20971520 "$SOURCE_URL" \
+            -H "Authorization: Bearer $BRIDGE_SECRET" \
+            --max-filesize 20971520 \
+            "$WORKER_URL/api/bridge/builds/$JOB_ID/source" \
             --output "$RUNNER_TEMP/source.zip"
           python3 - <<'PY'
-          import zipfile
-          p = __import__("os").path.join(__import__("os").environ["RUNNER_TEMP"], "source.zip")
+          import os, zipfile
+          p = os.path.join(os.environ["RUNNER_TEMP"], "source.zip")
           with zipfile.ZipFile(p) as z:
               infos = z.infolist()
               if not infos or len(infos) > 5000:
@@ -57,7 +63,7 @@ jobs:
                   total += i.file_size
                   if i.file_size > 100 * 1024 * 1024 or total > 500 * 1024 * 1024:
                       raise SystemExit("Expanded ZIP size limit exceeded.")
-              z.extractall(__import__("os").path.join(__import__("os").environ["RUNNER_TEMP"], "synora-source"))
+              z.extractall(os.path.join(os.environ["RUNNER_TEMP"], "synora-source"))
           PY
 
       - name: Detect Android Gradle project
@@ -121,7 +127,42 @@ jobs:
           sha256sum "$OUTPUT_ROOT/app-debug.apk" > "$OUTPUT_ROOT/SHA256SUMS.txt"
           ls -lh "$OUTPUT_ROOT"
 
+      - name: Return APK to SYNORA
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          APK_PATH: ${{ runner.temp }}/synora-output/app-debug.apk
+        run: |
+          set -euo pipefail
+          SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          curl --fail --silent --show-error --max-time 180 \
+            -X POST \
+            -H "Authorization: Bearer $BRIDGE_SECRET" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "X-SYNORA-SHA256: $SHA256" \
+            --data-binary @"$APK_PATH" \
+            "$WORKER_URL/api/bridge/builds/$JOB_ID/result"
+
+      - name: Report build failure to SYNORA
+        if: failure()
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set +e
+          if [[ "$JOB_ID" =~ ^[a-f0-9]{32}$ ]] && [[ "$WORKER_URL" == https://*.workers.dev* ]] && [[ -n "$BRIDGE_SECRET" ]]; then
+            printf '%s' '{"error":"Android build failed. Check the GitHub Actions job log for details."}' |
+              curl --silent --show-error --max-time 20 -X POST \
+                -H "Authorization: Bearer $BRIDGE_SECRET" \
+                -H "Content-Type: application/json" \
+                --data-binary @- \
+                "$WORKER_URL/api/bridge/builds/$JOB_ID/result" >/dev/null
+          fi
+
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: synora-apk-${{ inputs.job_id }}
