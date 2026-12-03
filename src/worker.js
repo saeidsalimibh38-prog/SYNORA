@@ -2649,6 +2649,36 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     const idempotencyKey = input.idempotency_key || request.headers.get("idempotency-key");
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "image.generate", prompt }));
     return runIdempotent(env, idempotencyKey, fingerprint, async () => {
+      // FLUX Schnell is substantially more reliable with an explicit English scene prompt.
+      // Translate Persian (or any other input language) with the already-configured Gemini
+      // provider before reserving image quota, so a translation failure consumes no image slot.
+      if (!env.GEMINI_API_KEY) {
+        return json({ ok: false, error: "برای تبدیل دقیق توضیح فارسی به دستور تصویری انگلیسی، اتصال Gemini روی Worker پیکربندی نشده است؛ سهمیهٔ تصویر مصرف نشد." }, 503);
+      }
+      let translatedPrompt;
+      try {
+        const translation = await callGemini(env, [{
+          type: "text",
+          text: [
+            "You are a professional text-to-image prompt translator.",
+            "Translate the user's image request into concise, natural English for an image-generation model.",
+            "Preserve the exact subject, setting, objects, actions, composition, time, lighting, and requested style.",
+            "Do not invent, omit, replace, or embellish any subject or object. Do not add people, children, animals, tents, or other elements unless explicitly requested.",
+            "Return only the English visual prompt. No explanation, headings, quotation marks, or alternatives.",
+            "USER REQUEST:",
+            prompt
+          ].join("\\n")
+        }]);
+        translatedPrompt = typeof translation?.answer === "string" ? translation.answer.trim() : "";
+        if (!translatedPrompt || translatedPrompt.length > 3000) throw new Error("Gemini returned an empty or oversized translation.");
+      } catch (cause) {
+        const error = new Error("تبدیل توضیح تصویر به انگلیسی با Gemini ناموفق بود؛ برای جلوگیری از ساخت تصویر نامرتبط، FLUX اجرا نشد و سهمیهٔ تصویر مصرف نشد.");
+        error.status = 503;
+        error.monitoringStage = "image_prompt_translation";
+        error.monitoringCode = "IMAGE_PROMPT_TRANSLATION_FAILED";
+        error.retryable = true;
+        throw error;
+      }
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
       const quotaStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
@@ -2664,14 +2694,11 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       let generated;
       try {
         const imagePrompt = [
-          "IMAGE TASK: Create a single photorealistic image based on the user's description below.",
-          "First understand the user's description in its original language and internally translate its meaning into a precise English visual prompt. Then render that scene. Do not ignore, replace, or loosely reinterpret the requested subject.",
-          "SCENE FIDELITY: Include the exact main subject, location, objects, actions, time of day, lighting, and visual style the user specifies. Keep the requested subject as the clear focal point.",
-          "DO NOT INVENT SUBJECTS: Do not add people, animals, buildings, tents, vehicles, or other major objects unless the user asks for them or they are clearly implied by the description. Never substitute an unrelated scene.",
-          "COMPOSITION: Depict one coherent real-world scene, not a collage, poster, logo, badge, illustration of text, or decorative design unless explicitly requested.",
-          "STYLE: Follow the user's requested visual style. If the user asks for realistic or cinematic imagery, use natural photographic detail, believable materials, and coherent lighting.",
-          "TEXT: No captions, lettering, logos, watermarks, borders, stamps, or emblems unless explicitly requested.",
-          "USER DESCRIPTION (authoritative; preserve its meaning exactly): " + prompt
+          "Create exactly the scene described below. The English description is a faithful translation of the user's original request.",
+          "The requested subject and setting must be the unmistakable main focus. Do not add or substitute major subjects or objects.",
+          "Follow the requested visual style and lighting precisely. For photorealistic cinematic requests, render a believable real-world photograph with natural materials and coherent lighting.",
+          "No text, captions, logos, watermarks, borders, or decorative graphic design unless requested.",
+          "Translated user request: " + translatedPrompt
         ].join("\\n");
         generated = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: imagePrompt, steps: 4 });
       } catch (cause) {
