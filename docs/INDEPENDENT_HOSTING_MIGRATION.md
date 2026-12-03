@@ -120,44 +120,59 @@ Important limitations before deployment:
 - The independent host has not been deployed or exposed publicly. The Cloudflare production Worker remains unchanged.
 
 
-## First free-host deployment target
+## First independent-host deployment target
 
-A Render Blueprint is provided at the repository root in `render.yaml`.
+The initial independent deployment target is **Vercel Hobby + Neon Free**. This is a separate test environment and does not replace the production Cloudflare Worker.
 
-### Web service
+### Node.js API on Vercel
 
-- Provider: Render Free Web Service
-- Branch: `synora-independent-hosting`
-- Build: `npm install`
-- Start: `npm start`
-- Health check: `/health`
-- Required secrets are marked `sync: false` in the Blueprint and must be entered in the Render dashboard.
-- The free web service is for preview/testing only: Render spins it down after 15 minutes without inbound traffic, and the next request can take about a minute to wake it.
+- Provider: Vercel Functions using the Node.js runtime.
+- Git branch: `synora-independent-hosting`.
+- Entry point: `api/index.js`, which forwards requests to the shared `handleRequest` function in `src/server.js`.
+- `vercel.json` rewrites the frontend and API paths to the same handler so the existing same-origin UI can keep its API paths.
+- Request body parsing is disabled for this function because the current handler reads the request stream itself.
+- Maximum function duration is set to 300 seconds, the documented Hobby maximum.
+- Vercel Hobby is limited to personal, non-commercial use. Its included monthly allowances are finite; if an allowance is exceeded, deployments can pause until the allowance resets. Do not treat this as guaranteed production capacity.
 
-### PostgreSQL
+### PostgreSQL on Neon
 
-Use a separate PostgreSQL provider rather than Render's free Postgres for this initial test environment. Render documents that free Postgres databases expire 30 days after creation. Neon currently documents a Free plan with 1 GB storage per project and 100 compute-unit hours per month; its compute scales to zero after 5 minutes idle.
+- Create a Neon Free project in the Frankfurt region if available.
+- Neon currently documents the Free plan as $0 with no credit card, 100 compute-unit hours per project per month, and 1 GB storage per project. Compute scales to zero after 5 minutes idle.
+- Copy the pooled PostgreSQL connection string and add it as the `DATABASE_URL` environment variable in Vercel.
+- Do not put database URLs or provider keys in GitHub files or chat messages.
 
-Create a Neon project, copy its pooled connection string, and add it as the Render service's `DATABASE_URL` secret. Do not put database URLs or provider keys in GitHub files or chat messages.
+### Vercel environment variables
 
-### Required Render environment secrets
+Add these in the Vercel project's Settings → Environment Variables:
 
-- `SYNORA_API_TOKEN`: a newly generated, strong API token for this independent runtime. Do not reuse or paste it into source files.
+- `SYNORA_API_TOKEN`: a newly generated, strong API token for this independent runtime. Do not reuse the production token or paste it into source files.
 - `DATABASE_URL`: Neon pooled PostgreSQL connection string.
 - `MANUS_API_KEY`: only if Manus should be enabled on this host.
 - `GEMINI_API_KEY`: only if Gemini should be enabled.
 - `OPENROUTER_API_KEY`: only if OpenRouter should be enabled.
 
-Optional model variables are prefilled in `render.yaml`.
+Optional model variables:
+
+- `GEMINI_MODEL` (default: `gemini-3.8-flash`)
+- `GEMINI_FALLBACK_MODELS` (default: `gemini-3.5-flash-lite`)
+- `OPENROUTER_MODEL` (default: `baidu/ernie-5.5-flash-preview:free`)
 
 ### Manual deployment sequence
 
-1. Sign in to Render and connect the GitHub account that owns this repository.
-2. Create a new Blueprint from this repository and select the `synora-independent-hosting` branch.
-3. Review the service settings from `render.yaml`; do not select a paid plan.
-4. Create the Neon Free project and add its pooled connection string as `DATABASE_URL` in Render.
-5. Add the required API token and whichever provider keys are intended for testing.
-6. Deploy and wait for the Render health check to pass.
-7. Test `/health`, then open the root URL and enter the independent runtime's API token in SYNORA settings.
+1. Sign in to Vercel using the GitHub account that owns this repository. Stay on the free Hobby plan; do not start a paid trial or upgrade.
+2. Import `saeidsalimibh38-prog/SYNORA` and select the `synora-independent-hosting` branch.
+3. Confirm Vercel detects the Node.js project and the root directory is the repository root.
+4. Create a Neon Free project, preferably in Frankfurt, and copy its pooled connection string.
+5. In Vercel project settings, add `DATABASE_URL` and a newly generated `SYNORA_API_TOKEN`. Add provider keys only when ready to test those providers.
+6. Deploy and wait for the deployment to finish.
+7. Test `/health`, then open the root URL. The current frontend can then be checked against the independent runtime.
+8. Keep the Cloudflare production URL unchanged until all missing features and end-to-end checks are complete.
 
-Do not switch the existing production URL or disable the Cloudflare Worker as part of this test.
+### Important limitations
+
+- The current independent Node runtime still does not port attachments, ZIP analysis, generated image/video handling, APK build operations, GitHub bridge, monitoring, usage reporting, or full history synchronization.
+- Provider calls have not been tested against live credentials. Routine health checks do not call AI providers.
+- Vercel Functions are request-scoped serverless functions, not a continuously running Node server. Long-running background jobs and any behavior that assumes a persistent process need a separate design.
+- Vercel Hobby is for personal, non-commercial use and is subject to monthly quotas and a 300-second maximum function duration.
+- Neon Free has monthly compute, storage, and network-transfer limits. It is suitable for the initial validation stage, not a promise of unlimited storage or availability.
+- Do not switch the existing production URL or disable the Cloudflare Worker during this test.
