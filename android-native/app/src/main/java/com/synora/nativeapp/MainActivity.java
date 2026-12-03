@@ -1775,6 +1775,8 @@ public class MainActivity extends Activity {
                         providerPanel.addView(providerRow, rowParams);
                         providerRow.setOnClickListener(v -> {
                             selectedProviderId = id;
+                            selectedModelId = null;
+                            getSharedPreferences("synora_native", MODE_PRIVATE).edit().putString("provider_id", id).remove("model_id").apply();
                             modelButton.setText(label + "  ▾");
                             ((AlertDialog) v.getTag()).dismiss();
                         });
@@ -1808,6 +1810,14 @@ public class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (activeChat == null) {
+            selectedProviderId = getSharedPreferences("synora_native", MODE_PRIVATE).getString("provider_id", selectedProviderId);
+            selectedModelId = getSharedPreferences("synora_native", MODE_PRIVATE).getString("model_id", selectedModelId);
+        }
     }
 
     @Override protected void onDestroy() {
