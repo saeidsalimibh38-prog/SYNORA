@@ -78,7 +78,10 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         ok: true,
         default_provider: "manus",
-        providers: providerStatus().map(provider => ({ ...provider, available: provider.configured && (provider.id === "manus" || Boolean(process.env.DATABASE_URL)) })),
+        providers: providerStatus().map(provider => {
+          const configured = provider.configured && (provider.id === "manus" || Boolean(process.env.DATABASE_URL));
+          return { ...provider, configured, available: configured };
+        }),
         storage: { configured: Boolean(process.env.DATABASE_URL) }
       });
     }
@@ -190,6 +193,16 @@ const server = createServer(async (req, res) => {
       const input = await bodyJson(req);
       if (typeof input.message !== "string" || !input.message.trim()) {
         return json(res, 400, { ok: false, error: "A non-empty message is required." });
+      }
+      if (input.message.length > 30000) return json(res, 400, { ok: false, error: "Message is too long." });
+      if (match[1].startsWith("G") || match[1].startsWith("O")) {
+        const result = await continuePortableTask(match[1], input.message.trim());
+        return json(res, 200, {
+          ok: true,
+          provider: match[1].startsWith("G") ? "gemini" : "openrouter",
+          task_id: result.task_id,
+          status: result.status
+        });
       }
       const result = await sendTaskMessage(match[1], input.message.trim());
       return json(res, 200, {
