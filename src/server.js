@@ -83,6 +83,27 @@ const server = createServer(async (req, res) => {
       });
     }
 
+    if (req.method === "GET" && url.pathname === "/api/openrouter/models") {
+      if (!process.env.OPENROUTER_API_KEY) return json(res, 503, { ok: false, error: "OpenRouter is not configured." });
+      try {
+        const response = await fetch("https://openrouter.ai/api/v1/models", {
+          headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "X-Title": "SYNORA" },
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!response.ok) return json(res, 502, { ok: false, error: `OpenRouter model catalog returned HTTP ${response.status}.` });
+        const payload = await response.json();
+        const models = (Array.isArray(payload.data) ? payload.data : [])
+          .filter(item => item && typeof item.id === "string" && item.id.endsWith(":free") &&
+            item.pricing && Number(item.pricing.prompt) === 0 && Number(item.pricing.completion) === 0)
+          .map(item => ({ id: item.id, name: typeof item.name === "string" ? item.name : item.id,
+            context_length: Number.isFinite(Number(item.context_length)) ? Number(item.context_length) : null }))
+          .sort((a,b) => a.name.localeCompare(b.name)).slice(0,150);
+        return json(res, 200, { ok: true, models, count: models.length, source: "openrouter_free_catalog" });
+      } catch {
+        return json(res, 502, { ok: false, error: "Could not retrieve OpenRouter free models." });
+      }
+    }
+
     if (req.method === "POST" && url.pathname === "/api/tasks/continue") {
       const input = await bodyJson(req);
       if (typeof input.task_id !== "string" || !/^[A-Za-z0-9]{22}$/.test(input.task_id)) {
