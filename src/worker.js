@@ -3566,3 +3566,6 @@ export default {
     return response;
   }
 };
+
+// Shared frontend export for the independent Node.js runtime.
+export { WEB_APP };
