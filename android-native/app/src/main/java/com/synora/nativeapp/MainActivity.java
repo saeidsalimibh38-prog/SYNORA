@@ -136,21 +136,25 @@ public class MainActivity extends Activity {
         if ("tools".equals(page)) { startActivity(new Intent(this, NativeManagementActivity.class)); return; }
         currentPage = page;
         chatComposer = null;
-        getWindow().setSoftInputMode("chat".equals(page) ? (android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN) : android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        getWindow().setSoftInputMode(("chat".equals(page) || "home".equals(page)) ? (android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN) : android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         root = vertical();
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setBackgroundColor(BG);
         // Keep the native chat composer above the IME on Android 15+ edge-to-edge devices.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int bottomInset = 0;
+            int topInset = 0;
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
                 android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.navigationBars());
+                android.graphics.Insets status = insets.getInsets(android.view.WindowInsets.Type.statusBars());
                 bottomInset = Math.max(0, ime.bottom - bars.bottom);
+                topInset = status.top;
             } else {
                 bottomInset = insets.getSystemWindowInsetBottom();
+                topInset = insets.getSystemWindowInsetTop();
             }
-            view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(), bottomInset);
+            view.setPadding(view.getPaddingLeft(), topInset, view.getPaddingRight(), bottomInset);
             return insets;
         });
 
@@ -196,13 +200,12 @@ public class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         buildPageContent(content, page);
 
-        if ("chat".equals(page) && chatComposer != null) {
+        if (("chat".equals(page) || "home".equals(page)) && chatComposer != null) {
             LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
             composerParams.setMargins(dp(12), dp(6), dp(12), dp(8));
             root.addView(chatComposer, composerParams);
-        } else {
-            root.addView(buildNavigation(page));
         }
+        if (!"chat".equals(page)) root.addView(buildNavigation(page));
         setContentView(root);
     }
 
