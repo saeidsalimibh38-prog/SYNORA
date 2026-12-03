@@ -2114,13 +2114,30 @@ async function attachImageToMessage(wrap,id){
   wrap.append(image,status);
   const actions=document.createElement("div");
   actions.className="generated-image-actions";
+  const saveButton=document.createElement("button");
+  saveButton.type="button";
+  saveButton.className="secondary generated-image-save";
+  saveButton.textContent="⬇ ذخیره تصویر";
+  saveButton.disabled=true;
+  saveButton.addEventListener("click",()=>{
+    if(!objectUrl)return;
+    const link=document.createElement("a");
+    const extension=(image.dataset.mimeType||"image/jpeg").toLowerCase().includes("png")?"png":(image.dataset.mimeType||"").toLowerCase().includes("webp")?"webp":"jpg";
+    link.href=objectUrl;
+    link.download="SYNORA-"+id+"."+extension;
+    link.style.display="none";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    status.textContent="دانلود تصویر آغاز شد؛ فایل را از بخش Downloads گوشی باز کن.";
+  });
   const editButton=document.createElement("button");
   editButton.type="button";
   editButton.className="secondary generated-image-edit";
   editButton.textContent="✎ ویرایش تصویر";
   editButton.disabled=true;
   editButton.addEventListener("click",()=>editSynoraImage(id,editButton));
-  actions.append(editButton);
+  actions.append(saveButton,editButton);
   wrap.append(actions);
   let objectUrl=null;
   try{
@@ -2133,10 +2150,11 @@ async function attachImageToMessage(wrap,id){
     }
     const blob=await response.blob();
     if(!blob.type.startsWith('image/'))throw new Error('پاسخ سرور تصویر نیست؛ نوع: '+(blob.type||contentType)+'؛ حجم: '+blob.size+' بایت');
+    image.dataset.mimeType=blob.type||contentType;
     const head=new Uint8Array(await blob.slice(0,16).arrayBuffer());
     const signature=Array.from(head).map(value=>value.toString(16).padStart(2,'0')).join(' ');
     objectUrl=URL.createObjectURL(blob);
-    image.onload=()=>{status.remove();editButton.disabled=false};
+    image.onload=()=>{status.remove();editButton.disabled=false;saveButton.disabled=false};
     image.onerror=()=>{
       if(objectUrl)URL.revokeObjectURL(objectUrl);
       image.dataset.viewerSrc='';
