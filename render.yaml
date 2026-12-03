@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: synora-independent
+    runtime: node
+    plan: free
+    branch: synora-independent-hosting
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: SYNORA_API_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: MANUS_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_FALLBACK_MODELS
+        value: gemini-3.5-flash-lite
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: baidu/ernie-5.5-flash-preview:free
