@@ -1,0 +1,133 @@
+package com.synora.nativeapp;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Native management center for the existing SYNORA Worker APIs. */
+public final class NativeManagementActivity extends Activity {
+    private static final String API="https://synora-web.saeidsalimissb76.workers.dev";
+    private static final int BG=0xff07101f, PANEL=0xff0f1d32, LINE=0xff273e5b, TEXT=0xffeef5ff, MUTED=0xff97abc9, CYAN=0xff55cff2;
+    private static final int PICK_ZIP=5201, SAVE_BACKUP=5202, PICK_BACKUP=5203;
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private LinearLayout body;
+    private String backupText;
+    private JSONArray trash=new JSONArray(), chats=new JSONArray();
+    private long historyVersion=-1L;
+
+    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);showHome();}
+    private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
+    private TextView label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);t.setPadding(dp(5),dp(5),dp(5),dp(5));if(bold)t.setTypeface(null,1);return t;}
+    private Button btn(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(primary?BG:TEXT);b.setBackgroundColor(primary?CYAN:PANEL);return b;}
+    private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
+    private void showHome(){
+        LinearLayout root=column();root.setBackgroundColor(BG);
+        TextView head=label("SYNORA  /  مرکز مدیریت",20,TEXT,true);head.setPadding(dp(18),dp(18),dp(18),dp(18));root.addView(head);
+        ScrollView scroll=new ScrollView(this);body=column();body.setPadding(dp(16),dp(8),dp(16),dp(22));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        addInfo("مدیریت بومی امکانات مدیریتی سایت؛ تمام درخواست‌ها از طریق Worker فعلی انجام می‌شوند.");
+        addAction("مدیریت ارائه‌دهنده‌ها و مدل‌های رایگان","/api/providers",true);
+        addAction("صندوق درخواست‌های ChatGPT و Manus","/api/bridge-inbox",true);
+        addAction("پایش سرویس و آمار مصرف","/api/monitoring",true);
+        addAction("عیب‌یابی اتصال","/api/monitoring/diagnostics",true);
+        addAction("تاریخچه انتشارها","/api/releases",true);
+        addButton("مدیریت ساخت APK",()->showBuilds());
+        addButton("سطل زباله و بازیابی گفتگوها",()->showTrash());
+        addButton("پشتیبان‌گیری و بازیابی تاریخچه",()->showBackup());
+        addButton("بررسی سلامت Worker",()->loadPublic("/health"));
+        addButton("بازگشت به SYNORA",()->finish());
+        setContentView(root);
+    }
+    private void addInfo(String s){TextView t=label(s,12,MUTED,false);t.setBackgroundColor(PANEL);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);body.addView(t,p);}
+    private void addButton(String s,Runnable action){Button b=btn(s,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.bottomMargin=dp(8);body.addView(b,p);b.setOnClickListener(v->action.run());}
+    private void addAction(String title,String route,boolean auth){addButton(title,()->load(route));}
+    private String token()throws Exception{String t=SecureTokenStore.read(this);if(t==null||t.isEmpty())throw new Exception("ابتدا توکن SYNORA را در تنظیمات اپ ذخیره کن.");return t;}
+    private JSONObject request(String route,String method,JSONObject payload)throws Exception{return requestRaw(route,method,payload==null?null:payload.toString().getBytes(StandardCharsets.UTF_8),"application/json; charset=utf-8",null);}
+    private JSONObject requestRaw(String route,String method,byte[] bytes,String mime,java.util.Map<String,String> headers)throws Exception{
+        HttpURLConnection c=(HttpURLConnection)new URL(API+route).openConnection();c.setRequestMethod(method);c.setConnectTimeout(20000);c.setReadTimeout(90000);c.setRequestProperty("Accept","application/json");
+        if(!"/health".equals(route))c.setRequestProperty("Authorization","Bearer "+token());
+        if(headers!=null)for(String k:headers.keySet())c.setRequestProperty(k,headers.get(k));
+        if(bytes!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type",mime);try(OutputStream o=c.getOutputStream()){o.write(bytes);}}
+        int status=c.getResponseCode();InputStream in=status>=200&&status<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();
+        if(in!=null){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);in.close();}c.disconnect();
+        JSONObject data=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));if(status<200||status>=300)throw new Exception(data.optString("error","خطای سرور HTTP "+status));return data;
+    }
+    private void loadPublic(String route){io.execute(()->{try{JSONObject d=requestRaw(route,"GET",null,null,null);runOnUiThread(()->showJson("سلامت Worker",d));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
+    private void load(String route){
+        if("/api/providers".equals(route)){showProviders();return;}
+        if("/api/bridge-inbox".equals(route)){showBridge();return;}
+        io.execute(()->{try{JSONObject d=request(route,"GET",null);runOnUiThread(()->showJson(route,d));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void showJson(String title,JSONObject data){String s;try{s=data.toString(2);}catch(Exception e){s=data.toString();}new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("بستن",null).show();}
+    private void showProviders(){
+        io.execute(()->{try{JSONObject d=request("/api/providers","GET",null);JSONArray a=d.optJSONArray("providers");runOnUiThread(()->{
+            if(a==null){toast("فهرست ارائه‌دهنده‌ها خالی است.");return;}
+            String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject p=a.optJSONObject(i);names[i]=(p==null?"":p.optString("label"))+(p!=null&&p.optBoolean("available")?" · فعال":" · غیرفعال");}
+            new AlertDialog.Builder(this).setTitle("ارائه‌دهندهٔ گفت‌وگو").setItems(names,(dialog,which)->{
+                JSONObject p=a.optJSONObject(which);if(p==null||!p.optBoolean("available")){toast("این ارائه‌دهنده روی Worker پیکربندی نشده است.");return;}
+                getSharedPreferences("synora_native",MODE_PRIVATE).edit().putString("provider_id",p.optString("id")).remove("model_id").apply();toast("ارائه‌دهنده برای گفت‌وگوهای جدید انتخاب شد.");
+            }).setNeutralButton("مدل‌های رایگان OpenRouter",(dialog,w)->showModels()).setNegativeButton("بستن",null).show();
+        });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void showModels(){
+        io.execute(()->{try{JSONObject d=request("/api/openrouter/models","GET",null);JSONArray a=d.optJSONArray("models");runOnUiThread(()->{
+            if(a==null||a.length()==0){toast("مدل رایگانی دریافت نشد.");return;}
+            String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject m=a.optJSONObject(i);names[i]=m==null?"":m.optString("name",m.optString("id"));}
+            new AlertDialog.Builder(this).setTitle("مدل‌های رایگان OpenRouter").setItems(names,(di,n)->{JSONObject m=a.optJSONObject(n);if(m!=null){getSharedPreferences("synora_native",MODE_PRIVATE).edit().putString("provider_id","openrouter").putString("model_id",m.optString("id")).apply();toast("مدل رایگان برای گفت‌وگوهای جدید انتخاب شد.");}}).show();
+        });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void showBridge(){
+        io.execute(()->{try{JSONObject d=request("/api/bridge-inbox","GET",null);JSONArray a=d.optJSONArray("items");runOnUiThread(()->{
+            if(a==null||a.length()==0){toast("صندوق درخواست خالی است.");return;}
+            String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);names[i]="#"+(x==null?"?":x.optString("issue_number"))+" · "+(x==null?"":x.optString("title"));}
+            new AlertDialog.Builder(this).setTitle("درخواست‌های ChatGPT").setItems(names,(di,n)->{JSONObject x=a.optJSONObject(n);if(x==null)return;String detail="درخواست:\n"+x.optString("request")+"\n\nپاسخ Manus:\n"+x.optString("answer","هنوز آماده نیست.");new AlertDialog.Builder(this).setTitle(names[n]).setMessage(detail).setPositiveButton("بستن",null).setNeutralButton("حذف از صندوق",(dd,w)->deleteBridge(x.optInt("issue_number"))).show();}).show();
+        });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void deleteBridge(int issue){io.execute(()->{try{request("/api/bridge-inbox/"+issue,"DELETE",null);runOnUiThread(()->toast("از صندوق SYNORA حذف شد."));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
+    private void showBuilds(){
+        io.execute(()->{try{JSONObject d=request("/api/builds","GET",null);JSONArray a=d.optJSONArray("builds");runOnUiThread(()->{
+            String[] names=new String[a==null?0:a.length()];for(int i=0;i<names.length;i++){JSONObject x=a.optJSONObject(i);names[i]=x.optString("status")+" · "+x.optString("filename");}
+            new AlertDialog.Builder(this).setTitle("تاریخچه ساخت APK").setItems(names,(di,n)->{JSONObject x=a.optJSONObject(n);if(x!=null&&"completed".equals(x.optString("status")))new AlertDialog.Builder(this).setMessage("فایل APK آماده است. لینک دانلود در مرورگر باز شود؟").setNegativeButton("انصراف",null).setPositiveButton("بازکردن",(dd,w)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(API+"/api/builds/"+x.optString("id")+"/download")))).show();}).setNeutralButton("شروع ساخت از ZIP",(di,w)->pickZip()).setPositiveButton("بستن",null).show();
+        });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void pickZip(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_ZIP);}
+    private void showTrash(){
+        io.execute(()->{try{JSONObject d=request("/api/history","GET",null);JSONObject h=d.optJSONObject("history");JSONArray c=h==null?new JSONArray():h.optJSONArray("chats");JSONArray t=h==null?new JSONArray():h.optJSONArray("trash");long ver=h==null?-1:h.optLong("updatedAt",-1);chats=c==null?new JSONArray():c;trash=t==null?new JSONArray():t;historyVersion=ver;
+            runOnUiThread(()->{if(trash.length()==0){toast("سطل زباله خالی است.");return;}String[] names=new String[trash.length()];for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);names[i]=x==null?"":x.optString("title","گفتگو");}
+                new AlertDialog.Builder(this).setTitle("سطل زباله · برای بازیابی انتخاب کن").setItems(names,(di,n)->{JSONObject selected=trash.optJSONObject(n);if(selected==null)return;new AlertDialog.Builder(this).setTitle("بازیابی گفتگو").setMessage(selected.optString("title")).setNegativeButton("انصراف",null).setPositiveButton("بازیابی",(dd,w)->restoreChat(selected)).setNeutralButton("حذف دائمی",(dd,w)->deleteTrash(selected)).show();}).show();});
+        }catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void saveHistory(){io.execute(()->{try{JSONObject h=new JSONObject();h.put("chats",chats);h.put("trash",trash);JSONObject b=new JSONObject();b.put("history",h);b.put("expectedUpdatedAt",historyVersion<0?JSONObject.NULL:historyVersion);request("/api/history","POST",b);runOnUiThread(()->toast("تاریخچه ذخیره شد."));}catch(Exception e){runOnUiThread(()->toast("ذخیره تاریخچه ناموفق بود: "+e.getMessage()));}});}
+    private void restoreChat(JSONObject item){JSONArray n=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))n.put(x);}trash=n;chats.put(item);saveHistory();}
+    private void deleteTrash(JSONObject item){JSONArray n=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))n.put(x);}trash=n;saveHistory();}
+    private void showBackup(){
+        new AlertDialog.Builder(this).setTitle("پشتیبان‌گیری SYNORA").setMessage("خروجی شامل متن گفتگوها، سطل زباله و ارجاع رسانه‌هاست؛ خود فایل رسانه‌ای جداگانه ذخیره نمی‌شود.").setNeutralButton("ذخیره پشتیبان",(d,w)->exportBackup()).setPositiveButton("بازیابی فایل",(d,w)->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_BACKUP);}).setNegativeButton("بستن",null).show();
+    }
+    private void exportBackup(){io.execute(()->{try{JSONObject d=request("/api/history","GET",null);JSONObject h=d.optJSONObject("history");JSONObject b=new JSONObject();b.put("format","synora-native-backup-v1");b.put("history",h==null?new JSONObject():h);backupText=b.toString(2);runOnUiThread(()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SYNORA-backup.json");startActivityForResult(i,SAVE_BACKUP);});}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
+    private void toast(String s){Toast.makeText(this,s==null?"خطای نامشخص":s,Toast.LENGTH_LONG).show();}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();
+        if(requestCode==PICK_ZIP){io.execute(()->{try{byte[] bytes=readUri(uri,20*1024*1024);java.util.HashMap<String,String> h=new java.util.HashMap<>();h.put("x-synora-confirm-build","true");h.put("x-synora-filename","SYNORA-source.zip");JSONObject d=requestRaw("/api/builds","POST",bytes,"application/zip",h);runOnUiThread(()->toast("درخواست ساخت APK ثبت شد."));}catch(Exception e){runOnUiThread(()->toast("شروع ساخت ناموفق بود: "+e.getMessage()));}});}
+        if(requestCode==SAVE_BACKUP){try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null||backupText==null)throw new Exception("مسیر ذخیره در دسترس نیست.");out.write(backupText.getBytes(StandardCharsets.UTF_8));toast("نسخه پشتیبان ذخیره شد.");}catch(Exception e){toast(e.getMessage());}}
+        if(requestCode==PICK_BACKUP){io.execute(()->{try{JSONObject b=new JSONObject(new String(readUri(uri,900*1024),StandardCharsets.UTF_8));if(!"synora-native-backup-v1".equals(b.optString("format")))throw new Exception("قالب پشتیبان SYNORA نیست.");JSONObject h=b.optJSONObject("history");if(h==null)throw new Exception("تاریخچه در فایل وجود ندارد.");request("/api/history","GET",null);JSONObject body=new JSONObject();body.put("history",h);JSONObject current=request("/api/history","GET",null).optJSONObject("history");body.put("expectedUpdatedAt",current==null?JSONObject.NULL:current.optLong("updatedAt"));request("/api/history","POST",body);runOnUiThread(()->toast("بازیابی تاریخچه انجام شد."));}catch(Exception e){runOnUiThread(()->toast("بازیابی ناموفق بود: "+e.getMessage()));}});}
+    }
+    private byte[] readUri(Uri uri,int limit)throws Exception{try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){if(in==null)throw new Exception("فایل قابل‌خواندن نیست.");byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>limit)throw new Exception("حجم فایل از حد مجاز بیشتر است.");}return out.toByteArray();}}
+    @Override protected void onDestroy(){super.onDestroy();io.shutdownNow();}
+}
