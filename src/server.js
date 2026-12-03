@@ -77,7 +77,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/providers") {
       return json(res, 200, {
         ok: true,
-        providers: providerStatus(),
+        default_provider: "manus",
+        providers: providerStatus().map(provider => ({ ...provider, available: provider.configured && (provider.id === "manus" || Boolean(process.env.DATABASE_URL)) })),
         storage: { configured: Boolean(process.env.DATABASE_URL) }
       });
     }
