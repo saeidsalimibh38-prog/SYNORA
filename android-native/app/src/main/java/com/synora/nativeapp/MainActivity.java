@@ -226,6 +226,11 @@ public class MainActivity extends Activity {
 
     private void addChatScreen(LinearLayout content) {
         addSectionTitle(content, "گفتگوی هوشمند", "فضای اختصاصی گفتگو");
+        Button newChatButton = button("＋ گفتگوی جدید", false);
+        LinearLayout.LayoutParams newChatParams = new LinearLayout.LayoutParams(-1, dp(44));
+        newChatParams.bottomMargin = dp(12);
+        content.addView(newChatButton, newChatParams);
+        newChatButton.setOnClickListener(v -> startNewChat());
         LinearLayout modelRow = horizontal();
         modelRow.setPadding(dp(13), dp(10), dp(13), dp(10));
         modelRow.setBackground(shape(PANEL, LINE, 14));
@@ -1012,7 +1017,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams chatParams = new LinearLayout.LayoutParams(-1, dp(48));
         chatParams.topMargin = dp(16);
         hero.addView(startChat, chatParams);
-        startChat.setOnClickListener(v -> showPage("chat"));
+        startChat.setOnClickListener(v -> startNewChat());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(22);
         content.addView(hero, params);
