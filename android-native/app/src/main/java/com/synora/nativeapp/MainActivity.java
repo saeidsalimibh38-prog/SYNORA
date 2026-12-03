@@ -736,7 +736,8 @@ public class MainActivity extends Activity {
             if (!hasVideo && !userPrompt.isEmpty()) {
                 String prefix = "توضیح ویدیو: ";
                 int at = userPrompt.lastIndexOf(prefix);
-                if (at >= 0) userPrompt = userPrompt.substring(at + prefix.length()).trim();
+                if (at < 0) continue;
+                userPrompt = userPrompt.substring(at + prefix.length()).trim();
                 try {
                     JSONObject resumable = new JSONObject(chat.toString());
                     resumable.put("_resume_prompt", userPrompt);
