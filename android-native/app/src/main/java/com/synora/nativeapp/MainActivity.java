@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
         LinearLayout header = horizontal();
         header.setPadding(dp(24), dp(18), dp(24), dp(14));
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.synora_logo);
+        logo.setImageResource(R.drawable.ic_synora_mark);
         logo.setContentDescription("SYNORA");
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         header.addView(logo, new LinearLayout.LayoutParams(dp(46), dp(46)));
@@ -311,7 +311,7 @@ public class MainActivity extends Activity {
         welcome.setPadding(dp(18), dp(24), dp(18), dp(22));
         welcome.setBackground(shape(Color.rgb(12, 31, 53), Color.rgb(35, 75, 111), 20));
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.synora_logo);
+        mark.setImageResource(R.drawable.ic_synora_mark);
         mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         welcome.addView(mark, new LinearLayout.LayoutParams(dp(68), dp(68)));
         TextView title = text("از کجا شروع کنیم؟", 19, TEXT, true);
@@ -2019,7 +2019,7 @@ public class MainActivity extends Activity {
         hero.setGravity(Gravity.CENTER);
         hero.setPadding(dp(12), dp(14), dp(12), dp(10));
         ImageView heroLogo = new ImageView(this);
-        heroLogo.setImageResource(R.drawable.synora_logo);
+        heroLogo.setImageResource(R.drawable.ic_synora_mark);
         heroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         hero.addView(heroLogo, new LinearLayout.LayoutParams(dp(190), dp(190)));
         TextView subtitle = text("من سینورا هستم، دستیار هوش مصنوعی شما\nاز چه کمکی بربیایم؟", 16, MUTED, false);
