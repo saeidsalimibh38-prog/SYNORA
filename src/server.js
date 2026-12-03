@@ -99,7 +99,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ok: true, provider: "manus", task_id: result.task_id, status: result.status });
     }
 
-    const resultMatch = url.pathname.match(/^\\/api\\/tasks\\/([^/]+)\\/result$/);
+    const resultMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/result$/);
     if (req.method === "GET" && resultMatch && /^[A-Za-z0-9]{22}$/.test(resultMatch[1])) {
       const taskId = resultMatch[1];
       const result = taskId.startsWith("G") || taskId.startsWith("O")
@@ -111,7 +111,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ok: true, answer, cached: Boolean(answer), messages_checked: messages.length });
     }
 
-    const messageMatch = url.pathname.match(/^\\/api\\/tasks\\/([^/]+)\\/messages$/);
+    const messageMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
     if (req.method === "GET" && messageMatch && /^[A-Za-z0-9]{22}$/.test(messageMatch[1])) {
       const taskId = messageMatch[1];
       const result = taskId.startsWith("G") || taskId.startsWith("O")
