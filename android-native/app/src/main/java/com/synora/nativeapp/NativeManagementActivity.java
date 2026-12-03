@@ -92,28 +92,60 @@ public final class NativeManagementActivity extends Activity {
                 io.execute(()->{try{JSONObject body=new JSONObject().put("key",value);JSONObject result=request("/api/idempotency/status","POST",body);runOnUiThread(()->showJson("وضعیت درخواست قبلی",result));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
             }).show();
     }
+    private void showSeparatedChoices(String title, String[] names, android.widget.AdapterView.OnItemClickListener listener) {
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(dp(12), dp(6), dp(12), dp(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.addView(rows);
+        for (int i = 0; i < names.length; i++) {
+            final int index = i;
+            TextView row = new TextView(this);
+            row.setText(names[i]);
+            row.setTextColor(Color.rgb(235, 239, 255));
+            row.setTextSize(15);
+            row.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            row.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+            row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+            row.setPadding(dp(16), dp(13), dp(16), dp(13));
+            GradientDrawable card = new GradientDrawable();
+            card.setColor(i % 2 == 0 ? Color.rgb(24, 31, 69) : Color.rgb(17, 27, 58));
+            card.setCornerRadius(dp(14));
+            card.setStroke(dp(1), Color.rgb(65, 81, 157));
+            row.setBackground(card);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            rp.bottomMargin = dp(8);
+            rows.addView(row, rp);
+            row.setOnClickListener(v -> {
+                android.app.AlertDialog dialog = (android.app.AlertDialog) row.getTag();
+                if (listener != null) listener.onItemClick(null, row, index, index);
+            });
+        }
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("بستن", null).show();
+    }
     private void showProviders(){
         io.execute(()->{try{JSONObject d=request("/api/providers","GET",null);JSONArray a=d.optJSONArray("providers");runOnUiThread(()->{
             if(a==null){toast("فهرست ارائه‌دهنده‌ها خالی است.");return;}
             String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject p=a.optJSONObject(i);names[i]=(p==null?"":p.optString("label"))+(p!=null&&p.optBoolean("available")?" · فعال":" · غیرفعال");}
-            new AlertDialog.Builder(this).setTitle("ارائه‌دهندهٔ گفت‌وگو").setItems(names,(dialog,which)->{
+            showSeparatedChoices("ارائه‌دهندهٔ گفت‌وگو", names, (parent, view, which, id) -> {
                 JSONObject p=a.optJSONObject(which);if(p==null||!p.optBoolean("available")){toast("این ارائه‌دهنده روی Worker پیکربندی نشده است.");return;}
                 getSharedPreferences("synora_native",MODE_PRIVATE).edit().putString("provider_id",p.optString("id")).remove("model_id").apply();toast("ارائه‌دهنده برای گفت‌وگوهای جدید انتخاب شد.");
-            }).setNeutralButton("مدل‌های رایگان OpenRouter",(dialog,w)->showModels()).setNegativeButton("بستن",null).show();
+            });
         });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
     }
     private void showModels(){
         io.execute(()->{try{JSONObject d=request("/api/openrouter/models","GET",null);JSONArray a=d.optJSONArray("models");runOnUiThread(()->{
             if(a==null||a.length()==0){toast("مدل رایگانی دریافت نشد.");return;}
             String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject m=a.optJSONObject(i);names[i]=m==null?"":m.optString("name",m.optString("id"));}
-            new AlertDialog.Builder(this).setTitle("مدل‌های رایگان OpenRouter").setItems(names,(di,n)->{JSONObject m=a.optJSONObject(n);if(m!=null){getSharedPreferences("synora_native",MODE_PRIVATE).edit().putString("provider_id","openrouter").putString("model_id",m.optString("id")).apply();toast("مدل رایگان برای گفت‌وگوهای جدید انتخاب شد.");}}).show();
+            showSeparatedChoices("مدل‌های رایگان OpenRouter", names, (parent, view, n, id) -> {JSONObject m=a.optJSONObject(n);if(m!=null){getSharedPreferences("synora_native",MODE_PRIVATE).edit().putString("provider_id","openrouter").putString("model_id",m.optString("id")).apply();toast("مدل رایگان برای گفت‌وگوهای جدید انتخاب شد.");}});
         });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
     }
     private void showBridge(){
         io.execute(()->{try{JSONObject d=request("/api/bridge-inbox","GET",null);JSONArray a=d.optJSONArray("items");runOnUiThread(()->{
             if(a==null||a.length()==0){toast("صندوق درخواست خالی است.");return;}
             String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);names[i]="#"+(x==null?"?":x.optString("issue_number"))+" · "+(x==null?"":x.optString("title"));}
-            new AlertDialog.Builder(this).setTitle("درخواست‌های ChatGPT").setItems(names,(di,n)->{JSONObject x=a.optJSONObject(n);if(x==null)return;String detail="درخواست:\n"+x.optString("request")+"\n\nپاسخ Manus:\n"+x.optString("answer","هنوز آماده نیست.");new AlertDialog.Builder(this).setTitle(names[n]).setMessage(detail).setPositiveButton("بستن",null).setNeutralButton("حذف از صندوق",(dd,w)->deleteBridge(x.optInt("issue_number"))).show();}).show();
+            showSeparatedChoices("درخواست‌های ChatGPT", names, (parent, view, n, id) -> {JSONObject x=a.optJSONObject(n);if(x==null)return;String detail="درخواست:\n"+x.optString("request")+"\n\nپاسخ Manus:\n"+x.optString("answer","هنوز آماده نیست.");new AlertDialog.Builder(this).setTitle(names[n]).setMessage(detail).setPositiveButton("بستن",null).setNeutralButton("حذف از صندوق",(dd,w)->deleteBridge(x.optInt("issue_number"))).show();});
         });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
     }
     private void deleteBridge(int issue){io.execute(()->{try{request("/api/bridge-inbox/"+issue,"DELETE",null);runOnUiThread(()->toast("از صندوق SYNORA حذف شد."));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
