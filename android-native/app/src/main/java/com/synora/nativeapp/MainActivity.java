@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
     }
 
     private void persistHistory() {
-        if (!historyLoaded || activeChat == null) return;
+        if (!historyLoaded) return;
         final String token;
         try { token = SecureTokenStore.read(this); }
         catch (Exception e) { return; }
@@ -650,6 +650,7 @@ public class MainActivity extends Activity {
         sendButton.setText("در حال ارسال…");
         final String message = pendingMessage;
         final String key = pendingIdempotencyKey;
+        final String targetChatId = activeChatId;
         final String provider = activeChat == null ? selectedProviderId : activeChat.optString("provider_id", selectedProviderId);
         final String existingTaskId = activeChat == null || activeChat.isNull("task_id") ? null : activeChat.optString("task_id", null);
         network.execute(() -> {
@@ -672,22 +673,27 @@ public class MainActivity extends Activity {
                 }
                 String returnedTaskId = created.getString("task_id");
                 mainHandler.post(() -> {
-                    pendingTaskId = returnedTaskId;
+                    JSONObject targetChat = findChat(historyChats, targetChatId);
+                    if (targetChat == null && targetChatId != null && targetChatId.equals(activeChatId)) targetChat = activeChat;
                     try {
-                        activeChat.put("task_id", returnedTaskId);
-                        JSONObject pending = activeChat.optJSONObject("pendingRequest");
-                        if (pending != null) {
-                            pending.put("task_id", returnedTaskId);
-                            pending.put("submitted", true);
+                        if (targetChat != null) {
+                            targetChat.put("task_id", returnedTaskId);
+                            JSONObject pending = targetChat.optJSONObject("pendingRequest");
+                            if (pending != null) {
+                                pending.put("task_id", returnedTaskId);
+                                pending.put("submitted", true);
+                            }
+                            targetChat.put("updatedAt", System.currentTimeMillis());
                         }
-                        activeChat.put("updatedAt", System.currentTimeMillis());
-                        upsertActiveChat();
                     } catch (Exception ignored) { }
                     persistHistory();
-                    sendButton.setEnabled(true);
-                    sendButton.setText("پیگیری پاسخ");
-                    if (pendingAssistantBubble != null) pendingAssistantBubble.setText("درخواست ثبت شد؛ در انتظار پاسخ…");
-                    pollExistingTask(sendButton);
+                    if (targetChatId != null && targetChatId.equals(activeChatId)) {
+                        pendingTaskId = returnedTaskId;
+                        sendButton.setEnabled(true);
+                        sendButton.setText("پیگیری پاسخ");
+                        if (pendingAssistantBubble != null) pendingAssistantBubble.setText("درخواست ثبت شد؛ در انتظار پاسخ…");
+                    }
+                    pollExistingTask(targetChatId, returnedTaskId, sendButton);
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
@@ -703,16 +709,21 @@ public class MainActivity extends Activity {
     }
 
     private void pollExistingTask(Button sendButton) {
-        if (pendingTaskId == null || pendingTaskId.isEmpty()) return;
+        pollExistingTask(activeChatId, pendingTaskId, sendButton);
+    }
+
+    private void pollExistingTask(String targetChatId, String taskId, Button sendButton) {
+        if (taskId == null || taskId.isEmpty()) return;
         final String token;
         try { token = SecureTokenStore.read(this); }
         catch (Exception e) {
             Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
             return;
         }
-        sendButton.setEnabled(false);
-        sendButton.setText("در حال پیگیری…");
-        final String taskId = pendingTaskId;
+        if (targetChatId != null && targetChatId.equals(activeChatId)) {
+            sendButton.setEnabled(false);
+            sendButton.setText("در حال پیگیری…");
+        }
         network.execute(() -> {
             String lastAnswer = null;
             int sameAnswerCount = 0;
@@ -733,27 +744,30 @@ public class MainActivity extends Activity {
                         if (sameAnswerCount >= 2) {
                             final String finalAnswer = answer;
                             mainHandler.post(() -> {
-                                if (activeChat != null) {
+                                JSONObject targetChat = findChat(historyChats, targetChatId);
+                                if (targetChat == null && targetChatId != null && targetChatId.equals(activeChatId)) targetChat = activeChat;
+                                if (targetChat != null) {
                                     try {
-                                        JSONArray messages = activeChat.optJSONArray("messages");
+                                        JSONArray messages = targetChat.optJSONArray("messages");
                                         if (messages == null) messages = new JSONArray();
                                         messages.put(new JSONObject().put("role", "assistant").put("content", finalAnswer).put("at", System.currentTimeMillis()));
-                                        activeChat.put("messages", messages);
-                                        activeChat.put("lastAnswer", finalAnswer);
-                                        activeChat.put("updatedAt", System.currentTimeMillis());
-                                        activeChat.put("pendingRequest", JSONObject.NULL);
-                                        activeChat.put("pendingRequestKey", JSONObject.NULL);
-                                        upsertActiveChat();
+                                        targetChat.put("messages", messages);
+                                        targetChat.put("lastAnswer", finalAnswer);
+                                        targetChat.put("updatedAt", System.currentTimeMillis());
+                                        targetChat.put("pendingRequest", JSONObject.NULL);
+                                        targetChat.put("pendingRequestKey", JSONObject.NULL);
                                     } catch (Exception ignored) { }
                                 }
-                                pendingTaskId = null;
-                                pendingIdempotencyKey = null;
-                                pendingMessage = null;
-                                renderActiveChat();
                                 persistHistory();
-                                sendButton.setEnabled(true);
-                                sendButton.setText("↑");
-                                Toast.makeText(this, "پاسخ SYNORA دریافت و در تاریخچه ذخیره شد.", Toast.LENGTH_SHORT).show();
+                                if (targetChatId != null && targetChatId.equals(activeChatId)) {
+                                    pendingTaskId = null;
+                                    pendingIdempotencyKey = null;
+                                    pendingMessage = null;
+                                    renderActiveChat();
+                                    sendButton.setEnabled(true);
+                                    sendButton.setText("↑");
+                                    Toast.makeText(this, "پاسخ SYNORA دریافت و در تاریخچه ذخیره شد.", Toast.LENGTH_SHORT).show();
+                                }
                             });
                             return;
                         }
@@ -764,14 +778,16 @@ public class MainActivity extends Activity {
             final String answer = lastAnswer;
             final String error = lastError == null ? null : lastError.getMessage();
             mainHandler.post(() -> {
-                sendButton.setEnabled(true);
-                sendButton.setText("پیگیری پاسخ");
-                if (pendingAssistantBubble != null) {
-                    pendingAssistantBubble.setText(answer != null
-                        ? answer + "\n\nپاسخ هنوز در حال تکمیل است؛ برای بررسی دوباره «پیگیری پاسخ» را بزن."
-                        : "درخواست ثبت شده، اما پاسخ هنوز آماده نیست."
-                          + (error == null ? "" : "\nجزئیات ارتباط: " + error)
-                          + "\nبرای دریافت نتیجه، «پیگیری پاسخ» را بزن.");
+                if (targetChatId != null && targetChatId.equals(activeChatId)) {
+                    sendButton.setEnabled(true);
+                    sendButton.setText("پیگیری پاسخ");
+                    if (pendingAssistantBubble != null) {
+                        pendingAssistantBubble.setText(answer != null
+                            ? answer + "\n\nپاسخ هنوز در حال تکمیل است؛ برای بررسی دوباره «پیگیری پاسخ» را بزن."
+                            : "درخواست ثبت شده، اما پاسخ هنوز آماده نیست."
+                              + (error == null ? "" : "\nجزئیات ارتباط: " + error)
+                              + "\nبرای دریافت نتیجه، «پیگیری پاسخ» را بزن.");
+                    }
                 }
             });
         });
