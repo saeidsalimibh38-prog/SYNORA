@@ -391,7 +391,8 @@ public class MainActivity extends Activity {
                 }
                 try {
                     JSONObject result = requestJson("/api/tasks/" + taskId + "/result", "GET", token, null);
-                    String answer = result.optString("answer", "").trim();
+                    Object answerValue = result.opt("answer");
+                    String answer = answerValue instanceof String ? ((String) answerValue).trim() : "";
                     if (!answer.isEmpty()) {
                         if (answer.equals(lastAnswer)) sameAnswerCount++;
                         else { lastAnswer = answer; sameAnswerCount = 1; }
