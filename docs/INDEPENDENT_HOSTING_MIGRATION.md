@@ -1,0 +1,89 @@
+# SYNORA Independent Hosting Migration
+
+## Goal
+
+Create a second, independently deployable SYNORA runtime without changing or disabling the current production Cloudflare Worker. Cloudflare remains the live fallback until the independent runtime passes parity and smoke tests.
+
+## Current production baseline (read-only audit)
+
+- Production branch: `synora-web-worker`
+- Current Worker entry: `src/worker.js`
+- Worker config: `wrangler.toml`
+- Node server entry already present: `src/server.js`
+- Node provider module: `src/providers/manus.js`
+- The production Worker currently serves the web UI from the `WEB_APP` constant embedded in `src/worker.js`; the UI must be extracted into a shared static asset before a second host can serve it cleanly.
+- Current Worker bindings include Workers KV (`SYNORA_HISTORY`), Durable Objects (`SYNORA_IDEMPOTENCY`), a Workers rate limiter, version metadata, and Workers AI. These are Cloudflare-specific and must be replaced behind portable interfaces.
+
+## Feature parity inventory
+
+The Worker contains substantially more functionality than the current Node server. The existing `src/server.js` only implements a health endpoint and a small Manus task API; it is not a production replacement.
+
+The independent runtime must account for these feature groups before cutover:
+
+1. Web application delivery and security headers/CSP.
+2. Authentication and token verification.
+3. Provider registry and provider selection: Manus, Gemini, OpenRouter.
+4. Task creation, continuation, message retrieval, provider-specific task state, and idempotency.
+5. Provider model discovery and free-model filtering for OpenRouter.
+6. File upload, provider file storage, chunking, and ZIP text extraction.
+7. Image generation/editing and image attachment retrieval.
+8. Video generation, attachment storage, signed playback URLs, and HTTP Range streaming.
+9. Conversation history and trash synchronization.
+10. APK build dispatch, build metadata, release history, and downloads.
+11. GitHub bridge task creation, inbox retrieval, results, and deletion.
+12. Usage tracking, monitoring events, and connectivity diagnostics.
+13. Rate limiting, request-size limits, timeouts, retries, and safe error responses.
+
+## Proposed portable architecture
+
+- **Web frontend:** extract the existing embedded UI to a versioned static directory and serve it from an independent static host. Do not redesign the UI during the first migration.
+- **API runtime:** Node.js 20+ service using the existing `src/server.js` entry as a starting point, expanded to feature parity with the Worker.
+- **Database:** PostgreSQL for durable application state (history, task metadata, usage, build metadata, monitoring, and idempotency). Use migrations and explicit retention policies.
+- **File storage:** S3-compatible object storage for uploads, provider files, generated media, and APK artifacts. Keep provider credentials server-side.
+- **Portable adapters:** define interfaces for database, object storage, rate limiting, and task locking so Cloudflare and the independent host can coexist during migration.
+- **Provider adapters:** retain the current Manus/Gemini/OpenRouter behavior and credentials as server-side environment secrets. Never commit secrets or ask the user to paste them into GitHub.
+- **Fallback routing:** initially expose the independent host on a separate test URL. Only after end-to-end verification should a frontend configuration switch or custom domain route users to it.
+
+## Migration phases
+
+### Phase 0 — Baseline and safety
+- Keep `synora-web-worker` and the production Worker unchanged.
+- Work only on `synora-independent-hosting`.
+- Treat the production Worker as the behavior reference.
+- Do not copy Cloudflare secret values into source control.
+
+### Phase 1 — Extract and map
+- Extract `WEB_APP` to a standalone static asset without changing its content.
+- Build a complete route/method inventory from `handle()` and `handleBridge()`.
+- Identify all Cloudflare binding operations and map each to a portable adapter.
+
+### Phase 2 — Build portable runtime
+- Implement PostgreSQL and S3-compatible adapters.
+- Port route families incrementally, preserving request/response contracts.
+- Add health/readiness endpoints and structured, redacted logs.
+- Add automated tests for auth, limits, idempotency, uploads, media streaming, history, providers, builds, and bridge routes.
+
+### Phase 3 — Independent-host validation
+- Deploy to a host unrelated to Cloudflare.
+- Configure secrets only in that host's secret manager.
+- Run smoke tests without sending paid provider tasks unless explicitly approved.
+- Verify frontend, auth, history round-trips, provider configuration status, uploads, and media paths.
+
+### Phase 4 — Controlled cutover
+- Keep Cloudflare deployment available as rollback.
+- Switch traffic only after parity tests pass.
+- Do not delete the original Worker, KV namespace, Durable Object, or GitHub workflows during the transition.
+
+## Acceptance criteria
+
+- The independent host serves the same mobile RTL UI.
+- All existing API route families have parity or are explicitly marked unsupported before cutover.
+- History and file operations work against portable storage.
+- Provider secrets remain private and can be rotated independently.
+- No paid model calls are needed for routine health checks.
+- A failure of Cloudflare does not prevent the independent frontend/API from operating.
+- A rollback path to the current Worker remains documented and tested.
+
+## Known limitation / next implementation task
+
+The current Node server is only a partial Manus bridge. The next code change should not simply deploy it as-is. First extract the embedded `WEB_APP` safely and create a route-by-route compatibility layer. Then port the Worker in small, testable groups.
