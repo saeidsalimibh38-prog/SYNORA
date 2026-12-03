@@ -3,6 +3,10 @@ package com.synora.nativeapp;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -66,6 +70,9 @@ public class MainActivity extends Activity {
     private Button activeChatSend;
     private View activeWelcome;
     private View activeSuggestions;
+    private static final int SAVE_IMAGE_REQUEST = 4101;
+    private byte[] pendingSaveImage;
+    private String pendingSaveFilename = "SYNORA-image.jpg";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -156,6 +163,7 @@ public class MainActivity extends Activity {
         switch (page) {
             case "chat": return "گفتگو";
             case "media": return "استودیوی تصویر";
+            case "gallery": return "گالری رسانه";
             case "video": return "استودیوی ویدیو";
             case "history": return "تاریخچه";
             case "tools": return "ابزارها";
@@ -173,11 +181,20 @@ public class MainActivity extends Activity {
             addHistoryScreen(content);
             return;
         }
+        if ("media".equals(page)) {
+            addImageStudioScreen(content);
+            return;
+        }
+        if ("gallery".equals(page)) {
+            addGalleryScreen(content);
+            return;
+        }
         if ("home".equals(page)) {
             addHero(content);
             addSectionTitle(content, "فضای کاری", "قابلیت‌های اصلی");
             addCard(content, "◉", "گفتگوی هوشمند", "Manus، Gemini و مدل‌های رایگان", "chat");
-            addCard(content, "▧", "ساخت و ویرایش تصویر", "استودیوی تصویر و گالری خروجی‌ها", "media");
+            addCard(content, "▧", "ساخت و ویرایش تصویر", "ساخت تصویر با مدل رایگان FLUX", "media");
+            addCard(content, "▣", "گالری تصاویر و ویدیوها", "همه خروجی‌های ذخیره‌شده در تاریخچه SYNORA", "gallery");
             addCard(content, "▶", "ساخت ویدیو", "تولید و مدیریت ویدیوها با Manus", "video");
             addCard(content, "◷", "تاریخچه گفتگوها", "مشاهده و ادامه گفتگوهای ذخیره‌شده", "history");
             addCard(content, "▦", "ابزارها", "فایل‌ها، ساخت APK و امکانات جانبی", "tools");
@@ -348,6 +365,408 @@ public class MainActivity extends Activity {
     }
 
 
+
+
+    private void addImageStudioScreen(LinearLayout content) {
+        addSectionTitle(content, "استودیوی تصویر", "ساخت تصویر با FLUX رایگان");
+        addInfoPanel(content, "توضیحت را به فارسی بنویس. SYNORA از مسیر فعلی Worker استفاده می‌کند؛ سهمیه فقط با زدن دکمهٔ ساخت تصویر مصرف می‌شود.");
+        TextView quota = text("در حال دریافت سهمیه…", 11, MUTED, false);
+        quota.setPadding(dp(12), dp(10), dp(12), dp(10));
+        quota.setBackground(shape(PANEL, LINE, 12));
+        LinearLayout.LayoutParams quotaParams = new LinearLayout.LayoutParams(-1, -2);
+        quotaParams.bottomMargin = dp(12);
+        content.addView(quota, quotaParams);
+
+        EditText prompt = new EditText(this);
+        prompt.setTextColor(TEXT);
+        prompt.setHintTextColor(MUTED);
+        prompt.setHint("مثلاً: یک منظرهٔ کوهستانی در غروب، سبک واقع‌گرایانه…");
+        prompt.setTextSize(14);
+        prompt.setMinLines(4);
+        prompt.setMaxLines(7);
+        prompt.setGravity(Gravity.TOP | Gravity.RIGHT);
+        prompt.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        prompt.setPadding(dp(14), dp(13), dp(14), dp(13));
+        prompt.setBackground(shape(PANEL, LINE, 15));
+        content.addView(prompt, new LinearLayout.LayoutParams(-1, -2));
+
+        Button generate = button("ساخت تصویر", true);
+        LinearLayout.LayoutParams generateParams = new LinearLayout.LayoutParams(-1, dp(50));
+        generateParams.topMargin = dp(12);
+        content.addView(generate, generateParams);
+
+        TextView status = text("پس از ساخت، تصویر در همین صفحه و گالری SYNORA نمایش داده می‌شود.", 11, MUTED, false);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+        statusParams.topMargin = dp(10);
+        content.addView(status, statusParams);
+
+        ImageView preview = new ImageView(this);
+        preview.setAdjustViewBounds(true);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setBackground(shape(PANEL, LINE, 16));
+        preview.setVisibility(View.GONE);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, -2);
+        previewParams.topMargin = dp(16);
+        content.addView(preview, previewParams);
+
+        Button save = button("ذخیره تصویر در گوشی", false);
+        save.setVisibility(View.GONE);
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-1, dp(46));
+        saveParams.topMargin = dp(10);
+        content.addView(save, saveParams);
+        final byte[][] latestImage = new byte[1][];
+        save.setOnClickListener(v -> {
+            if (latestImage[0] == null) return;
+            pendingSaveImage = latestImage[0];
+            pendingSaveFilename = "SYNORA-" + System.currentTimeMillis() + ".jpg";
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/jpeg");
+            intent.putExtra(Intent.EXTRA_TITLE, pendingSaveFilename);
+            startActivityForResult(intent, SAVE_IMAGE_REQUEST);
+        });
+
+        generate.setEnabled(false);
+        loadHistory(false, () -> {
+            generate.setEnabled(true);
+            loadImageQuota(quota);
+        });
+        if (historyLoaded) {
+            generate.setEnabled(true);
+            loadImageQuota(quota);
+        }
+        generate.setOnClickListener(v -> generateImage(prompt, generate, status, preview, save, latestImage, quota));
+    }
+
+    private void loadImageQuota(TextView target) {
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) { target.setText("خواندن توکن ناموفق بود."); return; }
+        if (token == null || token.isEmpty()) { target.setText("برای مشاهده سهمیه، ابتدا به SYNORA متصل شو."); return; }
+        network.execute(() -> {
+            try {
+                JSONObject data = requestJson("/api/images/quota", "GET", token, null);
+                String label = data.optBoolean("ok", true)
+                    ? "سهمیهٔ امروز: " + data.optInt("remaining", -1) + " باقی‌مانده از " + data.optInt("limit", 0)
+                    : data.optString("error", "سهمیه در دسترس نیست.");
+                mainHandler.post(() -> target.setText(label));
+            } catch (Exception e) {
+                mainHandler.post(() -> target.setText("وضعیت سهمیه فعلاً قابل دریافت نیست."));
+            }
+        });
+    }
+
+    private void generateImage(EditText prompt, Button generate, TextView status, ImageView preview,
+                               Button save, byte[][] latestImage, TextView quota) {
+        String description = prompt.getText().toString().trim();
+        if (description.isEmpty()) {
+            prompt.setError("توضیح تصویر را وارد کن.");
+            return;
+        }
+        if (description.length() > 2048) {
+            prompt.setError("توضیح تصویر حداکثر ۲۰۴۸ نویسه باشد.");
+            return;
+        }
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) { Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show(); return; }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> generateImage(prompt, generate, status, preview, save, latestImage, quota));
+            return;
+        }
+        generate.setEnabled(false);
+        generate.setText("در حال ساخت تصویر…");
+        status.setText("درخواست به SYNORA ارسال شد؛ ممکن است کمی زمان ببرد.");
+        preview.setVisibility(View.GONE);
+        save.setVisibility(View.GONE);
+        network.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("prompt", description);
+                body.put("idempotency_key", UUID.randomUUID().toString());
+                JSONObject response = requestJson("/api/images/generate", "POST", token, body);
+                JSONObject image = response.optJSONObject("image");
+                String imageId = image == null ? "" : image.optString("id", "");
+                if (!response.optBoolean("ok") || !imageId.matches("[a-f0-9]{32}")) {
+                    throw new Exception(response.optString("error", "شناسه تصویر از سرور دریافت نشد."));
+                }
+                byte[] bytes = requestBytes("/api/images/" + imageId, token);
+                if (bytes.length < 100) throw new Exception("فایل تصویر دریافتی معتبر نیست.");
+                mainHandler.post(() -> {
+                    latestImage[0] = bytes;
+                    Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    if (bitmap == null) {
+                        status.setText("تصویر دریافت شد اما باز کردن آن ناموفق بود.");
+                    } else {
+                        preview.setImageBitmap(bitmap);
+                        preview.setVisibility(View.VISIBLE);
+                        save.setVisibility(View.VISIBLE);
+                        status.setText("تصویر ساخته و به گالری اضافه شد.");
+                    }
+                    JSONObject quotaData = response.optJSONObject("quota");
+                    if (quotaData != null) quota.setText("سهمیهٔ امروز: " + quotaData.optInt("remaining", 0) + " باقی‌مانده از " + quotaData.optInt("limit", 0));
+                    saveGeneratedImageToHistory(description, imageId);
+                    Toast.makeText(this, "تصویر ساخته شد و در گالری قرار گرفت.", Toast.LENGTH_LONG).show();
+                    generate.setEnabled(true);
+                    generate.setText("ساخت تصویر");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    status.setText("ساخت تصویر انجام نشد: " + e.getMessage());
+                    generate.setEnabled(true);
+                    generate.setText("تلاش دوباره");
+                    Toast.makeText(this, "ساخت تصویر ناموفق بود؛ سهمیه در صورت خطای قبل از تولید مصرف نمی‌شود.", Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private byte[] requestBytes(String path, String token) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(API_BASE + path).openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(90000);
+        connection.setRequestProperty("Accept", "image/*");
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        int status = connection.getResponseCode();
+        java.io.InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        if (stream != null) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = stream.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            stream.close();
+        }
+        connection.disconnect();
+        if (status < 200 || status >= 300) {
+            String message = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+            try { throw new Exception(new JSONObject(message).optString("error", "دریافت تصویر ناموفق بود (HTTP " + status + ").")); }
+            catch (org.json.JSONException ignored) { throw new Exception("دریافت تصویر ناموفق بود (HTTP " + status + ")."); }
+        }
+        return bytes.toByteArray();
+    }
+
+    private void saveGeneratedImageToHistory(String prompt, String imageId) {
+        try {
+            String chatId = UUID.randomUUID().toString();
+            long now = System.currentTimeMillis();
+            JSONObject media = new JSONObject();
+            media.put("type", "image");
+            media.put("id", imageId);
+            media.put("prompt", prompt);
+            JSONArray messages = new JSONArray();
+            messages.put(new JSONObject().put("role", "user").put("content", prompt).put("at", now));
+            messages.put(new JSONObject().put("role", "assistant").put("content", "تصویر آماده شد.").put("media", media).put("at", now));
+            JSONObject chat = new JSONObject();
+            chat.put("id", chatId);
+            chat.put("title", "تصویر: " + prompt.substring(0, Math.min(34, prompt.length())));
+            chat.put("provider_id", "manus");
+            chat.put("task_id", JSONObject.NULL);
+            chat.put("lastAnswer", "تصویر آماده شد.");
+            chat.put("createdAt", now);
+            chat.put("updatedAt", now);
+            chat.put("messages", messages);
+            JSONArray updated = new JSONArray();
+            updated.put(chat);
+            for (int i = 0; i < historyChats.length(); i++) {
+                JSONObject existing = historyChats.optJSONObject(i);
+                if (existing != null) updated.put(existing);
+            }
+            historyChats = updated;
+            persistHistory();
+        } catch (Exception e) {
+            Toast.makeText(this, "تصویر ساخته شد، اما ثبت آن در تاریخچه انجام نشد.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void addGalleryScreen(LinearLayout content) {
+        addSectionTitle(content, "گالری رسانه", "خروجی‌های تصویری و ویدیویی SYNORA");
+        addInfoPanel(content, "رسانه‌ها از تاریخچهٔ همگام‌شده خوانده می‌شوند. برای تصاویر ذخیره‌شده، اتصال SYNORA لازم است.");
+        LinearLayout filters = horizontal();
+        Button all = button("همه", true);
+        Button images = button("تصاویر", false);
+        Button videos = button("ویدیوها", false);
+        filters.addView(all, new LinearLayout.LayoutParams(0, dp(42), 1));
+        filters.addView(images, new LinearLayout.LayoutParams(0, dp(42), 1));
+        filters.addView(videos, new LinearLayout.LayoutParams(0, dp(42), 1));
+        LinearLayout.LayoutParams filterParams = new LinearLayout.LayoutParams(-1, -2);
+        filterParams.bottomMargin = dp(12);
+        content.addView(filters, filterParams);
+        LinearLayout grid = vertical();
+        content.addView(grid, new LinearLayout.LayoutParams(-1, -2));
+        all.setOnClickListener(v -> {
+            setGalleryFilterStyle(all, images, videos);
+            renderGalleryItems(grid, "all");
+        });
+        images.setOnClickListener(v -> {
+            setGalleryFilterStyle(images, all, videos);
+            renderGalleryItems(grid, "image");
+        });
+        videos.setOnClickListener(v -> {
+            setGalleryFilterStyle(videos, all, images);
+            renderGalleryItems(grid, "video");
+        });
+        renderGalleryItems(grid, "all");
+        loadHistory(true, () -> renderGalleryItems(grid, "all"));
+    }
+
+    private void setGalleryFilterStyle(Button selected, Button first, Button second) {
+        selected.setBackground(shape(CYAN, 0, 13));
+        selected.setTextColor(BG);
+        first.setBackground(shape(PANEL_ALT, LINE, 13));
+        first.setTextColor(TEXT);
+        second.setBackground(shape(PANEL_ALT, LINE, 13));
+        second.setTextColor(TEXT);
+    }
+
+    private void renderGalleryItems(LinearLayout grid, String filter) {
+        grid.removeAllViews();
+        int count = 0;
+        for (int c = historyChats.length() - 1; c >= 0; c--) {
+            JSONObject chat = historyChats.optJSONObject(c);
+            if (chat == null) continue;
+            JSONArray messages = chat.optJSONArray("messages");
+            if (messages == null) continue;
+            for (int m = messages.length() - 1; m >= 0; m--) {
+                JSONObject message = messages.optJSONObject(m);
+                JSONObject media = message == null ? null : message.optJSONObject("media");
+                if (media == null) continue;
+                String type = media.optString("type", "");
+                if (!"all".equals(filter) && !filter.equals(type)) continue;
+                if ("image".equals(type)) {
+                    String id = media.optString("id", "");
+                    if (!id.matches("[a-f0-9]{32}")) continue;
+                    addGalleryImageCard(grid, media, id, chat.optString("title", "تصویر SYNORA"));
+                    count++;
+                } else if ("video".equals(type)) {
+                    String url = media.optString("url", "");
+                    if (!url.startsWith("https://")) continue;
+                    addGalleryVideoCard(grid, media, url, chat.optString("title", "ویدیو SYNORA"));
+                    count++;
+                }
+            }
+        }
+        if (count == 0) addInfoPanel(grid, "هنوز خروجی‌ای در این دسته وجود ندارد. پس از ساخت تصویر یا دریافت ویدیوی Manus، نتیجه اینجا نمایش داده می‌شود.");
+        else {
+            TextView countLabel = text(count + " خروجی در گالری", 11, MUTED, false);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.bottomMargin = dp(10);
+            grid.addView(countLabel, 0, params);
+        }
+    }
+
+    private void addGalleryImageCard(LinearLayout grid, JSONObject media, String id, String chatTitle) {
+        LinearLayout card = vertical();
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(shape(PANEL, LINE, 16));
+        ImageView image = new ImageView(this);
+        image.setAdjustViewBounds(true);
+        image.setMinimumHeight(dp(150));
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackground(shape(PANEL_ALT, LINE, 12));
+        card.addView(image, new LinearLayout.LayoutParams(-1, dp(190)));
+        String caption = media.optString("prompt", chatTitle);
+        TextView label = text(caption, 12, TEXT, false);
+        label.setMaxLines(2);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-1, -2);
+        labelParams.topMargin = dp(8);
+        card.addView(label, labelParams);
+        Button save = button("ذخیره تصویر", false);
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-1, dp(42));
+        saveParams.topMargin = dp(8);
+        card.addView(save, saveParams);
+        final byte[][] imageBytes = new byte[1][];
+        save.setEnabled(false);
+        save.setText("در حال دریافت تصویر…");
+        save.setOnClickListener(v -> {
+            if (imageBytes[0] == null) return;
+            pendingSaveImage = imageBytes[0];
+            pendingSaveFilename = "SYNORA-" + id + ".jpg";
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/jpeg");
+            intent.putExtra(Intent.EXTRA_TITLE, pendingSaveFilename);
+            startActivityForResult(intent, SAVE_IMAGE_REQUEST);
+        });
+        image.setOnClickListener(v -> {
+            if (image.getDrawable() != null) {
+                ImageView large = new ImageView(this);
+                large.setImageDrawable(image.getDrawable());
+                large.setAdjustViewBounds(true);
+                large.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                new AlertDialog.Builder(this).setView(large).setPositiveButton("بستن", null).show();
+            }
+        });
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+        cardParams.bottomMargin = dp(12);
+        grid.addView(card, cardParams);
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) { save.setText("توکن در دسترس نیست"); return; }
+        if (token == null || token.isEmpty()) { save.setText("برای دریافت تصویر متصل شو"); return; }
+        network.execute(() -> {
+            try {
+                byte[] bytes = requestBytes("/api/images/" + id, token);
+                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                mainHandler.post(() -> {
+                    imageBytes[0] = bytes;
+                    if (bitmap != null) image.setImageBitmap(bitmap);
+                    save.setEnabled(true);
+                    save.setText("ذخیره تصویر");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> save.setText("تصویر در دسترس نیست"));
+            }
+        });
+    }
+
+    private void addGalleryVideoCard(LinearLayout grid, JSONObject media, String url, String chatTitle) {
+        LinearLayout card = vertical();
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(shape(PANEL, LINE, 16));
+        TextView icon = text("▶", 36, CYAN, true);
+        icon.setGravity(Gravity.CENTER);
+        icon.setBackground(shape(PANEL_ALT, LINE, 12));
+        card.addView(icon, new LinearLayout.LayoutParams(-1, dp(130)));
+        TextView caption = text(media.optString("prompt", chatTitle), 12, TEXT, false);
+        caption.setMaxLines(3);
+        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(-1, -2);
+        captionParams.topMargin = dp(8);
+        card.addView(caption, captionParams);
+        Button open = button("پخش ویدیو", true);
+        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(-1, dp(44));
+        openParams.topMargin = dp(8);
+        card.addView(open, openParams);
+        open.setOnClickListener(v -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.setDataAndType(Uri.parse(url), "video/*");
+                startActivity(Intent.createChooser(intent, "پخش ویدیو"));
+            } catch (Exception e) {
+                Toast.makeText(this, "برنامه‌ای برای پخش ویدیو پیدا نشد.", Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(12);
+        grid.addView(card, params);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SAVE_IMAGE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try (java.io.OutputStream output = getContentResolver().openOutputStream(uri)) {
+                if (output == null || pendingSaveImage == null) throw new Exception("مسیر ذخیره‌سازی در دسترس نیست.");
+                output.write(pendingSaveImage);
+                output.flush();
+                Toast.makeText(this, "تصویر ذخیره شد.", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "ذخیره تصویر ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+        pendingSaveImage = null;
+    }
 
     private void addHistoryScreen(LinearLayout content) {
         addSectionTitle(content, "تاریخچه گفتگوها", "گفتگوهای ذخیره‌شده در SYNORA");
@@ -748,6 +1167,7 @@ public class MainActivity extends Activity {
                         else { lastAnswer = answer; sameAnswerCount = 1; }
                         if (sameAnswerCount >= 2) {
                             final String finalAnswer = answer;
+                            final JSONObject finalMedia = result.optJSONObject("media");
                             mainHandler.post(() -> {
                                 JSONObject targetChat = findChat(historyChats, targetChatId);
                                 if (targetChat == null && targetChatId != null && targetChatId.equals(activeChatId)) targetChat = activeChat;
@@ -755,7 +1175,9 @@ public class MainActivity extends Activity {
                                     try {
                                         JSONArray messages = targetChat.optJSONArray("messages");
                                         if (messages == null) messages = new JSONArray();
-                                        messages.put(new JSONObject().put("role", "assistant").put("content", finalAnswer).put("at", System.currentTimeMillis()));
+                                        JSONObject assistantMessage = new JSONObject().put("role", "assistant").put("content", finalAnswer).put("at", System.currentTimeMillis());
+                                        if (finalMedia != null) assistantMessage.put("media", finalMedia);
+                                        messages.put(assistantMessage);
                                         targetChat.put("messages", messages);
                                         targetChat.put("lastAnswer", finalAnswer);
                                         targetChat.put("updatedAt", System.currentTimeMillis());
@@ -1087,8 +1509,8 @@ public class MainActivity extends Activity {
             {"home", "⌂", "خانه"},
             {"chat", "◉", "گفتگو"},
             {"media", "▧", "تصویر"},
+            {"gallery", "▣", "گالری"},
             {"video", "▶", "ویدیو"},
-            {"history", "◷", "تاریخچه"},
             {"settings", "⚙", "تنظیمات"}
         };
         for (String[] item : items) {
