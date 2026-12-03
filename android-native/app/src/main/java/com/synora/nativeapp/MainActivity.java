@@ -2223,12 +2223,7 @@ public class MainActivity extends Activity {
             tile.setBackground(Ui.ripple(Ui.gradient(this, 0xFF1A2260, 0xFF121A47, 0xFF34408F, 18)));
             ImageView icon = Ui.icon(this, (Integer) action[0], (Integer) action[3], 30);
             tile.addView(icon);
-            TextView label = text((String) action[1], 11, TEXT, false);
-            label.setGravity(Gravity.CENTER);
-            label.setSingleLine(true);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.topMargin = dp(8);
-            tile.addView(label, lp);
+            tile.setContentDescription((String) action[1]);
             final String destination = (String) action[2];
             tile.setClickable(true);
             tile.setOnClickListener(v -> {
