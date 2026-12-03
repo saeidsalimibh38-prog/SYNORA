@@ -165,6 +165,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams managementParams = new LinearLayout.LayoutParams(dp(42), dp(42));
         managementParams.setMargins(dp(8), 0, 0, 0);
         header.addView(management, managementParams);
+        header.removeView(management);
+        header.addView(management, 0);
         management.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
         root.addView(header);
 
@@ -2066,6 +2068,7 @@ public class MainActivity extends Activity {
         button.setTextSize(13);
         button.setAllCaps(false);
         button.setTextColor(primary ? Color.rgb(5, 23, 38) : TEXT);
+        if (appTypeface != null) button.setTypeface(appTypeface);
         button.setBackground(shape(primary ? CYAN : PANEL_ALT, primary ? 0 : LINE, 14));
         return button;
     }
