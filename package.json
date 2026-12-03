@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "check": "node --check src/server.js && node --check src/providers/manus.js && node --check src/providers/portable.js && node --check src/worker.js",
+    "check": "node --check api/index.js && node --check src/server.js && node --check src/providers/manus.js && node --check src/providers/portable.js && node --check src/worker.js",
     "cf:dev": "npx wrangler dev",
     "cf:deploy": "npx wrangler deploy"
   },
