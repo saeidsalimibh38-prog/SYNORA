@@ -1,0 +1,280 @@
+package com.synora.nativeapp;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/**
+ * Native-first SYNORA shell.
+ * This milestone contains navigation and screen scaffolding only.
+ * Network/API integration is intentionally deferred to later approved stages.
+ */
+public class MainActivity extends Activity {
+    private static final int BG = Color.rgb(7, 16, 31);
+    private static final int PANEL = Color.rgb(15, 29, 50);
+    private static final int PANEL_ALT = Color.rgb(19, 40, 65);
+    private static final int LINE = Color.rgb(39, 62, 91);
+    private static final int TEXT = Color.rgb(238, 245, 255);
+    private static final int MUTED = Color.rgb(151, 171, 201);
+    private static final int CYAN = Color.rgb(85, 207, 242);
+    private String currentPage = "home";
+    private LinearLayout root;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        showPage("home");
+    }
+
+    private int dp(float value) {
+        return (int) (value * getResources().getDisplayMetrics().density + .5f);
+    }
+
+    private GradientDrawable shape(int color, int stroke, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (stroke != 0) drawable.setStroke(dp(1), stroke);
+        return drawable;
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        return view;
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout horizontal() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private void showPage(String page) {
+        currentPage = page;
+        root = vertical();
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setBackgroundColor(BG);
+
+        LinearLayout header = horizontal();
+        header.setPadding(dp(18), dp(12), dp(18), dp(12));
+        TextView logo = text("S", 23, Color.WHITE, true);
+        logo.setGravity(Gravity.CENTER);
+        logo.setBackground(shape(Color.rgb(20, 77, 111), CYAN, 14));
+        header.addView(logo, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+        LinearLayout brand = vertical();
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, -2, 1);
+        brandParams.setMargins(dp(11), 0, 0, 0);
+        brand.addView(text("SYNORA", 18, TEXT, true));
+        brand.addView(text("فضای کاری هوشمند", 10, MUTED, false));
+        header.addView(brand, brandParams);
+        TextView pageName = text(pageTitle(page), 12, CYAN, true);
+        header.addView(pageName);
+        root.addView(header);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(LINE);
+        root.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        LinearLayout content = vertical();
+        content.setPadding(dp(18), dp(18), dp(18), dp(24));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        buildPageContent(content, page);
+
+        root.addView(buildNavigation(page));
+        setContentView(root);
+    }
+
+    private String pageTitle(String page) {
+        switch (page) {
+            case "chat": return "گفتگو";
+            case "media": return "استودیوی تصویر";
+            case "video": return "استودیوی ویدیو";
+            case "history": return "تاریخچه";
+            case "tools": return "ابزارها";
+            case "settings": return "تنظیمات";
+            default: return "خانه";
+        }
+    }
+
+    private void buildPageContent(LinearLayout content, String page) {
+        if ("home".equals(page)) {
+            addHero(content);
+            addSectionTitle(content, "فضای کاری", "قابلیت‌های اصلی");
+            addCard(content, "◉", "گفتگوی هوشمند", "Manus، Gemini و مدل‌های رایگان", "chat");
+            addCard(content, "▧", "ساخت و ویرایش تصویر", "استودیوی تصویر و گالری خروجی‌ها", "media");
+            addCard(content, "▶", "ساخت ویدیو", "تولید و مدیریت ویدیوها با Manus", "video");
+            addCard(content, "◷", "تاریخچه گفتگوها", "مشاهده و ادامه گفتگوهای ذخیره‌شده", "history");
+            addCard(content, "▦", "ابزارها", "فایل‌ها، ساخت APK و امکانات جانبی", "tools");
+            addCard(content, "⚙", "تنظیمات", "اتصال‌ها و تنظیمات برنامه", "settings");
+        } else {
+            addSectionTitle(content, pageTitle(page), "صفحه بومی اندروید");
+            String description;
+            switch (page) {
+                case "chat":
+                    description = "محیط گفتگوی اختصاصی SYNORA در حال آماده‌سازی است. اتصال به Manus، Gemini و OpenRouter در مرحله بعد به APIهای فعلی متصل می‌شود.";
+                    break;
+                case "media":
+                    description = "این بخش برای ساخت تصویر، ویرایش تصویر، انتخاب فایل مرجع و مشاهده گالری تصاویر طراحی می‌شود.";
+                    break;
+                case "video":
+                    description = "این بخش برای ساخت ویدیو با Manus، پیگیری وضعیت درخواست و مشاهده خروجی‌ها طراحی می‌شود.";
+                    break;
+                case "history":
+                    description = "فهرست گفتگوها و بازیابی تاریخچه از سرویس فعلی SYNORA در مرحله اتصال API پیاده‌سازی خواهد شد.";
+                    break;
+                case "tools":
+                    description = "ابزارهای جانبی، مدیریت فایل‌ها، پشتیبان‌گیری و گردش‌کار ساخت APK در این صفحه قرار می‌گیرند.";
+                    break;
+                default:
+                    description = "تنظیمات برنامه، وضعیت اتصال‌ها، انتخاب مدل و تنظیمات تجربه کاربری در این صفحه قرار می‌گیرند.";
+                    break;
+            }
+            addInfoPanel(content, description);
+            addInfoPanel(content, "این نسخه فعلاً اسکلت بومی و ناوبری مستقل دارد. هیچ درخواست واقعی به ارائه‌دهندگان ارسال نمی‌کند و سایت یا Worker فعلی را تغییر نمی‌دهد.");
+            Button home = button("بازگشت به خانه", true);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+            params.topMargin = dp(14);
+            content.addView(home, params);
+            home.setOnClickListener(v -> showPage("home"));
+        }
+    }
+
+    private void addHero(LinearLayout content) {
+        LinearLayout hero = vertical();
+        hero.setPadding(dp(18), dp(20), dp(18), dp(20));
+        hero.setBackground(shape(Color.rgb(13, 36, 61), Color.rgb(39, 92, 130), 22));
+        hero.addView(text("SYNORA  /  فضای کاری هوشمند", 11, CYAN, true));
+        TextView title = text("همه ابزارها،\nدر یک اپلیکیشن مستقل.", 25, TEXT, true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(12);
+        hero.addView(title, titleParams);
+        TextView subtitle = text("گفتگو، ساخت تصویر و ویدیو، تاریخچه و مدیریت ابزارها؛ با صفحه‌های اختصاصی اندروید.", 12, MUTED, false);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+        subParams.topMargin = dp(9);
+        hero.addView(subtitle, subParams);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(22);
+        content.addView(hero, params);
+    }
+
+    private void addSectionTitle(LinearLayout content, String title, String subtitle) {
+        LinearLayout row = horizontal();
+        TextView heading = text(title, 18, TEXT, true);
+        row.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(text(subtitle, 10, MUTED, false));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(12);
+        content.addView(row, params);
+    }
+
+    private void addCard(LinearLayout content, String icon, String title, String detail, String destination) {
+        LinearLayout card = horizontal();
+        card.setPadding(dp(14), dp(13), dp(14), dp(13));
+        card.setBackground(shape(PANEL, LINE, 16));
+        TextView symbol = text(icon, 21, CYAN, true);
+        symbol.setGravity(Gravity.CENTER);
+        symbol.setBackground(shape(PANEL_ALT, 0, 12));
+        card.addView(symbol, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout labels = vertical();
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1);
+        labelParams.setMargins(dp(12), 0, dp(8), 0);
+        labels.addView(text(title, 13, TEXT, true));
+        TextView detailView = text(detail, 10, MUTED, false);
+        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
+        detailParams.topMargin = dp(4);
+        labels.addView(detailView, detailParams);
+        card.addView(labels, labelParams);
+        card.addView(text("‹", 25, MUTED, false));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setOnClickListener(v -> showPage(destination));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(10);
+        content.addView(card, params);
+    }
+
+    private void addInfoPanel(LinearLayout content, String message) {
+        TextView panel = text(message, 13, MUTED, false);
+        panel.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        panel.setPadding(dp(16), dp(16), dp(16), dp(16));
+        panel.setBackground(shape(PANEL, LINE, 16));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(10);
+        content.addView(panel, params);
+    }
+
+    private Button button(String title, boolean primary) {
+        Button button = new Button(this);
+        button.setText(title);
+        button.setTextSize(13);
+        button.setAllCaps(false);
+        button.setTextColor(primary ? Color.rgb(5, 23, 38) : TEXT);
+        button.setBackground(shape(primary ? CYAN : PANEL_ALT, primary ? 0 : LINE, 14));
+        return button;
+    }
+
+    private View buildNavigation(String active) {
+        LinearLayout nav = horizontal();
+        nav.setPadding(dp(5), dp(7), dp(5), dp(7));
+        nav.setBackgroundColor(Color.rgb(10, 21, 38));
+        String[][] items = {
+            {"home", "⌂", "خانه"},
+            {"chat", "◉", "گفتگو"},
+            {"media", "▧", "تصویر"},
+            {"video", "▶", "ویدیو"},
+            {"history", "◷", "تاریخچه"},
+            {"settings", "⚙", "تنظیمات"}
+        };
+        for (String[] item : items) {
+            LinearLayout cell = vertical();
+            cell.setGravity(Gravity.CENTER);
+            TextView icon = text(item[1], 17, active.equals(item[0]) ? CYAN : MUTED, true);
+            icon.setGravity(Gravity.CENTER);
+            TextView label = text(item[2], 9, active.equals(item[0]) ? CYAN : MUTED, active.equals(item[0]));
+            label.setGravity(Gravity.CENTER);
+            cell.addView(icon);
+            cell.addView(label);
+            cell.setPadding(0, dp(3), 0, dp(3));
+            cell.setClickable(true);
+            cell.setOnClickListener(v -> showPage(item[0]));
+            nav.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        return nav;
+    }
+
+    @Override public void onBackPressed() {
+        if (!"home".equals(currentPage)) {
+            showPage("home");
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
