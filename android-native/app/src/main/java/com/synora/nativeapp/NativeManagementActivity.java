@@ -3,6 +3,7 @@ package com.synora.nativeapp;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Typeface;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.content.Intent;
 import android.net.Uri;
