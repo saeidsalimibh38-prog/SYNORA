@@ -2384,12 +2384,14 @@ async function sendManusVideo(){
  let chat=current();if(!chat){newChat();chat=current()}if(!chat)return;if(chat.pendingRequest){setStatus('ابتدا درخواست قبلی را پیگیری کن.','bad');return;}
  busy=true;$('videoCreateModal').classList.remove('show');let pending=null;
  try{
-  const uploadedAttachments=selectedVideoImageFile?[await uploadAttachment(selectedVideoImageFile,'manus')]:[];
-  if(selectedVideoImageFile){selectedVideoImageFile=null;$('videoImageInput').value='';$('videoImageStatus').textContent='تصویر برای درخواست جاری بارگذاری شد. برای درخواست بعدی دوباره تصویر انتخاب کن.';$('videoImageChoose').textContent='＋ انتخاب تصویر برای تبدیل به ویدئو';}
   if(!chats.some(item=>item.id===chat.id)){chats.unshift(chat);draftChat=null;}
   chat.messages=Array.isArray(chat.messages)?chat.messages:[];const now=Date.now();
-  chat.messages.push({role:'user',content:(selectedVideoImageFile?'تبدیل تصویر به ویدئو: ':'ساخت ویدئو با Manus: ')+prompt+(uploadedAttachments.length?'\n\nتصویر مرجع: '+uploadedAttachments.map(file=>file.filename).join('، '):''),at:now});chat.updatedAt=now;activeId=chat.id;persist();renderAll();
-  pending=addMessage('assistant','در حال ارسال درخواست تولید ویدئو به Manus…',true);setStatus('در حال ارسال درخواست به Manus…');
+  chat.messages.push({role:'user',content:(hasImage?'تبدیل تصویر به ویدئو: ':'ساخت ویدئو با Manus: ')+prompt,at:now});chat.updatedAt=now;activeId=chat.id;persist();renderAll();
+  pending=addMessage('assistant','در حال آماده‌سازی و بارگذاری تصویر برای Manus…',true);setStatus('در حال بارگذاری تصویر مرجع…');
+  const uploadedAttachments=selectedVideoImageFile?[await uploadAttachment(selectedVideoImageFile,'manus')]:[];
+  if(selectedVideoImageFile){selectedVideoImageFile=null;$('videoImageInput').value='';$('videoImageStatus').textContent='تصویر برای درخواست جاری بارگذاری شد. برای درخواست بعدی دوباره تصویر انتخاب کن.';$('videoImageChoose').textContent='＋ انتخاب تصویر برای تبدیل به ویدئو';}
+  if(uploadedAttachments.length){chat.messages[chat.messages.length-1].content+='\n\nتصویر مرجع: '+uploadedAttachments.map(file=>file.filename).join('، ');persist();}
+  pending.bubble.textContent='تصویر بارگذاری شد؛ در حال ثبت درخواست در Manus…';setStatus('در حال ثبت درخواست ویدئو در Manus…');
   const reuseManusTask=chat.provider_id==='manus'&&!!chat.task_id;
   const key=crypto.randomUUID();chat.pendingRequest={key,message,model_id:null,provider_id:'manus',operation:reuseManusTask?'message':'create',task_id:reuseManusTask?chat.task_id:null,previousAnswer:chat.lastAnswer||null,createdAt:Date.now(),submitted:false,attachments:uploadedAttachments};chat.pendingRequestKey=key;activeIdempotencyKey=key;persist();
   let created;
