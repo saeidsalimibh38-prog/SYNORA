@@ -855,14 +855,33 @@ public class MainActivity extends Activity {
     }
 
     private void openVideoUrl(String url) {
-        if (url == null || !url.startsWith("https://")) return;
-        try {
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(Uri.parse(url), "video/*");
-            startActivity(Intent.createChooser(intent, "پخش ویدیو"));
-        } catch (Exception e) {
-            Toast.makeText(this, "برنامه‌ای برای پخش ویدیو پیدا نشد.", Toast.LENGTH_LONG).show();
-        }
+        openVideoThroughWorker(url, "SYNORA-video.mp4");
+    }
+
+    private void openVideoThroughWorker(String sourceUrl, String filename) {
+        if (sourceUrl == null || !sourceUrl.startsWith("https://")) return;
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) { Toast.makeText(this, "توکن SYNORA در دسترس نیست.", Toast.LENGTH_LONG).show(); return; }
+        if (token == null || token.isEmpty()) { showTokenDialog(null); return; }
+        network.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("url", sourceUrl);
+                body.put("filename", filename == null || filename.isEmpty() ? "SYNORA-video.mp4" : filename);
+                JSONObject response = requestJson("/api/manus/videos/play", "POST", token, body);
+                String path = response.optString("play_url", "");
+                if (!response.optBoolean("ok") || !path.startsWith("/media/manus-video/")) throw new Exception(response.optString("error", "نشانی پخش ویدیو دریافت نشد."));
+                mainHandler.post(() -> {
+                    try {
+                        Uri uri = Uri.parse(API_BASE + path);
+                        Intent intent = new Intent(Intent.ACTION_VIEW);
+                        intent.setDataAndType(uri, "video/*");
+                        startActivity(Intent.createChooser(intent, "پخش ویدیو"));
+                    } catch (Exception e) { Toast.makeText(this, "برنامه‌ای برای پخش ویدیو پیدا نشد.", Toast.LENGTH_LONG).show(); }
+                });
+            } catch (Exception e) { mainHandler.post(() -> Toast.makeText(this, "آماده‌سازی پخش ویدیو ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
+        });
     }
 
     private void addGalleryScreen(LinearLayout content) {
@@ -1089,15 +1108,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(-1, dp(44));
         openParams.topMargin = dp(8);
         card.addView(open, openParams);
-        open.setOnClickListener(v -> {
-            try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                intent.setDataAndType(Uri.parse(url), "video/*");
-                startActivity(Intent.createChooser(intent, "پخش ویدیو"));
-            } catch (Exception e) {
-                Toast.makeText(this, "برنامه‌ای برای پخش ویدیو پیدا نشد.", Toast.LENGTH_LONG).show();
-            }
-        });
+        open.setOnClickListener(v -> openVideoThroughWorker(url, media.optString("filename", "SYNORA-video.mp4")));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(12);
         grid.addView(card, params);
