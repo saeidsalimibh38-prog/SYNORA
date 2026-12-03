@@ -272,3 +272,17 @@ Operational settings:
 - CI is being used to verify package installation, syntax, server startup, frontend delivery and unauthenticated API rejection.
 - Live database, S3, provider, image/video, GitHub Actions and APK workflows still require independent-host credentials and end-to-end testing. No real provider requests or paid model calls have been made by this code change.
 - Do not cut over or treat the independent deployment as production-ready until `/ready` succeeds and each configured integration has been checked.
+
+
+## Hosting-size gate before deployment
+
+The first Vercel + Neon proposal is only a validation target, not yet approved as the full production host. SYNORA accepts uploads up to 20 MB and can return APK/video media larger than ordinary API payloads.
+
+Vercel documents a 4.5 MB default request/response payload limit. A 20 MiB request-body public beta was announced on 2026-11-20 and requires `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` plus Performance 4 GB memory; this must be verified against the actual project plan before relying on it. Large response delivery should use streaming or direct object-storage URLs, not buffer a media file inside a function response.
+
+Therefore:
+- Do not deploy the full app to Vercel and assume 20 MB upload/APK download parity automatically.
+- Prefer S3-compatible object storage for uploads, images, video artifacts, build sources and APK delivery.
+- If the selected host cannot accept the current 20 MB request limit, add direct-to-object-storage upload flow or select a Node host with suitable streaming limits before enabling those UI actions.
+- The current PostgreSQL BYTEA fallback is a compatibility fallback for small deployments/tests, not the preferred long-term media store.
+- The independent runtime remains in test status until these host-level limits and direct media paths are verified.
