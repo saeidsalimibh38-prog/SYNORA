@@ -2664,12 +2664,14 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       let generated;
       try {
         const imagePrompt = [
-          "Create one image that faithfully depicts the user's requested subject and scene.",
-          "The user's description may be written in Persian or another language. Interpret the meaning of the original description; do not turn it into a logo, seal, badge, plate, label, poster, or decorative text design unless explicitly requested.",
-          "Prioritize the exact objects, actions, setting, and composition named by the user. Do not substitute a different subject.",
-          "Use the visual medium and style requested by the user; if none is specified, create a clear, coherent, high-quality natural-looking image.",
-          "Do not add writing, lettering, calligraphy, logos, watermarks, borders, stamps, or emblems unless the user explicitly asks for them.",
-          "User's original description: " + prompt
+          "IMAGE TASK: Create a single photorealistic image based on the user's description below.",
+          "First understand the user's description in its original language and internally translate its meaning into a precise English visual prompt. Then render that scene. Do not ignore, replace, or loosely reinterpret the requested subject.",
+          "SCENE FIDELITY: Include the exact main subject, location, objects, actions, time of day, lighting, and visual style the user specifies. Keep the requested subject as the clear focal point.",
+          "DO NOT INVENT SUBJECTS: Do not add people, animals, buildings, tents, vehicles, or other major objects unless the user asks for them or they are clearly implied by the description. Never substitute an unrelated scene.",
+          "COMPOSITION: Depict one coherent real-world scene, not a collage, poster, logo, badge, illustration of text, or decorative design unless explicitly requested.",
+          "STYLE: Follow the user's requested visual style. If the user asks for realistic or cinematic imagery, use natural photographic detail, believable materials, and coherent lighting.",
+          "TEXT: No captions, lettering, logos, watermarks, borders, stamps, or emblems unless explicitly requested.",
+          "USER DESCRIPTION (authoritative; preserve its meaning exactly): " + prompt
         ].join("\\n");
         generated = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: imagePrompt, steps: 4 });
       } catch (cause) {
