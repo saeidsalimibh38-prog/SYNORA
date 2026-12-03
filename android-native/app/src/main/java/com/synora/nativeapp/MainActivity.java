@@ -317,7 +317,9 @@ public class MainActivity extends Activity {
 
         attach.setOnClickListener(v -> Toast.makeText(this, "ارسال فایل در مرحلهٔ بعدی اضافه می‌شود.", Toast.LENGTH_SHORT).show());
         send.setOnClickListener(v -> {
-            if (pendingTaskId != null) {
+            if (pendingIdempotencyKey != null && pendingMessage != null && !isPendingSubmitted()) {
+                submitPendingTask(send);
+            } else if (pendingTaskId != null) {
                 pollExistingTask(send);
             } else if (pendingIdempotencyKey != null && pendingMessage != null) {
                 submitPendingTask(send);
@@ -403,8 +405,14 @@ public class MainActivity extends Activity {
         if (found == null) return;
         activeChatId = id;
         activeChat = found;
+        selectedProviderId = activeChat.optString("provider_id", "manus");
         restorePendingState();
         showPage("chat");
+    }
+
+    private boolean isPendingSubmitted() {
+        JSONObject pending = activeChat == null ? null : activeChat.optJSONObject("pendingRequest");
+        return pending != null && pending.optBoolean("submitted", false);
     }
 
     private void restorePendingState() {
