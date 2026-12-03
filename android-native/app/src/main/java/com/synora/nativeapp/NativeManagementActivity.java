@@ -99,6 +99,7 @@ public final class NativeManagementActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(false);
         scroll.addView(rows);
+        final AlertDialog[] dialogRef = new AlertDialog[1];
         for (int i = 0; i < names.length; i++) {
             final int index = i;
             TextView row = new TextView(this);
@@ -118,11 +119,12 @@ public final class NativeManagementActivity extends Activity {
             rp.bottomMargin = dp(8);
             rows.addView(row, rp);
             row.setOnClickListener(v -> {
-                android.app.AlertDialog dialog = (android.app.AlertDialog) row.getTag();
                 if (listener != null) listener.onItemClick(null, row, index, index);
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
             });
         }
-        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("بستن", null).show();
+        dialogRef[0] = new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("بستن", null).create();
+        dialogRef[0].show();
     }
     private void showProviders(){
         io.execute(()->{try{JSONObject d=request("/api/providers","GET",null);JSONArray a=d.optJSONArray("providers");runOnUiThread(()->{
