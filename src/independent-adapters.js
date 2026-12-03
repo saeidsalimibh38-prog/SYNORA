@@ -287,7 +287,7 @@ class CloudflareAIRestAdapter {
       error.status = 503;
       throw error;
     }
-    const url = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) + "/ai/run/" + encodeURIComponent(model);
+    const url = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) + "/ai/run/" + String(model).split("/").map(encodeURIComponent).join("/");
     const headers = { Authorization: "Bearer " + token };
     let body;
     if (input?.multipart?.body) {
