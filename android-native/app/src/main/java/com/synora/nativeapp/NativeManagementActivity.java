@@ -283,11 +283,66 @@ public final class NativeManagementActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("حذف از صندوق").setMessage("این درخواست فقط از صندوق SYNORA حذف می‌شود و گفت‌وگوی شما را حذف نمی‌کند. ادامه می‌دهی؟").setNegativeButton("انصراف",null).setPositiveButton("حذف",(d,w)->deleteBridge(issue)).show();
     }
     private void deleteBridge(int issue){io.execute(()->{try{request("/api/bridge-inbox/"+issue,"DELETE",null);runOnUiThread(()->{toast("درخواست با موفقیت از صندوق حذف شد.");showBridge();});}catch(Exception e){runOnUiThread(()->toast("حذف از صندوق انجام نشد: "+networkError(e)));}});}
-    private void showBuilds(){
-        io.execute(()->{try{JSONObject d=request("/api/builds","GET",null);JSONArray a=d.optJSONArray("builds");runOnUiThread(()->{
-            String[] names=new String[a==null?0:a.length()];for(int i=0;i<names.length;i++){JSONObject x=a.optJSONObject(i);names[i]=x.optString("status")+" · "+x.optString("filename");}
-            new AlertDialog.Builder(this).setTitle("تاریخچه ساخت APK").setItems(names,(di,n)->{JSONObject x=a.optJSONObject(n);if(x!=null&&"completed".equals(x.optString("status")))new AlertDialog.Builder(this).setMessage("فایل APK آماده است. آن را با اتصال امن دریافت و در گوشی ذخیره کنیم؟").setNegativeButton("انصراف",null).setPositiveButton("دریافت",(dd,w)->downloadApk(x.optString("id"))).show();}).setNeutralButton("شروع ساخت از ZIP",(di,w)->pickZip()).setPositiveButton("بستن",null).show();
-        });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    private void showBuilds(){loadBuildList(false);}
+    private void showBuildTrash(){loadBuildList(true);}
+    private void loadBuildList(boolean showTrash){
+        io.execute(()->{try{JSONObject d=request("/api/builds","GET",null);JSONArray a=d.optJSONArray("builds");runOnUiThread(()->renderBuildList(a==null?new JSONArray():a,showTrash));}catch(Exception e){runOnUiThread(()->toast("دریافت فهرست ساخت‌ها ناموفق بود: "+networkError(e)));}});
+    }
+    private void renderBuildList(JSONArray builds,boolean showTrash){
+        LinearLayout content=column();
+        if(showTrash)addFeatureCard(content,"بازگشت به تاریخچه ساخت","ساخت‌های فعال و آماده را ببین",R.drawable.ic_chevron_left,()->showBuilds());
+        else{
+            addFeatureCard(content,"شروع ساخت از ZIP","انتخاب سورس و ساخت نسخه اندروید",R.drawable.ic_android,()->pickZip());
+            addFeatureCard(content,"سطل ساخت‌های APK · "+buildTrashCount(),"مشاهده یا بازیابی ساخت‌های منتقل‌شده",R.drawable.ic_delete,()->showBuildTrash());
+        }
+        int visible=0;
+        for(int i=0;i<builds.length();i++){
+            JSONObject build=builds.optJSONObject(i);if(build==null)continue;
+            String id=build.optString("id","");if(id.isEmpty()||isBuildTrashed(id)!=showTrash)continue;
+            visible++;content.addView(buildRecordCard(build,showTrash));
+        }
+        if(visible==0)addInfoTo(content,showTrash?"سطل ساخت APK خالی است.":"هنوز ساختی ثبت نشده است.");
+        showManagementDialog(showTrash?"سطل ساخت‌های APK":"مدیریت ساخت APK",showTrash?"ساخت‌های حذف‌شده را بازیابی کن.":"ساخت‌ها را پیگیری، دریافت یا به سطل منتقل کن.",content);
+    }
+    private void addInfoTo(LinearLayout parent,String text){TextView t=label(text,12,MUTED,false);t.setPadding(dp(15),dp(13),dp(15),dp(13));t.setBackground(roundRect(PANEL,LINE,15));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);parent.addView(t,p);}
+    private LinearLayout buildRecordCard(JSONObject build,boolean inTrash){
+        LinearLayout card=column();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(Ui.gradient(this,0xff141b52,0xff0d1340,0xff2d3a86,17));
+        String id=build.optString("id","");String filename=build.optString("filename","SYNORA.apk");
+        TextView title=label(filename,14,TEXT,true);title.setMaxLines(2);card.addView(title);
+        TextView status=label(buildStatusLabel(build.optString("status"))+" · "+id.substring(0,Math.min(8,id.length())),11,MUTED,false);card.addView(status);
+        LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        if(inTrash){actions.addView(smallActionButton("بازیابی",true,()->{setBuildTrashed(id,false);toast("ساخت به فهرست فعال برگشت.");showBuildTrash();}),new LinearLayout.LayoutParams(0,dp(44),1));}
+        else{
+            if("completed".equals(build.optString("status")))actions.addView(smallActionButton("دریافت APK",true,()->confirmBuildDownload(id)),new LinearLayout.LayoutParams(0,dp(44),1));
+            LinearLayout.LayoutParams deleteParams=new LinearLayout.LayoutParams(0,dp(44),1);if("completed".equals(build.optString("status")))deleteParams.setMargins(dp(7),0,0,0);
+            actions.addView(smallActionButton("انتقال به سطل",false,()->confirmMoveBuildToTrash(id)),deleteParams);
+        }
+        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2);ap.topMargin=dp(10);card.addView(actions,ap);
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.bottomMargin=dp(9);card.setLayoutParams(cp);return card;
+    }
+    private String buildStatusLabel(String status){
+        if("completed".equals(status))return "آماده دریافت";
+        if("failed".equals(status)||"dispatch_failed".equals(status))return "ناموفق";
+        if("queued".equals(status))return "در صف ساخت";
+        if("dispatched".equals(status)||"in_progress".equals(status)||"running".equals(status))return "در حال ساخت";
+        return status.isEmpty()?"وضعیت نامشخص":status;
+    }
+    private Button smallActionButton(String title,boolean primary,Runnable action){Button b=btn(title,primary);b.setTextSize(12);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setPadding(dp(8),0,dp(8),0);b.setOnClickListener(v->action.run());return b;}
+    private void confirmBuildDownload(String id){new AlertDialog.Builder(this).setTitle("دریافت APK").setMessage("فایل آماده است. آن را با اتصال امن دریافت و در گوشی ذخیره کنیم؟").setNegativeButton("انصراف",null).setPositiveButton("دریافت",(d,w)->downloadApk(id)).show();}
+    private void confirmMoveBuildToTrash(String id){new AlertDialog.Builder(this).setTitle("انتقال ساخت به سطل زباله").setMessage("این ساخت از فهرست فعال پنهان می‌شود و در سطل ساخت APK قابل‌بازیابی می‌ماند. این تغییر فقط در همین دستگاه ذخیره می‌شود.").setNegativeButton("انصراف",null).setPositiveButton("انتقال به سطل",(d,w)->{setBuildTrashed(id,true);toast("ساخت به سطل APK منتقل شد.");showBuilds();}).show();}
+    private JSONArray buildTrashIds(){try{return new JSONArray(getSharedPreferences("synora_native",MODE_PRIVATE).getString("apk_build_trash_ids","[]"));}catch(Exception e){return new JSONArray();}}
+    private boolean isBuildTrashed(String id){JSONArray ids=buildTrashIds();for(int i=0;i<ids.length();i++)if(id.equals(ids.optString(i)))return true;return false;}
+    private int buildTrashCount(){return buildTrashIds().length();}
+    private void setBuildTrashed(String id,boolean move){JSONArray old=buildTrashIds(),next=new JSONArray();boolean found=false;for(int i=0;i<old.length();i++){String current=old.optString(i);if(id.equals(current)){found=true;if(!move)continue;}next.put(current);}if(move&&!found)next.put(id);getSharedPreferences("synora_native",MODE_PRIVATE).edit().putString("apk_build_trash_ids",next.toString()).apply();}
+    private void addFeatureCard(LinearLayout parent,String titleText,String detail,int iconRes,Runnable action){
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(Ui.ripple(Ui.gradient(this,0xff141b52,0xff0d1340,0xff2d3a86,18)));card.setClickable(true);card.setFocusable(true);
+        FrameLayout iconBox=new FrameLayout(this);iconBox.setBackground(Ui.gradient(this,0xff5145cd,0xff263482,0,15));ImageView icon=new ImageView(this);icon.setImageResource(iconRes);icon.setColorFilter(0xffffffff);iconBox.addView(icon,new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER));card.addView(iconBox,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout copy=column();copy.setGravity(Gravity.CENTER_VERTICAL);TextView title=label(titleText,13,TEXT,true);title.setPadding(dp(12),0,dp(8),dp(2));copy.addView(title);TextView sub=label(detail,11,MUTED,false);sub.setPadding(dp(12),0,dp(8),0);copy.addView(sub);card.addView(copy,new LinearLayout.LayoutParams(0,-2,1));ImageView arrow=new ImageView(this);arrow.setImageResource(R.drawable.ic_chevron_left);arrow.setColorFilter(0xff8e9ad0);card.addView(arrow,new LinearLayout.LayoutParams(dp(22),dp(22)));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(9);parent.addView(card,p);card.setOnClickListener(v->action.run());
+    }
+    private void showManagementDialog(String title,String subtitle,LinearLayout content){
+        LinearLayout page=column();page.setPadding(dp(17),dp(18),dp(17),dp(12));page.setBackgroundColor(BG);TextView heading=label(title,18,TEXT,true);page.addView(heading);TextView hint=label(subtitle,11,MUTED,false);hint.setPadding(dp(5),dp(2),dp(5),dp(10));page.addView(hint);content.setPadding(0,0,0,dp(6));page.addView(content);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);scroll.addView(page);new AlertDialog.Builder(this).setView(scroll).setNegativeButton("بستن",null).show();
     }
     private void pickZip(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_ZIP);}
 
@@ -304,9 +359,12 @@ public final class NativeManagementActivity extends Activity {
     }
     private void showTrash(){
         io.execute(()->{try{JSONObject d=request("/api/history","GET",null);JSONObject h=d.optJSONObject("history");JSONArray c=h==null?new JSONArray():h.optJSONArray("chats");JSONArray t=h==null?new JSONArray():h.optJSONArray("trash");long ver=h==null?-1:h.optLong("updatedAt",-1);chats=c==null?new JSONArray():c;trash=t==null?new JSONArray():t;historyVersion=ver;
-            runOnUiThread(()->{if(trash.length()==0){toast("سطل زباله خالی است؛ گفتگویی برای بازیابی یا حذف دائمی وجود ندارد.");return;}String[] names=new String[trash.length()];for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);names[i]=x==null?"گفتگو":x.optString("title","گفتگو");}
-                new AlertDialog.Builder(this).setTitle("سطل زباله · یک گفتگو را انتخاب کن").setItems(names,(di,n)->{JSONObject selected=trash.optJSONObject(n);if(selected==null)return;new AlertDialog.Builder(this).setTitle("عملیات روی گفتگو").setMessage("«"+selected.optString("title","گفتگو")+"»\n\nبازیابی آن را به تاریخچه برمی‌گرداند. حذف دائمی غیرقابل‌بازگشت است.").setNegativeButton("بستن",null).setPositiveButton("بازیابی",(dd,w)->restoreChat(selected)).setNeutralButton("حذف دائمی",(dd,w)->confirmPermanentDelete(selected)).show();}).show();});
+            runOnUiThread(()->{LinearLayout content=column();if(trash.length()==0)addInfoTo(content,"سطل گفتگوها خالی است.");for(int i=0;i<trash.length();i++){JSONObject item=trash.optJSONObject(i);if(item==null)continue;content.addView(chatTrashCard(item));}showManagementDialog("سطل زباله و بازیابی گفتگوها","گفتگوها را بازیابی کن یا در صورت نیاز برای همیشه حذف کن.",content);});
         }catch(Exception e){runOnUiThread(()->toast("خواندن سطل زباله انجام نشد: "+networkError(e)));}});
+    }
+    private LinearLayout chatTrashCard(JSONObject item){
+        LinearLayout card=column();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(Ui.gradient(this,0xff141b52,0xff0d1340,0xff2d3a86,17));TextView title=label(item.optString("title","گفتگو"),14,TEXT,true);card.addView(title);JSONArray messages=item.optJSONArray("messages");TextView meta=label((messages==null?0:messages.length())+" پیام · منتقل‌شده به سطل",11,MUTED,false);card.addView(meta);
+        LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);actions.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);Button restore=smallActionButton("بازیابی",true,()->restoreChat(item));Button remove=smallActionButton("حذف دائمی",false,()->confirmPermanentDelete(item));LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,dp(44),1);rp.setMargins(0,0,dp(7),0);actions.addView(restore,rp);actions.addView(remove,new LinearLayout.LayoutParams(0,dp(44),1));LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2);ap.topMargin=dp(10);card.addView(actions,ap);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.bottomMargin=dp(9);card.setLayoutParams(cp);return card;
     }
     private void saveHistory(String successMessage,JSONArray oldChats,JSONArray oldTrash){io.execute(()->{try{JSONObject h=new JSONObject();h.put("chats",chats);h.put("trash",trash);JSONObject b=new JSONObject();b.put("history",h);b.put("expectedUpdatedAt",historyVersion<0?JSONObject.NULL:historyVersion);request("/api/history","POST",b);JSONObject saved=request("/api/history","GET",null).optJSONObject("history");if(saved!=null)historyVersion=saved.optLong("updatedAt",historyVersion);runOnUiThread(()->toast(successMessage));}catch(Exception e){chats=oldChats;trash=oldTrash;runOnUiThread(()->toast("همگام‌سازی تاریخچه انجام نشد؛ تغییری اعمال نشد: "+networkError(e)));}});}
     private void restoreChat(JSONObject item){try{JSONArray oldChats=new JSONArray(chats.toString()),oldTrash=new JSONArray(trash.toString()),next=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))next.put(x);}trash=next;if(findById(chats,item.optString("id"))==null)chats.put(item);saveHistory("گفتگو با موفقیت بازیابی شد.",oldChats,oldTrash);}catch(Exception e){toast("بازیابی گفتگو انجام نشد: "+e.getMessage());}}
@@ -314,8 +372,12 @@ public final class NativeManagementActivity extends Activity {
     private void deleteTrash(JSONObject item){try{JSONArray oldChats=new JSONArray(chats.toString()),oldTrash=new JSONArray(trash.toString()),next=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))next.put(x);}trash=next;saveHistory("گفتگو برای همیشه حذف شد.",oldChats,oldTrash);}catch(Exception e){toast("حذف دائمی انجام نشد: "+e.getMessage());}}
     private JSONObject findById(JSONArray source,String id){if(source==null||id==null)return null;for(int i=0;i<source.length();i++){JSONObject x=source.optJSONObject(i);if(x!=null&&id.equals(x.optString("id")))return x;}return null;}
     private void showBackup(){
-        new AlertDialog.Builder(this).setTitle("پشتیبان‌گیری SYNORA").setMessage("خروجی شامل متن گفتگوها، سطل زباله و ارجاع رسانه‌هاست؛ خود فایل رسانه‌ای جداگانه ذخیره نمی‌شود.").setNeutralButton("ذخیره پشتیبان",(d,w)->exportBackup()).setPositiveButton("بازیابی فایل",(d,w)->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_BACKUP);}).setNegativeButton("بستن",null).show();
+        LinearLayout content=column();addInfoTo(content,"پشتیبان شامل متن گفتگوها و سطل زباله است؛ فایل‌های رسانه‌ای در این خروجی قرار نمی‌گیرند.");
+        addFeatureCard(content,"ذخیره نسخه پشتیبان","خروجی امن تاریخچه در قالب JSON",R.drawable.ic_backup,()->exportBackup());
+        addFeatureCard(content,"بازیابی نسخه پشتیبان","ادغام گفتگوهای فایل با تاریخچه فعلی",R.drawable.ic_history,()->pickBackupFile());
+        showManagementDialog("پشتیبان‌گیری و بازیابی تاریخچه","مدیریت نسخه‌های پشتیبان گفتگوها.",content);
     }
+    private void pickBackupFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_BACKUP);}
     private void exportBackup(){io.execute(()->{try{JSONObject d=request("/api/history","GET",null);JSONObject h=d.optJSONObject("history");JSONObject b=new JSONObject();b.put("format","synora-native-backup-v1");b.put("history",h==null?new JSONObject():h);backupText=b.toString(2);runOnUiThread(()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SYNORA-backup.json");startActivityForResult(i,SAVE_BACKUP);});}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
     private void toast(String s){Toast.makeText(this,s==null?"خطای نامشخص":s,Toast.LENGTH_LONG).show();}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();
