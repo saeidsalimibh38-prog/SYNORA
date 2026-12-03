@@ -35,6 +35,8 @@ import android.widget.LinearLayout;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 
 /**
  * Native-first SYNORA shell.
@@ -71,6 +73,8 @@ public class MainActivity extends Activity {
     private View activeWelcome;
     private View activeSuggestions;
     private static final int SAVE_IMAGE_REQUEST = 4101;
+    private static final int PICK_CHAT_FILE_REQUEST = 4105;
+    private JSONArray pendingChatAttachments = new JSONArray();
     private byte[] pendingSaveImage;
     private String pendingSaveFilename = "SYNORA-image.jpg";
 
@@ -344,7 +348,12 @@ public class MainActivity extends Activity {
         composerParams.topMargin = dp(18);
         content.addView(composer, composerParams);
 
-        attach.setOnClickListener(v -> Toast.makeText(this, "ارسال فایل در مرحلهٔ بعدی اضافه می‌شود.", Toast.LENGTH_SHORT).show());
+        attach.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.setType("*/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pick, PICK_CHAT_FILE_REQUEST);
+        });
         send.setOnClickListener(v -> {
             if (pendingIdempotencyKey != null && pendingMessage != null && !isPendingSubmitted()) {
                 submitPendingTask(send);
@@ -1042,6 +1051,58 @@ public class MainActivity extends Activity {
             }
         }
         pendingSaveImage = null;
+        if (requestCode == PICK_CHAT_FILE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri fileUri = data.getData();
+            network.execute(() -> {
+                try {
+                    String filename = "attachment";
+                    try (Cursor cursor = getContentResolver().query(fileUri, null, null, null, null)) {
+                        if (cursor != null && cursor.moveToFirst()) {
+                            int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                            if (index >= 0) filename = cursor.getString(index);
+                        }
+                    } catch (Exception ignored) { }
+                    final String uploadName = filename;
+                    byte[] fileBytes;
+                    try (java.io.InputStream in = getContentResolver().openInputStream(fileUri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                        if (in == null) throw new Exception("فایل قابل‌خواندن نیست.");
+                        byte[] buffer = new byte[8192]; int count;
+                        while ((count = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, count);
+                            if (out.size() > 20 * 1024 * 1024) throw new Exception("حجم فایل نباید بیشتر از ۲۰ مگابایت باشد.");
+                        }
+                        fileBytes = out.toByteArray();
+                    }
+                    String token = SecureTokenStore.read(this);
+                    if (token == null || token.isEmpty()) throw new Exception("ابتدا توکن SYNORA را در تنظیمات ذخیره کن.");
+                    HttpURLConnection connection = (HttpURLConnection) new URL(API_BASE + "/api/files/upload").openConnection();
+                    connection.setRequestMethod("POST"); connection.setDoOutput(true);
+                    connection.setConnectTimeout(20000); connection.setReadTimeout(90000);
+                    connection.setRequestProperty("Authorization", "Bearer " + token);
+                    connection.setRequestProperty("Content-Type", "application/octet-stream");
+                    connection.setRequestProperty("x-synora-provider", selectedProviderId);
+                    connection.setRequestProperty("x-synora-filename", Uri.encode(uploadName));
+                    try (OutputStream output = connection.getOutputStream()) { output.write(fileBytes); }
+                    int status = connection.getResponseCode();
+                    java.io.InputStream responseStream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+                    ByteArrayOutputStream responseBytes = new ByteArrayOutputStream();
+                    if (responseStream != null) { byte[] buffer = new byte[2048]; int count; while ((count = responseStream.read(buffer)) != -1) responseBytes.write(buffer, 0, count); responseStream.close(); }
+                    connection.disconnect();
+                    JSONObject response = new JSONObject(new String(responseBytes.toByteArray(), StandardCharsets.UTF_8));
+                    if (status < 200 || status >= 300) throw new Exception(response.optString("error", "بارگذاری فایل ناموفق بود."));
+                    JSONObject file = response.optJSONObject("file");
+                    if (file == null || file.optString("file_id").isEmpty()) throw new Exception("شناسه فایل از SYNORA دریافت نشد.");
+                    JSONObject attachment = new JSONObject().put("file_id", file.optString("file_id")).put("filename", file.optString("filename", uploadName));
+                    mainHandler.post(() -> {
+                        if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; }
+                        pendingChatAttachments.put(attachment);
+                        Toast.makeText(this, "فایل بارگذاری شد و به پیام بعدی پیوست می‌شود: " + uploadName, Toast.LENGTH_LONG).show();
+                    });
+                } catch (Exception e) {
+                    mainHandler.post(() -> Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
+        }
     }
 
     private void addHistoryScreen(LinearLayout content) {
@@ -1106,6 +1167,7 @@ public class MainActivity extends Activity {
         activeChatId = id;
         activeChat = found;
         selectedProviderId = activeChat.optString("provider_id", "manus");
+        selectedModelId = activeChat.isNull("model_id") ? null : activeChat.optString("model_id", null);
         restorePendingState();
         showPage("chat");
     }
@@ -1298,7 +1360,7 @@ public class MainActivity extends Activity {
                 activeChat.put("task_id", JSONObject.NULL);
                 activeChat.put("lastAnswer", JSONObject.NULL);
                 activeChat.put("provider_id", selectedProviderId);
-                activeChat.put("model_id", JSONObject.NULL);
+                activeChat.put("model_id", selectedModelId == null ? JSONObject.NULL : selectedModelId);
                 activeChat.put("pendingRequestKey", JSONObject.NULL);
                 activeChat.put("pendingRequest", JSONObject.NULL);
                 activeChat.put("createdAt", System.currentTimeMillis());
@@ -1312,9 +1374,12 @@ public class MainActivity extends Activity {
         try {
             JSONArray messages = activeChat.optJSONArray("messages");
             if (messages == null) messages = new JSONArray();
-            messages.put(new JSONObject().put("role", "user").put("content", message).put("at", System.currentTimeMillis()));
+            JSONObject userMessage = new JSONObject().put("role", "user").put("content", message).put("at", System.currentTimeMillis());
+            userMessage.put("attachments", new JSONArray(pendingChatAttachments.toString()));
+            messages.put(userMessage);
             activeChat.put("messages", messages);
             activeChat.put("provider_id", selectedProviderId);
+            activeChat.put("model_id", selectedModelId == null ? JSONObject.NULL : selectedModelId);
             activeChat.put("updatedAt", System.currentTimeMillis());
             JSONObject pending = new JSONObject();
             pending.put("key", pendingIdempotencyKey);
@@ -1325,7 +1390,8 @@ public class MainActivity extends Activity {
             pending.put("previousAnswer", JSONObject.NULL);
             pending.put("createdAt", System.currentTimeMillis());
             pending.put("submitted", false);
-            pending.put("attachments", new JSONArray());
+            pending.put("attachments", new JSONArray(pendingChatAttachments.toString()));
+            pendingChatAttachments = new JSONArray();
             activeChat.put("pendingRequest", pending);
             activeChat.put("pendingRequestKey", pendingIdempotencyKey);
         } catch (Exception ignored) { }
@@ -1359,6 +1425,9 @@ public class MainActivity extends Activity {
                 body.put("message", message);
                 body.put("provider_id", provider);
                 body.put("idempotency_key", key);
+                if (activeChat != null && activeChat.optString("model_id", "").length() > 0 && "openrouter".equals(provider)) body.put("model_id", activeChat.optString("model_id"));
+                JSONObject pendingData = activeChat == null ? null : activeChat.optJSONObject("pendingRequest");
+                if (pendingData != null) body.put("attachments", pendingData.optJSONArray("attachments") == null ? new JSONArray() : pendingData.optJSONArray("attachments"));
                 String route;
                 if (existingTaskId == null || existingTaskId.isEmpty()) {
                     body.put("title", message.length() > 42 ? message.substring(0, 42) : message);
