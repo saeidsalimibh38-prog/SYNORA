@@ -30,7 +30,7 @@ jobs:
             fi
             sleep 1
           done
-          node -e "const x=require('/tmp/health.json'); if(x.ok!==true || x.runtime!=='nodejs') process.exit(1)"
+          node -e "const x=require('/tmp/health.json'); if(x.ok!==true || x.runtime!=='nodejs-independent') process.exit(1)"
           curl --silent --fail http://127.0.0.1:3187/ > /tmp/synora.html
           grep -q 'SYNORA' /tmp/synora.html
           curl --silent http://127.0.0.1:3187/api/providers -o /tmp/unauthorized.json -w '%{http_code}' | grep -q '^401$'
