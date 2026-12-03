@@ -27,7 +27,8 @@ import java.util.concurrent.Executors;
 public final class NativeManagementActivity extends Activity {
     private static final String API="https://synora-web.saeidsalimissb76.workers.dev";
     private static final int BG=0xff07101f, PANEL=0xff0f1d32, LINE=0xff273e5b, TEXT=0xffeef5ff, MUTED=0xff97abc9, CYAN=0xff55cff2;
-    private static final int PICK_ZIP=5201, SAVE_BACKUP=5202, PICK_BACKUP=5203;
+    private static final int PICK_ZIP=5201, SAVE_BACKUP=5202, PICK_BACKUP=5203, SAVE_APK=5204;
+    private byte[] pendingApk;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private LinearLayout body;
     private String backupText;
@@ -105,10 +106,22 @@ public final class NativeManagementActivity extends Activity {
     private void showBuilds(){
         io.execute(()->{try{JSONObject d=request("/api/builds","GET",null);JSONArray a=d.optJSONArray("builds");runOnUiThread(()->{
             String[] names=new String[a==null?0:a.length()];for(int i=0;i<names.length;i++){JSONObject x=a.optJSONObject(i);names[i]=x.optString("status")+" · "+x.optString("filename");}
-            new AlertDialog.Builder(this).setTitle("تاریخچه ساخت APK").setItems(names,(di,n)->{JSONObject x=a.optJSONObject(n);if(x!=null&&"completed".equals(x.optString("status")))new AlertDialog.Builder(this).setMessage("فایل APK آماده است. لینک دانلود در مرورگر باز شود؟").setNegativeButton("انصراف",null).setPositiveButton("بازکردن",(dd,w)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(API+"/api/builds/"+x.optString("id")+"/download")))).show();}).setNeutralButton("شروع ساخت از ZIP",(di,w)->pickZip()).setPositiveButton("بستن",null).show();
+            new AlertDialog.Builder(this).setTitle("تاریخچه ساخت APK").setItems(names,(di,n)->{JSONObject x=a.optJSONObject(n);if(x!=null&&"completed".equals(x.optString("status")))new AlertDialog.Builder(this).setMessage("فایل APK آماده است. آن را با اتصال امن دریافت و در گوشی ذخیره کنیم؟").setNegativeButton("انصراف",null).setPositiveButton("دریافت",(dd,w)->downloadApk(x.optString("id"))).show();}).setNeutralButton("شروع ساخت از ZIP",(di,w)->pickZip()).setPositiveButton("بستن",null).show();
         });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
     }
     private void pickZip(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_ZIP);}
+
+    private void downloadApk(String id){
+        io.execute(()->{try{
+            String t=token();HttpURLConnection c=(HttpURLConnection)new URL(API+"/api/builds/"+id+"/download").openConnection();
+            c.setRequestMethod("GET");c.setConnectTimeout(20000);c.setReadTimeout(120000);c.setRequestProperty("Authorization","Bearer "+t);
+            int status=c.getResponseCode();InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();
+            if(in!=null){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>150*1024*1024)throw new Exception("حجم APK بیش از ۱۵۰ مگابایت است.");}in.close();}
+            c.disconnect();if(status<200||status>=300)throw new Exception("دریافت APK ناموفق بود (HTTP "+status+").");
+            byte[] apk=out.toByteArray();if(apk.length<4||apk[0]!='P'||apk[1]!='K')throw new Exception("فایل دریافتی APK معتبر نیست.");
+            runOnUiThread(()->{pendingApk=apk;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/vnd.android.package-archive");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SYNORA-"+id.substring(0,8)+".apk");startActivityForResult(i,SAVE_APK);});
+        }catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
     private void showTrash(){
         io.execute(()->{try{JSONObject d=request("/api/history","GET",null);JSONObject h=d.optJSONObject("history");JSONArray c=h==null?new JSONArray():h.optJSONArray("chats");JSONArray t=h==null?new JSONArray():h.optJSONArray("trash");long ver=h==null?-1:h.optLong("updatedAt",-1);chats=c==null?new JSONArray():c;trash=t==null?new JSONArray():t;historyVersion=ver;
             runOnUiThread(()->{if(trash.length()==0){toast("سطل زباله خالی است.");return;}String[] names=new String[trash.length()];for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);names[i]=x==null?"":x.optString("title","گفتگو");}
@@ -126,6 +139,7 @@ public final class NativeManagementActivity extends Activity {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();
         if(requestCode==PICK_ZIP){io.execute(()->{try{byte[] bytes=readUri(uri,20*1024*1024);java.util.HashMap<String,String> h=new java.util.HashMap<>();h.put("x-synora-confirm-build","true");h.put("x-synora-filename","SYNORA-source.zip");JSONObject d=requestRaw("/api/builds","POST",bytes,"application/zip",h);runOnUiThread(()->toast("درخواست ساخت APK ثبت شد."));}catch(Exception e){runOnUiThread(()->toast("شروع ساخت ناموفق بود: "+e.getMessage()));}});}
         if(requestCode==SAVE_BACKUP){try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null||backupText==null)throw new Exception("مسیر ذخیره در دسترس نیست.");out.write(backupText.getBytes(StandardCharsets.UTF_8));toast("نسخه پشتیبان ذخیره شد.");}catch(Exception e){toast(e.getMessage());}}
+        if(requestCode==SAVE_APK){try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null||pendingApk==null)throw new Exception("مسیر ذخیره در دسترس نیست.");out.write(pendingApk);out.flush();toast("APK در گوشی ذخیره شد.");}catch(Exception e){toast(e.getMessage());}pendingApk=null;}
         if(requestCode==PICK_BACKUP){io.execute(()->{try{JSONObject b=new JSONObject(new String(readUri(uri,900*1024),StandardCharsets.UTF_8));if(!"synora-native-backup-v1".equals(b.optString("format")))throw new Exception("قالب پشتیبان SYNORA نیست.");JSONObject h=b.optJSONObject("history");if(h==null)throw new Exception("تاریخچه در فایل وجود ندارد.");request("/api/history","GET",null);JSONObject body=new JSONObject();body.put("history",h);JSONObject current=request("/api/history","GET",null).optJSONObject("history");body.put("expectedUpdatedAt",current==null?JSONObject.NULL:current.optLong("updatedAt"));request("/api/history","POST",body);runOnUiThread(()->toast("بازیابی تاریخچه انجام شد."));}catch(Exception e){runOnUiThread(()->toast("بازیابی ناموفق بود: "+e.getMessage()));}});}
     }
     private byte[] readUri(Uri uri,int limit)throws Exception{try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){if(in==null)throw new Exception("فایل قابل‌خواندن نیست.");byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>limit)throw new Exception("حجم فایل از حد مجاز بیشتر است.");}return out.toByteArray();}}
