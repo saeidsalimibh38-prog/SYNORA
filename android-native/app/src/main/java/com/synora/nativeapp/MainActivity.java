@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -80,9 +81,10 @@ public class MainActivity extends Activity {
 
         LinearLayout header = horizontal();
         header.setPadding(dp(18), dp(12), dp(18), dp(12));
-        TextView logo = text("S", 23, Color.WHITE, true);
-        logo.setGravity(Gravity.CENTER);
-        logo.setBackground(shape(Color.rgb(20, 77, 111), CYAN, 14));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.synora_logo);
+        logo.setContentDescription("SYNORA");
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         header.addView(logo, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
         LinearLayout brand = vertical();
