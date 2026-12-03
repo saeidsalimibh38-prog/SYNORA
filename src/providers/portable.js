@@ -139,7 +139,7 @@ export function providerStatus() {
 
 export async function createPortableTask(providerId, { message, title, modelId }) {
   await ensureSchema();
-  const taskId = newTaskId();
+  const taskId = (providerId === "gemini" ? "G" : "O") + newTaskId().slice(1);
   let result, model = null, interactionId = null;
   if (providerId === "gemini") {
     result = await callGemini(message);
