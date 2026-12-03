@@ -2123,10 +2123,11 @@ public class MainActivity extends Activity {
         }
         selectedProviderId = "openrouter";
         selectedModelId = modelId;
-        getSharedPreferences("synora_native", MODE_PRIVATE).edit()
-            .putString("provider_id", "openrouter")
-            .putString("model_id", modelId == null ? "" : modelId)
-            .apply();
+        android.content.SharedPreferences.Editor preferenceEdit =
+            getSharedPreferences("synora_native", MODE_PRIVATE).edit().putString("provider_id", "openrouter");
+        if (modelId == null) preferenceEdit.remove("model_id");
+        else preferenceEdit.putString("model_id", modelId);
+        preferenceEdit.apply();
         if (activeChat != null) {
             try {
                 activeChat.put("provider_id", "openrouter");
