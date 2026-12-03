@@ -13,6 +13,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,32 +48,60 @@ public final class NativeManagementActivity extends Activity {
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     private void showHome(){
         LinearLayout root=column();root.setBackgroundColor(BG);
-        TextView head=label("SYNORA  /  مرکز مدیریت",20,TEXT,true);head.setPadding(dp(18),dp(18),dp(18),dp(18));root.addView(head);
-        ScrollView scroll=new ScrollView(this);body=column();body.setPadding(dp(16),dp(8),dp(16),dp(22));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        addInfo("مدیریت بومی امکانات مدیریتی سایت؛ تمام درخواست‌ها از طریق Worker فعلی انجام می‌شوند.");
+        LinearLayout toolbar=new LinearLayout(this);toolbar.setOrientation(LinearLayout.HORIZONTAL);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(18),dp(16),dp(18),dp(12));
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.synora_logo);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setContentDescription("لوگوی SYNORA");
+        toolbar.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout brand=column();brand.setGravity(Gravity.CENTER_VERTICAL);brand.setPadding(dp(11),0,0,0);
+        TextView name=label("SYNORA",18,TEXT,true);brand.addView(name);
+        TextView subtitle=label("مرکز ابزارهای کاربردی",11,MUTED,false);brand.addView(subtitle);
+        toolbar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        TextView close=label("×",27,TEXT,false);close.setGravity(Gravity.CENTER);close.setBackground(roundRect(PANEL,LINE,14));close.setOnClickListener(v->finish());
+        toolbar.addView(close,new LinearLayout.LayoutParams(dp(42),dp(42)));root.addView(toolbar);
+
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);body=column();body.setPadding(dp(18),dp(4),dp(18),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout hero=column();hero.setPadding(dp(18),dp(18),dp(18),dp(18));hero.setBackground(roundRect(0xff102a45,0xff245779,20));
+        TextView eyebrow=label("WORKSPACE TOOLS",10,CYAN,true);hero.addView(eyebrow);
+        TextView heading=label("همه ابزارها،\nیک‌جا و مرتب",21,TEXT,true);heading.setPadding(0,dp(5),0,dp(5));hero.addView(heading);
+        TextView intro=label("مدیریت سرویس، نگهداری گفتگوها و ساخت نسخه اندروید.",12,MUTED,false);hero.addView(intro);addCard(hero,body,0);
+        addGroupTitle("مدیریت سرویس","پایش و پیکربندی فضای SYNORA");
         addAction("مدیریت ارائه‌دهنده‌ها و مدل‌های رایگان","/api/providers",true);
         addAction("صندوق درخواست‌های ChatGPT و Manus","/api/bridge-inbox",true);
         addAction("پایش سرویس و آمار مصرف","/api/monitoring",true);
         addAction("عیب‌یابی اتصال","/api/monitoring/diagnostics",true);
         addAction("تاریخچه انتشارها","/api/releases",true);
+        addGroupTitle("ابزارهای برنامه","فایل‌ها و اطلاعات SYNORA را مدیریت کن");
         addButton("مدیریت ساخت APK",()->showBuilds());
         addButton("سطل زباله و بازیابی گفتگوها",()->showTrash());
         addButton("پشتیبان‌گیری و بازیابی تاریخچه",()->showBackup());
         addButton("بررسی وضعیت درخواست با کلید ضدتکرار",()->showIdempotencyDialog());
         addButton("تأیید اتصال و توکن SYNORA",()->load("/api/verify"));
+        addGroupTitle("وضعیت سیستم","بررسی دسترسی سرویس اصلی");
         addButton("بررسی سلامت Worker",()->loadPublic("/health"));
         addButton("بازگشت به SYNORA",()->finish());
         setContentView(root);
     }
-    private void addInfo(String s){TextView t=label(s,13,MUTED,false);t.setPadding(dp(15),dp(13),dp(15),dp(13));GradientDrawable d=new GradientDrawable();d.setColor(PANEL);d.setCornerRadius(dp(15));d.setStroke(dp(1),LINE);t.setBackground(d);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);body.addView(t,p);}
+    private GradientDrawable roundRect(int color,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
+    private void addGroupTitle(String title,String caption){
+        LinearLayout block=column();block.setPadding(dp(2),dp(14),dp(2),dp(8));
+        TextView heading=label(title,16,TEXT,true);block.addView(heading);
+        TextView sub=label(caption,11,MUTED,false);block.addView(sub);body.addView(block);
+    }
+    private void addCard(LinearLayout card,LinearLayout parent,int bottom){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(bottom==0?12:bottom);parent.addView(card,p);}
+    private void addInfo(String s){TextView t=label(s,13,MUTED,false);t.setPadding(dp(15),dp(13),dp(15),dp(13));t.setBackground(roundRect(PANEL,LINE,15));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);body.addView(t,p);}
     private void addButton(String s,Runnable action){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(dp(14),dp(11),dp(14),dp(11));
-        GradientDrawable bg=new GradientDrawable();bg.setColor(PANEL);bg.setCornerRadius(dp(17));bg.setStroke(dp(1),LINE);card.setBackground(bg);card.setClickable(true);card.setFocusable(true);
-        TextView icon=label("✦",20,CYAN,true);icon.setGravity(Gravity.CENTER);GradientDrawable ib=new GradientDrawable();ib.setColor(0xff102b46);ib.setCornerRadius(dp(13));icon.setBackground(ib);card.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        card.setBackground(roundRect(PANEL,LINE,17));card.setClickable(true);card.setFocusable(true);
+        TextView icon=label(toolIcon(s),19,CYAN,true);icon.setGravity(Gravity.CENTER);icon.setBackground(roundRect(0xff102b46,0,13));card.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout copy=column();copy.setGravity(Gravity.CENTER_VERTICAL);TextView title=label(s,14,TEXT,true);title.setPadding(dp(12),0,dp(8),dp(3));copy.addView(title);
-        TextView sub=label(managementHint(s),11,MUTED,false);sub.setPadding(dp(12),0,dp(8),0);copy.addView(sub);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);card.addView(copy,cp);
+        TextView sub=label(managementHint(s),11,MUTED,false);sub.setPadding(dp(12),0,dp(8),0);copy.addView(sub);card.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
         TextView arrow=label("‹",24,CYAN,true);arrow.setGravity(Gravity.CENTER);card.addView(arrow,new LinearLayout.LayoutParams(dp(24),dp(42)));
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);body.addView(card,p);card.setOnClickListener(v->action.run());
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(9);body.addView(card,p);card.setOnClickListener(v->action.run());
+    }
+    private String toolIcon(String s){
+        if(s.contains("ارائه‌دهنده"))return "◈";if(s.contains("درخواست"))return "✉";if(s.contains("پایش"))return "◷";
+        if(s.contains("عیب‌یابی"))return "⌕";if(s.contains("انتشار"))return "↗";if(s.contains("APK"))return "↓";
+        if(s.contains("سطل"))return "▤";if(s.contains("پشتیبان"))return "◫";if(s.contains("ضدتکرار"))return "✓";
+        if(s.contains("توکن"))return "⌑";if(s.contains("Worker"))return "◎";return "‹";
     }
     private String managementHint(String s){
         if(s.contains("ارائه‌دهنده"))return "انتخاب سرویس و مدل برای گفتگوهای جدید";
