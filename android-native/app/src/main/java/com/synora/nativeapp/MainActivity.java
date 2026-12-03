@@ -1211,6 +1211,36 @@ public class MainActivity extends Activity {
             row.addView(text("‹", 24, CYAN, true));
             row.setClickable(true);
             row.setOnClickListener(v -> openChat(id));
+            row.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this).setTitle(title).setItems(new String[]{"تغییر نام گفتگو", "انتقال به سطل زباله"}, (dialog, choice) -> {
+                    if (choice == 0) {
+                        EditText name = new EditText(this);
+                        name.setText(title);
+                        name.setSingleLine(true);
+                        new AlertDialog.Builder(this).setTitle("تغییر نام").setView(name).setNegativeButton("انصراف", null)
+                            .setPositiveButton("ذخیره", (d,w) -> {
+                                String value = name.getText().toString().trim();
+                                if (value.isEmpty()) return;
+                                try { chat.put("title", value); chat.put("updatedAt", System.currentTimeMillis()); persistHistory(); renderHistoryItems(list); }
+                                catch (Exception ignored) { }
+                            }).show();
+                    } else {
+                        new AlertDialog.Builder(this).setTitle("انتقال به سطل زباله").setMessage("گفتگو از فهرست اصلی خارج می‌شود و قابل بازیابی خواهد بود.")
+                            .setNegativeButton("انصراف", null).setPositiveButton("انتقال", (d,w) -> {
+                                JSONArray remaining = new JSONArray();
+                                for (int j=0;j<historyChats.length();j++) {
+                                    JSONObject item = historyChats.optJSONObject(j);
+                                    if (item != null && !id.equals(item.optString("id"))) remaining.put(item);
+                                }
+                                historyChats = remaining;
+                                historyTrash.put(chat);
+                                persistHistory();
+                                renderHistoryItems(list);
+                            }).show();
+                    }
+                }).show();
+                return true;
+            });
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
             rowParams.bottomMargin = dp(9);
             list.addView(row, rowParams);
