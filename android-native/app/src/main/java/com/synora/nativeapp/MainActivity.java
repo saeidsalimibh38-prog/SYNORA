@@ -1533,7 +1533,7 @@ public class MainActivity extends Activity {
                 body.put("message", message);
                 body.put("provider_id", provider);
                 body.put("idempotency_key", key);
-                if (activeChat != null && activeChat.optString("model_id", "").length() > 0 && "openrouter".equals(provider)) body.put("model_id", activeChat.optString("model_id"));
+                if (activeChat != null && !activeChat.isNull("model_id") && activeChat.optString("model_id", "").length() > 0 && "openrouter".equals(provider)) body.put("model_id", activeChat.optString("model_id"));
                 JSONObject pendingData = activeChat == null ? null : activeChat.optJSONObject("pendingRequest");
                 if (pendingData != null) body.put("attachments", pendingData.optJSONArray("attachments") == null ? new JSONArray() : pendingData.optJSONArray("attachments"));
                 String route;
