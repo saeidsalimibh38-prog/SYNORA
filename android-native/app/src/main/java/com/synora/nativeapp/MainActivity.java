@@ -136,10 +136,23 @@ public class MainActivity extends Activity {
         if ("tools".equals(page)) { startActivity(new Intent(this, NativeManagementActivity.class)); return; }
         currentPage = page;
         chatComposer = null;
-        getWindow().setSoftInputMode("chat".equals(page) ? android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE : android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        getWindow().setSoftInputMode("chat".equals(page) ? (android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN) : android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         root = vertical();
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setBackgroundColor(BG);
+        // Keep the native chat composer above the IME on Android 15+ edge-to-edge devices.
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int bottomInset = 0;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.navigationBars());
+                bottomInset = Math.max(0, ime.bottom - bars.bottom);
+            } else {
+                bottomInset = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(), bottomInset);
+            return insets;
+        });
 
         LinearLayout header = horizontal();
         header.setPadding(dp(18), dp(12), dp(18), dp(12));
@@ -344,6 +357,7 @@ public class MainActivity extends Activity {
         input.setHintTextColor(MUTED);
         input.setHint("پیامت را بنویس...");
         input.setTextSize(14);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         input.setMinLines(1);
         input.setMaxLines(4);
         input.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
@@ -370,6 +384,10 @@ public class MainActivity extends Activity {
             pick.setType("*/*");
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick, PICK_CHAT_FILE_REQUEST);
+        });
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) { send.performClick(); return true; }
+            return false;
         });
         send.setOnClickListener(v -> {
             if (pendingIdempotencyKey != null && pendingMessage != null && !isPendingSubmitted()) {
