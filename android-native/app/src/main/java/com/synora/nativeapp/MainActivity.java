@@ -55,6 +55,17 @@ public class MainActivity extends Activity {
     private TextView pendingAssistantBubble;
     private String currentPage = "home";
     private LinearLayout root;
+    private JSONArray historyChats = new JSONArray();
+    private JSONArray historyTrash = new JSONArray();
+    private volatile long historyUpdatedAt = -1L;
+    private boolean historyLoaded = false;
+    private String activeChatId;
+    private JSONObject activeChat;
+    private LinearLayout activeMessageList;
+    private EditText activeChatInput;
+    private Button activeChatSend;
+    private View activeWelcome;
+    private View activeSuggestions;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -158,6 +169,10 @@ public class MainActivity extends Activity {
             addChatScreen(content);
             return;
         }
+        if ("history".equals(page)) {
+            addHistoryScreen(content);
+            return;
+        }
         if ("home".equals(page)) {
             addHero(content);
             addSectionTitle(content, "فضای کاری", "قابلیت‌های اصلی");
@@ -254,6 +269,9 @@ public class MainActivity extends Activity {
         LinearLayout messageList = vertical();
         messageList.setPadding(0, dp(8), 0, dp(8));
         content.addView(messageList, new LinearLayout.LayoutParams(-1, -2));
+        activeMessageList = messageList;
+        activeWelcome = welcome;
+        activeSuggestions = suggestions;
 
         LinearLayout composer = horizontal();
         composer.setGravity(Gravity.CENTER_VERTICAL);
@@ -291,11 +309,13 @@ public class MainActivity extends Activity {
         send.setMinimumWidth(0);
         send.setBackground(shape(CYAN, 0, 22));
         composer.addView(send, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        activeChatInput = input;
+        activeChatSend = send;
         LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
         composerParams.topMargin = dp(18);
         content.addView(composer, composerParams);
 
-        attach.setOnClickListener(v -> Toast.makeText(this, "پیوست فایل در گام جداگانه اضافه می‌شود.", Toast.LENGTH_SHORT).show());
+        attach.setOnClickListener(v -> Toast.makeText(this, "ارسال فایل در مرحلهٔ بعدی اضافه می‌شود.", Toast.LENGTH_SHORT).show());
         send.setOnClickListener(v -> {
             if (pendingTaskId != null) {
                 pollExistingTask(send);
@@ -306,21 +326,246 @@ public class MainActivity extends Activity {
                 if (message.isEmpty()) {
                     Toast.makeText(this, "اول پیامت را بنویس.", Toast.LENGTH_SHORT).show();
                 } else {
-                    pendingMessage = message;
-                    pendingIdempotencyKey = UUID.randomUUID().toString();
-                    welcome.setVisibility(View.GONE);
-                    suggestions.setVisibility(View.GONE);
-                    addChatBubble(messageList, message, true);
                     input.setText("");
-                    pendingAssistantBubble = addChatBubble(messageList, "در حال ارسال درخواست به SYNORA…", false);
-                    submitPendingTask(send);
+                    beginChatMessage(message, send);
                 }
             }
         });
-        addInfoPanel(content, "پیام‌ها از مسیر امن SYNORA ارسال می‌شوند. کلیدهای ارائه‌دهنده داخل اپ قرار ندارند.");
+        renderActiveChat();
+        send.setEnabled(historyLoaded);
+        loadHistory(false, () -> {
+            renderActiveChat();
+            send.setEnabled(true);
+        });
+        addInfoPanel(content, "گفتگوها در تاریخچهٔ SYNORA ذخیره و با سرویس فعلی همگام می‌شوند.");
     }
 
 
+
+    private void addHistoryScreen(LinearLayout content) {
+        addSectionTitle(content, "تاریخچه گفتگوها", "گفتگوهای ذخیره‌شده در SYNORA");
+        Button newChat = button("＋ گفتگوی جدید", true);
+        content.addView(newChat, new LinearLayout.LayoutParams(-1, dp(48)));
+        newChat.setOnClickListener(v -> startNewChat());
+        LinearLayout list = vertical();
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2);
+        listParams.topMargin = dp(14);
+        content.addView(list, listParams);
+        renderHistoryItems(list);
+        loadHistory(true, () -> renderHistoryItems(list));
+    }
+
+    private void renderHistoryItems(LinearLayout list) {
+        if (list == null) return;
+        list.removeAllViews();
+        if (historyChats.length() == 0) {
+            addInfoPanel(list, "هنوز گفتگویی در تاریخچه ذخیره نشده است. اولین گفتگو را از بخش چت شروع کن.");
+            return;
+        }
+        for (int i = 0; i < historyChats.length(); i++) {
+            JSONObject chat = historyChats.optJSONObject(i);
+            if (chat == null) continue;
+            String id = chat.optString("id", "");
+            String title = chat.optString("title", "گفتگوی تازه");
+            JSONArray messages = chat.optJSONArray("messages");
+            int count = messages == null ? 0 : messages.length();
+            LinearLayout row = horizontal();
+            row.setPadding(dp(14), dp(13), dp(14), dp(13));
+            row.setBackground(shape(PANEL, LINE, 15));
+            LinearLayout labels = vertical();
+            labels.addView(text(title, 13, TEXT, true));
+            TextView detail = text(count + " پیام · " + chat.optString("provider_id", "manus"), 10, MUTED, false);
+            LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
+            detailParams.topMargin = dp(5);
+            labels.addView(detail, detailParams);
+            row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(text("‹", 24, CYAN, true));
+            row.setClickable(true);
+            row.setOnClickListener(v -> openChat(id));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+            rowParams.bottomMargin = dp(9);
+            list.addView(row, rowParams);
+        }
+    }
+
+    private void startNewChat() {
+        activeChat = null;
+        activeChatId = null;
+        pendingMessage = null;
+        pendingIdempotencyKey = null;
+        pendingTaskId = null;
+        pendingAssistantBubble = null;
+        showPage("chat");
+    }
+
+    private void openChat(String id) {
+        JSONObject found = findChat(historyChats, id);
+        if (found == null) return;
+        activeChatId = id;
+        activeChat = found;
+        restorePendingState();
+        showPage("chat");
+    }
+
+    private void restorePendingState() {
+        pendingMessage = null;
+        pendingIdempotencyKey = null;
+        pendingTaskId = null;
+        JSONObject pending = activeChat == null ? null : activeChat.optJSONObject("pendingRequest");
+        if (pending == null) return;
+        pendingMessage = pending.optString("message", null);
+        pendingIdempotencyKey = pending.optString("key", null);
+        String task = pending.isNull("task_id") ? null : pending.optString("task_id", null);
+        if (task == null && activeChat != null && !activeChat.isNull("task_id")) task = activeChat.optString("task_id", null);
+        pendingTaskId = task;
+    }
+
+    private JSONObject findChat(JSONArray source, String id) {
+        if (source == null || id == null) return null;
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.optJSONObject(i);
+            if (item != null && id.equals(item.optString("id"))) return item;
+        }
+        return null;
+    }
+
+    private void upsertActiveChat() {
+        if (activeChat == null) return;
+        JSONArray next = new JSONArray();
+        next.put(activeChat);
+        for (int i = 0; i < historyChats.length(); i++) {
+            JSONObject item = historyChats.optJSONObject(i);
+            if (item != null && !activeChatId.equals(item.optString("id"))) next.put(item);
+        }
+        historyChats = next;
+        activeChatId = activeChat.optString("id");
+    }
+
+    private void renderActiveChat() {
+        if (activeMessageList == null) return;
+        activeMessageList.removeAllViews();
+        JSONArray messages = activeChat == null ? null : activeChat.optJSONArray("messages");
+        int count = messages == null ? 0 : messages.length();
+        if (activeWelcome != null) activeWelcome.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
+        if (activeSuggestions != null) activeSuggestions.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
+        pendingAssistantBubble = null;
+        for (int i = 0; i < count; i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null) continue;
+            addChatBubble(activeMessageList, message.optString("content", ""), "user".equals(message.optString("role")));
+        }
+        if (activeChat != null && activeChat.optJSONObject("pendingRequest") != null) {
+            pendingAssistantBubble = addChatBubble(activeMessageList, "درخواست در حال پیگیری است…", false);
+            restorePendingState();
+            if (activeChatSend != null) activeChatSend.setText(pendingTaskId == null ? "تلاش دوباره" : "پیگیری پاسخ");
+        } else {
+            if (activeChatSend != null) activeChatSend.setText("↑");
+        }
+    }
+
+    private void loadHistory(boolean force, Runnable onLoaded) {
+        if (historyLoaded && !force) {
+            if (onLoaded != null) onLoaded.run();
+            return;
+        }
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> loadHistory(force, onLoaded));
+            return;
+        }
+        network.execute(() -> {
+            try {
+                JSONObject response = requestJson("/api/history", "GET", token, null);
+                JSONObject history = response.optJSONObject("history");
+                JSONArray chats = history == null ? new JSONArray() : history.optJSONArray("chats");
+                JSONArray trash = history == null ? new JSONArray() : history.optJSONArray("trash");
+                long updatedAt = history == null || history.isNull("updatedAt") ? -1L : history.optLong("updatedAt", -1L);
+                final JSONArray loadedChats = chats == null ? new JSONArray() : chats;
+                final JSONArray loadedTrash = trash == null ? new JSONArray() : trash;
+                final long loadedVersion = updatedAt;
+                mainHandler.post(() -> {
+                    historyChats = loadedChats;
+                    historyTrash = loadedTrash;
+                    historyUpdatedAt = loadedVersion;
+                    historyLoaded = true;
+                    if (activeChatId != null) {
+                        JSONObject latest = findChat(historyChats, activeChatId);
+                        if (latest != null) activeChat = latest;
+                        restorePendingState();
+                    }
+                    if (onLoaded != null) onLoaded.run();
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(this, "همگام‌سازی تاریخچه انجام نشد: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void persistHistory() {
+        if (!historyLoaded || activeChat == null) return;
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) { return; }
+        if (token == null || token.isEmpty()) return;
+        final JSONArray chatsSnapshot;
+        final JSONArray trashSnapshot;
+        try {
+            chatsSnapshot = new JSONArray(historyChats.toString());
+            trashSnapshot = new JSONArray(historyTrash.toString());
+        } catch (Exception e) { return; }
+        network.execute(() -> {
+            try {
+                JSONObject history = new JSONObject();
+                history.put("chats", chatsSnapshot);
+                history.put("trash", trashSnapshot);
+                JSONObject body = new JSONObject();
+                body.put("history", history);
+                body.put("expectedUpdatedAt", historyUpdatedAt < 0 ? JSONObject.NULL : historyUpdatedAt);
+                try {
+                    requestJson("/api/history", "POST", token, body);
+                } catch (Exception firstFailure) {
+                    JSONObject latestResponse = requestJson("/api/history", "GET", token, null);
+                    JSONObject latest = latestResponse.optJSONObject("history");
+                    JSONArray latestChats = latest == null ? new JSONArray() : latest.optJSONArray("chats");
+                    JSONArray latestTrash = latest == null ? new JSONArray() : latest.optJSONArray("trash");
+                    long latestVersion = latest == null || latest.isNull("updatedAt") ? -1L : latest.optLong("updatedAt", -1L);
+                    JSONObject retryHistory = new JSONObject();
+                    retryHistory.put("chats", mergeHistoryArrays(latestChats, chatsSnapshot));
+                    retryHistory.put("trash", mergeHistoryArrays(latestTrash, trashSnapshot));
+                    JSONObject retryBody = new JSONObject();
+                    retryBody.put("history", retryHistory);
+                    retryBody.put("expectedUpdatedAt", latestVersion < 0 ? JSONObject.NULL : latestVersion);
+                    requestJson("/api/history", "POST", token, retryBody);
+                }
+                JSONObject saved = requestJson("/api/history", "GET", token, null).optJSONObject("history");
+                historyUpdatedAt = saved == null || saved.isNull("updatedAt") ? -1L : saved.optLong("updatedAt", -1L);
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(this, "ذخیرهٔ تاریخچه انجام نشد: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private JSONArray mergeHistoryArrays(JSONArray remote, JSONArray local) {
+        JSONArray merged = new JSONArray();
+        if (local != null) {
+            for (int i = 0; i < local.length(); i++) {
+                JSONObject item = local.optJSONObject(i);
+                if (item != null) merged.put(item);
+            }
+        }
+        if (remote != null) {
+            for (int i = 0; i < remote.length(); i++) {
+                JSONObject item = remote.optJSONObject(i);
+                if (item != null && findChat(merged, item.optString("id")) == null) merged.put(item);
+            }
+        }
+        return merged;
+    }
 
     private TextView addChatBubble(LinearLayout list, String message, boolean user) {
         TextView bubble = text(message, 14, TEXT, false);
@@ -333,6 +578,53 @@ public class MainActivity extends Activity {
         params.bottomMargin = dp(9);
         list.addView(bubble, params);
         return bubble;
+    }
+
+    private void beginChatMessage(String message, Button sendButton) {
+        if (activeChat == null) {
+            activeChatId = UUID.randomUUID().toString();
+            activeChat = new JSONObject();
+            try {
+                activeChat.put("id", activeChatId);
+                activeChat.put("title", message.length() > 42 ? message.substring(0, 42) : message);
+                activeChat.put("task_id", JSONObject.NULL);
+                activeChat.put("lastAnswer", JSONObject.NULL);
+                activeChat.put("provider_id", selectedProviderId);
+                activeChat.put("model_id", JSONObject.NULL);
+                activeChat.put("pendingRequestKey", JSONObject.NULL);
+                activeChat.put("pendingRequest", JSONObject.NULL);
+                activeChat.put("createdAt", System.currentTimeMillis());
+                activeChat.put("updatedAt", System.currentTimeMillis());
+                activeChat.put("messages", new JSONArray());
+            } catch (Exception ignored) { }
+        }
+        pendingMessage = message;
+        pendingIdempotencyKey = UUID.randomUUID().toString();
+        pendingTaskId = activeChat.isNull("task_id") ? null : activeChat.optString("task_id", null);
+        try {
+            JSONArray messages = activeChat.optJSONArray("messages");
+            if (messages == null) messages = new JSONArray();
+            messages.put(new JSONObject().put("role", "user").put("content", message).put("at", System.currentTimeMillis()));
+            activeChat.put("messages", messages);
+            activeChat.put("provider_id", selectedProviderId);
+            activeChat.put("updatedAt", System.currentTimeMillis());
+            JSONObject pending = new JSONObject();
+            pending.put("key", pendingIdempotencyKey);
+            pending.put("message", message);
+            pending.put("provider_id", selectedProviderId);
+            pending.put("operation", pendingTaskId == null ? "create" : "message");
+            pending.put("task_id", pendingTaskId == null ? JSONObject.NULL : pendingTaskId);
+            pending.put("previousAnswer", JSONObject.NULL);
+            pending.put("createdAt", System.currentTimeMillis());
+            pending.put("submitted", false);
+            pending.put("attachments", new JSONArray());
+            activeChat.put("pendingRequest", pending);
+            activeChat.put("pendingRequestKey", pendingIdempotencyKey);
+        } catch (Exception ignored) { }
+        upsertActiveChat();
+        renderActiveChat();
+        persistHistory();
+        submitPendingTask(sendButton);
     }
 
     private void submitPendingTask(Button sendButton) {
@@ -350,20 +642,40 @@ public class MainActivity extends Activity {
         sendButton.setText("در حال ارسال…");
         final String message = pendingMessage;
         final String key = pendingIdempotencyKey;
-        final String provider = selectedProviderId;
+        final String provider = activeChat == null ? selectedProviderId : activeChat.optString("provider_id", selectedProviderId);
+        final String existingTaskId = activeChat == null || activeChat.isNull("task_id") ? null : activeChat.optString("task_id", null);
         network.execute(() -> {
             try {
                 JSONObject body = new JSONObject();
                 body.put("message", message);
                 body.put("provider_id", provider);
-                body.put("title", message.length() > 42 ? message.substring(0, 42) : message);
                 body.put("idempotency_key", key);
-                JSONObject created = requestJson("/api/tasks", "POST", token, body);
+                String route;
+                if (existingTaskId == null || existingTaskId.isEmpty()) {
+                    body.put("title", message.length() > 42 ? message.substring(0, 42) : message);
+                    route = "/api/tasks";
+                } else {
+                    body.put("task_id", existingTaskId);
+                    route = "/api/tasks/continue";
+                }
+                JSONObject created = requestJson(route, "POST", token, body);
                 if (!created.optBoolean("ok") || created.optString("task_id").isEmpty()) {
                     throw new Exception(created.optString("error", "شناسهٔ درخواست از SYNORA دریافت نشد."));
                 }
-                pendingTaskId = created.getString("task_id");
+                String returnedTaskId = created.getString("task_id");
                 mainHandler.post(() -> {
+                    pendingTaskId = returnedTaskId;
+                    try {
+                        activeChat.put("task_id", returnedTaskId);
+                        JSONObject pending = activeChat.optJSONObject("pendingRequest");
+                        if (pending != null) {
+                            pending.put("task_id", returnedTaskId);
+                            pending.put("submitted", true);
+                        }
+                        activeChat.put("updatedAt", System.currentTimeMillis());
+                        upsertActiveChat();
+                    } catch (Exception ignored) { }
+                    persistHistory();
                     sendButton.setEnabled(true);
                     sendButton.setText("پیگیری پاسخ");
                     if (pendingAssistantBubble != null) pendingAssistantBubble.setText("درخواست ثبت شد؛ در انتظار پاسخ…");
@@ -413,13 +725,27 @@ public class MainActivity extends Activity {
                         if (sameAnswerCount >= 2) {
                             final String finalAnswer = answer;
                             mainHandler.post(() -> {
-                                if (pendingAssistantBubble != null) pendingAssistantBubble.setText(finalAnswer);
+                                if (activeChat != null) {
+                                    try {
+                                        JSONArray messages = activeChat.optJSONArray("messages");
+                                        if (messages == null) messages = new JSONArray();
+                                        messages.put(new JSONObject().put("role", "assistant").put("content", finalAnswer).put("at", System.currentTimeMillis()));
+                                        activeChat.put("messages", messages);
+                                        activeChat.put("lastAnswer", finalAnswer);
+                                        activeChat.put("updatedAt", System.currentTimeMillis());
+                                        activeChat.put("pendingRequest", JSONObject.NULL);
+                                        activeChat.put("pendingRequestKey", JSONObject.NULL);
+                                        upsertActiveChat();
+                                    } catch (Exception ignored) { }
+                                }
                                 pendingTaskId = null;
                                 pendingIdempotencyKey = null;
                                 pendingMessage = null;
+                                renderActiveChat();
+                                persistHistory();
                                 sendButton.setEnabled(true);
-                                sendButton.setText("ارسال  ➤");
-                                Toast.makeText(this, "پاسخ SYNORA دریافت شد.", Toast.LENGTH_SHORT).show();
+                                sendButton.setText("↑");
+                                Toast.makeText(this, "پاسخ SYNORA دریافت و در تاریخچه ذخیره شد.", Toast.LENGTH_SHORT).show();
                             });
                             return;
                         }
