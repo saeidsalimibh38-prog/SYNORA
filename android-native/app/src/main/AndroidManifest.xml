@@ -5,6 +5,8 @@
     <application
         android:allowBackup="false"
         android:label="SYNORA"
+        android:icon="@drawable/synora_logo"
+        android:roundIcon="@drawable/synora_logo"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
         <activity
