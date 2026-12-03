@@ -3421,6 +3421,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     let cursor = null;
     let pagesFetched = 0;
     let paginationComplete = true;
+    let turnBoundaryFound = false;
     const pageLimit = 200;
     const maxPages = 10;
     do {
@@ -3430,8 +3431,11 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const pageMessages = Array.isArray(page.messages) ? page.messages : [];
       messages.push(...pageMessages);
       pagesFetched++;
+      // Events are newest-first. Once the latest user event is present,
+      // older pages cannot belong to the current assistant turn.
+      turnBoundaryFound = pageMessages.some(item => item && item.user_message);
       cursor = typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null;
-      if (!page.has_more) {
+      if (turnBoundaryFound || !page.has_more) {
         paginationComplete = true;
         cursor = null;
       } else if (!cursor || pagesFetched >= maxPages) {
@@ -3472,6 +3476,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
         messages_checked: messages.length,
         pages_fetched: pagesFetched,
         pagination_complete: paginationComplete,
+        turn_boundary_found: turnBoundaryFound,
         assistant_messages_seen: assistantMessages.length,
         assistant_messages_with_attachments: assistantMessages.filter(item => Array.isArray(item.assistant_message.attachments) && item.assistant_message.attachments.length > 0).length,
         image_attachments_seen: assistantMessages.reduce((count, item) => count + (Array.isArray(item.assistant_message.attachments) ? item.assistant_message.attachments.filter(file => isManusImageAttachment(file)).length : 0), 0),
