@@ -2888,7 +2888,7 @@ async function handle(request, env) {
     try { upstream = await fetch(upstreamUrl.toString(), { headers, signal: AbortSignal.timeout(60000) }); }
     catch { return json({ ok: false, error: "دریافت فایل از میزبان ویدئو ناموفق بود." }, 502); }
     if (!upstream.ok && upstream.status !== 206) return json({ ok: false, error: "میزبان ویدئو فایل را در دسترس قرار نداد (HTTP " + upstream.status + ")." }, 502);
-    const responseHeaders = new Headers({ "content-type": upstream.headers.get("content-type") || "video/mp4", "cache-control": "private, no-store", "x-content-type-options": "nosniff", "accept-ranges": upstream.headers.get("accept-ranges") || "bytes", "content-disposition": "attachment; filename=\\"SYNORA-" + id + ".mp4\\"" });
+    const responseHeaders = new Headers({ "content-type": upstream.headers.get("content-type") || "video/mp4", "cache-control": "private, no-store", "x-content-type-options": "nosniff", "accept-ranges": upstream.headers.get("accept-ranges") || "bytes", "content-disposition": 'attachment; filename="SYNORA-' + id + '.mp4"' });
     for (const name of ["content-length", "content-range"]) { const value = upstream.headers.get(name); if (value) responseHeaders.set(name, value); }
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
   }
