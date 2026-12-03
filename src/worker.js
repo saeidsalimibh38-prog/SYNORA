@@ -100,6 +100,7 @@ async function enforceRateLimit(env, key, delta = 1) {
 
 function monitoringRoute(path) {
   if (path === "/api/images/generate") return "image_generate";
+  if (path === "/api/images/edit") return "image_edit";
   if (/^\/api\/images\/[a-f0-9]{32}$/.test(path)) return "image_read";
   if (path === "/api/tasks") return "task_create";
   if (path === "/api/tasks/continue") return "task_continue";
@@ -2381,6 +2382,7 @@ async function handle(request, env) {
       url.pathname === "/api/tasks" ||
       url.pathname === "/api/tasks/continue" ||
       url.pathname === "/api/images/generate" ||
+      url.pathname === "/api/images/edit" ||
       (url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/messages"))
     )) ||
     (request.method === "GET" && url.pathname === "/api/bridge-inbox");
@@ -2708,6 +2710,145 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
         "content-security-policy": "default-src 'none'; sandbox",
         "content-length": String(stored.byteLength)
       }
+    });
+  }
+
+
+  if (request.method === "POST" && url.pathname === "/api/images/edit") {
+    if (!env.AI || typeof env.AI.run !== "function") return json({ ok: false, error: "سرویس ویرایش تصویر Workers AI در دسترس نیست." }, 503);
+    if (!env.SYNORA_HISTORY) return json({ ok: false, error: "ذخیره‌سازی تصویر برای ویرایش پیکربندی نشده است." }, 503);
+    if (!env.GEMINI_API_KEY) return json({ ok: false, error: "اتصال Gemini برای ترجمهٔ دستور ویرایش پیکربندی نشده است." }, 503);
+    const parsed = await readJson(request);
+    if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
+    const input = parsed.value;
+    const imageId = typeof input.image_id === "string" ? input.image_id : "";
+    const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+    const imageBase64 = typeof input.image_base64 === "string" ? input.image_base64 : "";
+    const sourceWidth = Number(input.source_width);
+    const sourceHeight = Number(input.source_height);
+    if (!/^[a-f0-9]{32}$/.test(imageId)) return json({ ok: false, error: "شناسهٔ تصویر اصلی معتبر نیست." }, 400);
+    if (!prompt || prompt.length > 2048) return json({ ok: false, error: "توضیح ویرایش باید بین ۱ تا ۲۰۴۸ نویسه باشد." }, 400);
+    if (!imageBase64 || imageBase64.length > 900000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) return json({ ok: false, error: "دادهٔ تصویر کوچک‌شده معتبر نیست یا حجم آن بیش از حد است." }, 413);
+    if (!Number.isInteger(sourceWidth) || !Number.isInteger(sourceHeight) || sourceWidth < 1 || sourceHeight < 1 || sourceWidth > 8192 || sourceHeight > 8192) return json({ ok: false, error: "ابعاد تصویر اصلی معتبر نیست." }, 400);
+    const originalImage = await env.SYNORA_HISTORY.get("image:v1:" + imageId, "arrayBuffer");
+    if (!originalImage) return json({ ok: false, error: "تصویر اصلی در تاریخچه پیدا نشد یا منقضی شده است." }, 404);
+    let inputBytes;
+    try {
+      const binary = atob(imageBase64);
+      inputBytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) inputBytes[index] = binary.charCodeAt(index);
+    } catch {
+      return json({ ok: false, error: "خواندن دادهٔ تصویر ناموفق بود." }, 400);
+    }
+    if (inputBytes.byteLength < 100 || inputBytes.byteLength > 650 * 1024 || detectManusImage(inputBytes) !== "image/jpeg") return json({ ok: false, error: "تصویر مرجع باید JPEG معتبر و حداکثر ۶۵۰ کیلوبایت باشد." }, 415);
+    const imageDigest = await sha256Hex(imageBase64);
+    const idempotencyKey = input.idempotency_key || request.headers.get("idempotency-key");
+    const fingerprint = await sha256Hex(JSON.stringify({ operation: "image.edit", imageId, prompt, imageDigest }));
+    return runIdempotent(env, idempotencyKey, fingerprint, async () => {
+      let translatedPrompt;
+      try {
+        const translation = await callGemini(env, [{
+          type: "text",
+          text: [
+            "You are a precise image-edit instruction translator.",
+            "Translate the user's requested image edit into concise natural English for an image editing model.",
+            "Preserve the exact requested changes. Do not invent unrelated objects, people, settings, or style changes.",
+            "Do not describe a new image from scratch. This instruction will be applied to the supplied reference image.",
+            "Return only the English edit instruction, without explanation or quotation marks.",
+            "USER EDIT REQUEST:",
+            prompt
+          ].join("\n")
+        }]);
+        translatedPrompt = typeof translation?.answer === "string" ? translation.answer.trim() : "";
+        if (!translatedPrompt || translatedPrompt.length > 3000) throw new Error("Gemini returned an empty or oversized translation.");
+      } catch {
+        const error = new Error("ترجمهٔ دستور ویرایش با Gemini ناموفق بود؛ مدل تصویر اجرا نشد و سهمیه مصرف نشد.");
+        error.status = 503;
+        error.monitoringStage = "image_edit_prompt_translation";
+        error.monitoringCode = "IMAGE_EDIT_TRANSLATION_FAILED";
+        error.retryable = true;
+        throw error;
+      }
+      const quotaNamespace = env.SYNORA_IDEMPOTENCY;
+      if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
+      const quotaStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: new Date().toISOString().slice(0, 10) })
+      });
+      const quota = await quotaResponse.json().catch(() => null);
+      if (!quotaResponse.ok || !quota || quota.ok !== true) {
+        return json({ ok: false, error: quota?.error || "سهمیهٔ رایگان ویرایش تصویر در دسترس نیست.", quota: quota && { limit: quota.limit, used: quota.used, day: quota.day } }, quotaResponse.status || 503);
+      }
+      const outputScale = 1024 / Math.max(sourceWidth, sourceHeight);
+      const outputWidth = Math.max(256, Math.min(1920, Math.round(sourceWidth * outputScale)));
+      const outputHeight = Math.max(256, Math.min(1920, Math.round(sourceHeight * outputScale)));
+      const form = new FormData();
+      form.append("prompt", [
+        "Edit the supplied reference image according to the instruction below.",
+        "Preserve the original image's identity, main subject, composition, and all details not explicitly requested to change.",
+        "Do not replace the scene or introduce unrelated subjects.",
+        "Requested edit: " + translatedPrompt
+      ].join("\n"));
+      form.append("width", String(outputWidth));
+      form.append("height", String(outputHeight));
+      form.append("input_image_0", new Blob([inputBytes], { type: "image/jpeg" }), "synora-reference.jpg");
+      const formResponse = new Response(form);
+      let generated;
+      try {
+        generated = await env.AI.run("@cf/black-forest-labs/flux-2-klein-4b", {
+          multipart: {
+            body: formResponse.body,
+            contentType: formResponse.headers.get("content-type")
+          }
+        });
+      } catch {
+        const error = new Error("مدل رایگان FLUX.2 Klein نتوانست تصویر را ویرایش کند. ممکن است سهمیهٔ روزانهٔ Workers AI تمام شده یا مدل موقتاً در دسترس نباشد.");
+        error.status = 503;
+        error.monitoringStage = "workers_ai_image_edit";
+        error.monitoringCode = "IMAGE_EDIT_MODEL_UNAVAILABLE";
+        error.retryable = true;
+        throw error;
+      }
+      if (!generated || typeof generated.image !== "string" || generated.image.length < 100 || generated.image.length > 2 * 1024 * 1024) {
+        const error = new Error("خروجی مدل ویرایش تصویر معتبر نبود.");
+        error.status = 502;
+        error.monitoringStage = "workers_ai_image_edit";
+        error.monitoringCode = "IMAGE_EDIT_INVALID_OUTPUT";
+        error.retryable = true;
+        throw error;
+      }
+      let binary;
+      try { binary = atob(generated.image); } catch {
+        const error = new Error("دادهٔ تصویر ویرایش‌شده قابل‌خواندن نیست.");
+        error.status = 502;
+        error.monitoringStage = "workers_ai_image_edit";
+        error.monitoringCode = "IMAGE_EDIT_DECODE_FAILED";
+        error.retryable = false;
+        throw error;
+      }
+      const outputBytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) outputBytes[index] = binary.charCodeAt(index);
+      const outputMime = detectManusImage(outputBytes);
+      if (outputBytes.byteLength < 100 || outputBytes.byteLength > 1536 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(outputMime)) {
+        const error = new Error("قالب یا حجم تصویر ویرایش‌شده معتبر نیست.");
+        error.status = 502;
+        error.monitoringStage = "workers_ai_image_edit";
+        error.monitoringCode = "IMAGE_EDIT_FORMAT_INVALID";
+        error.retryable = false;
+        throw error;
+      }
+      const editedImageId = crypto.randomUUID().replace(/-/g, "");
+      const imageBuffer = outputBytes.buffer.slice(outputBytes.byteOffset, outputBytes.byteOffset + outputBytes.byteLength);
+      const imageTtl = 60 * 60 * 24 * 30;
+      await env.SYNORA_HISTORY.put("image:v1:" + editedImageId, imageBuffer, { expirationTtl: imageTtl });
+      await env.SYNORA_HISTORY.put("image-meta:v1:" + editedImageId, outputMime, { expirationTtl: imageTtl });
+      return json({
+        ok: true,
+        image: { id: editedImageId, mime_type: outputMime, prompt, source_image_id: imageId, created_at: Date.now() },
+        quota: { limit: quota.limit, used: quota.used, remaining: quota.remaining, resets_at: "00:00 UTC" }
+      }, 201);
     });
   }
 
