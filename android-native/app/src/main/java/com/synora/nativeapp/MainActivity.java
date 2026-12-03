@@ -1,6 +1,7 @@
 package com.synora.nativeapp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -10,6 +11,16 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
+import android.os.Handler;
+import android.os.Looper;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.text.InputType;
 import android.widget.PopupMenu;
 import android.widget.LinearLayout;
@@ -30,6 +41,10 @@ public class MainActivity extends Activity {
     private static final int TEXT = Color.rgb(238, 245, 255);
     private static final int MUTED = Color.rgb(151, 171, 201);
     private static final int CYAN = Color.rgb(85, 207, 242);
+    private static final String API_BASE = "https://synora-web.saeidsalimissb76.workers.dev";
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private String selectedProviderId = "manus";
     private String currentPage = "home";
     private LinearLayout root;
 
@@ -168,6 +183,14 @@ public class MainActivity extends Activity {
                     break;
             }
             addInfoPanel(content, description);
+            if ("settings".equals(page)) {
+                Button tokenButton = button("تنظیم توکن اتصال SYNORA", true);
+                LinearLayout.LayoutParams tokenParams = new LinearLayout.LayoutParams(-1, dp(50));
+                tokenParams.topMargin = dp(12);
+                content.addView(tokenButton, tokenParams);
+                tokenButton.setOnClickListener(v -> showTokenDialog(null));
+                addInfoPanel(content, "توکن فقط روی همین دستگاه و با Android Keystore به‌صورت رمزگذاری‌شده نگهداری می‌شود؛ داخل APK یا کد برنامه قرار نمی‌گیرد.");
+            }
             addInfoPanel(content, "این نسخه فعلاً اسکلت بومی و ناوبری مستقل دارد. هیچ درخواست واقعی به ارائه‌دهندگان ارسال نمی‌کند و سایت یا Worker فعلی را تغییر نمی‌دهد.");
             Button home = button("بازگشت به خانه", true);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
@@ -190,18 +213,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams modelParams = new LinearLayout.LayoutParams(-1, -2);
         modelParams.bottomMargin = dp(18);
         content.addView(modelRow, modelParams);
-        modelButton.setOnClickListener(v -> {
-            PopupMenu menu = new PopupMenu(this, modelButton);
-            menu.getMenu().add("OpenRouter · مدل‌های رایگان");
-            menu.getMenu().add("Google Gemini");
-            menu.getMenu().add("Manus");
-            menu.setOnMenuItemClickListener(item -> {
-                modelButton.setText(item.getTitle() + "  ▾");
-                Toast.makeText(this, "انتخاب نمایشی است؛ اتصال مدل در مرحله بعد انجام می‌شود.", Toast.LENGTH_SHORT).show();
-                return true;
-            });
-            menu.show();
-        });
+        modelButton.setOnClickListener(v -> loadProviders(modelButton));
 
         LinearLayout welcome = vertical();
         welcome.setGravity(Gravity.CENTER);
@@ -267,7 +279,130 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "اتصال امن به سرویس SYNORA در مرحله بعد پیاده‌سازی می‌شود؛ پیامی ارسال نشد.", Toast.LENGTH_LONG).show();
             }
         });
-        addInfoPanel(content, "این صفحه فعلاً رابط بومی است. انتخاب مدل، پیوست و ارسال واقعی پس از بررسی مسیرهای API موجود SYNORA متصل می‌شوند.");
+        addInfoPanel(content, "اتصال امن آماده‌سازی شده است. در این مرحله فقط فهرست ارائه‌دهنده‌ها خوانده می‌شود؛ ارسال پیام در گام بعد فعال خواهد شد.");
+    }
+
+
+    private void showTokenDialog(Runnable onSaved) {
+        EditText tokenInput = new EditText(this);
+        tokenInput.setSingleLine(true);
+        tokenInput.setTextDirection(View.TEXT_DIRECTION_LTR);
+        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        tokenInput.setHint("توکن SYNORA را وارد کن");
+        tokenInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("اتصال امن به SYNORA")
+            .setMessage("توکن را فقط داخل همین اپ وارد کن. آن را در پیام یا چت ارسال نکن.")
+            .setView(tokenInput)
+            .setNegativeButton("انصراف", null)
+            .setNeutralButton("پاک‌کردن توکن", (d, w) -> {
+                try { SecureTokenStore.clear(this); Toast.makeText(this, "توکن از این دستگاه پاک شد.", Toast.LENGTH_SHORT).show(); }
+                catch (Exception e) { Toast.makeText(this, "پاک‌کردن توکن انجام نشد.", Toast.LENGTH_SHORT).show(); }
+            })
+            .setPositiveButton("ذخیره امن", null)
+            .create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String token = tokenInput.getText().toString().trim();
+            if (token.length() < 12) {
+                tokenInput.setError("توکن معتبر وارد کن.");
+                return;
+            }
+            try {
+                SecureTokenStore.save(this, token);
+                dialog.dismiss();
+                Toast.makeText(this, "توکن به‌صورت رمزگذاری‌شده ذخیره شد.", Toast.LENGTH_SHORT).show();
+                if (onSaved != null) onSaved.run();
+            } catch (Exception e) {
+                tokenInput.setError("ذخیره امن ناموفق بود؛ دوباره تلاش کن.");
+            }
+        }));
+        dialog.show();
+    }
+
+    private void loadProviders(Button modelButton) {
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> loadProviders(modelButton));
+            return;
+        }
+        modelButton.setEnabled(false);
+        modelButton.setText("در حال دریافت فهرست…");
+        network.execute(() -> {
+            String responseText = null;
+            int status = -1;
+            try {
+                HttpURLConnection connection = (HttpURLConnection) new URL(API_BASE + "/api/providers").openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(12000);
+                connection.setReadTimeout(12000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                status = connection.getResponseCode();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream(), "UTF-8"));
+                StringBuilder body = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) body.append(line);
+                reader.close();
+                responseText = body.toString();
+                connection.disconnect();
+            } catch (Exception ignored) { }
+            final String payload = responseText;
+            final int httpStatus = status;
+            mainHandler.post(() -> {
+                modelButton.setEnabled(true);
+                if (payload == null) {
+                    modelButton.setText("اتصال ناموفق  ▾");
+                    Toast.makeText(this, "ارتباط با SYNORA برقرار نشد؛ اتصال اینترنت را بررسی کن.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    JSONObject data = new JSONObject(payload);
+                    if (httpStatus == 401) {
+                        modelButton.setText("توکن نامعتبر  ▾");
+                        Toast.makeText(this, "توکن SYNORA پذیرفته نشد؛ از تنظیمات دوباره واردش کن.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (!data.optBoolean("ok")) throw new Exception("API error");
+                    JSONArray list = data.optJSONArray("providers");
+                    if (list == null) throw new Exception("Provider list missing");
+                    PopupMenu menu = new PopupMenu(this, modelButton);
+                    int added = 0;
+                    for (int i = 0; i < list.length(); i++) {
+                        JSONObject provider = list.optJSONObject(i);
+                        if (provider == null || !provider.optBoolean("available")) continue;
+                        String id = provider.optString("id");
+                        String label = provider.optString("label", id);
+                        menu.getMenu().add(0, i, i, label).setOnMenuItemClickListener(item -> {
+                            selectedProviderId = id;
+                            modelButton.setText(label + "  ▾");
+                            return true;
+                        });
+                        added++;
+                    }
+                    if (added == 0) {
+                        modelButton.setText("ارائه‌دهنده‌ای فعال نیست  ▾");
+                        Toast.makeText(this, "در حال حاضر هیچ ارائه‌دهندهٔ پیکربندی‌شده‌ای در SYNORA فعال نیست.", Toast.LENGTH_LONG).show();
+                    } else {
+                        modelButton.setText("انتخاب ارائه‌دهنده  ▾");
+                        menu.show();
+                    }
+                } catch (Exception e) {
+                    modelButton.setText("خطا در فهرست  ▾");
+                    Toast.makeText(this, "پاسخ دریافتی از SYNORA قابل‌خواندن نبود (HTTP " + httpStatus + ").", Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        network.shutdownNow();
     }
 
     private void addPromptChip(LinearLayout content, String label) {
