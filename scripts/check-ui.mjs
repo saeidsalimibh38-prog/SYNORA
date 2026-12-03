@@ -29,7 +29,7 @@ try {
     throw new Error("WEB_APP did not produce a complete HTML document.");
   }
 
-  const scripts = [...html.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)];
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)];
   if (scripts.length === 0) {
     throw new Error("No script blocks were found in the generated WEB_APP page.");
   }
