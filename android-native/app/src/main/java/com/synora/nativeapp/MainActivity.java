@@ -1948,11 +1948,28 @@ public class MainActivity extends Activity {
                         rowParams.bottomMargin = dp(7);
                         providerPanel.addView(providerRow, rowParams);
                         providerRow.setOnClickListener(v -> {
+                            if (activeChat != null && !activeChat.isNull("task_id")
+                                && !activeChat.optString("task_id", "").isEmpty()
+                                && !id.equals(activeChat.optString("provider_id", "manus"))) {
+                                Toast.makeText(this, "ارائه‌دهندهٔ گفتگوی شروع‌شده قابل تغییر نیست؛ برای ارائه‌دهندهٔ دیگر گفتگوی تازه بساز.", Toast.LENGTH_LONG).show();
+                                ((AlertDialog) v.getTag()).dismiss();
+                                return;
+                            }
                             selectedProviderId = id;
                             selectedModelId = null;
-                            getSharedPreferences("synora_native", MODE_PRIVATE).edit().putString("provider_id", id).remove("model_id").apply();
+                            getSharedPreferences("synora_native", MODE_PRIVATE).edit()
+                                .putString("provider_id", id).remove("model_id").apply();
+                            if (activeChat != null) {
+                                try {
+                                    activeChat.put("provider_id", id);
+                                    activeChat.put("model_id", JSONObject.NULL);
+                                    upsertActiveChat();
+                                    persistHistory();
+                                } catch (Exception ignored) { }
+                            }
                             modelButton.setText(label + "  ▾");
                             ((AlertDialog) v.getTag()).dismiss();
+                            if ("openrouter".equals(id)) loadOpenRouterModels(modelButton);
                         });
                         added++;
                     }
@@ -1984,6 +2001,142 @@ public class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    private void loadOpenRouterModels(Button modelButton) {
+        if (!"openrouter".equals(selectedProviderId)) {
+            Toast.makeText(this, "ابتدا OpenRouter را انتخاب کن.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (activeChat != null && !activeChat.isNull("task_id")
+            && !activeChat.optString("task_id", "").isEmpty()) {
+            Toast.makeText(this, "مدل گفتگوی شروع‌شده ثابت می‌ماند؛ برای انتخاب مدل دیگر گفتگوی تازه بساز.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> loadOpenRouterModels(modelButton));
+            return;
+        }
+        modelButton.setEnabled(false);
+        modelButton.setText("در حال دریافت مدل‌های رایگان…");
+        network.execute(() -> {
+            String payload = null;
+            int status = -1;
+            try {
+                HttpURLConnection connection = (HttpURLConnection) new URL(API_BASE + "/api/openrouter/models").openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(20000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                status = connection.getResponseCode();
+                java.io.InputStream stream = status >= 200 && status < 300
+                    ? connection.getInputStream() : connection.getErrorStream();
+                if (stream != null) {
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
+                    StringBuilder body = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) body.append(line);
+                    reader.close();
+                    payload = body.toString();
+                }
+                connection.disconnect();
+            } catch (Exception ignored) { }
+            final String responseText = payload;
+            final int httpStatus = status;
+            mainHandler.post(() -> {
+                modelButton.setEnabled(true);
+                if (responseText == null) {
+                    modelButton.setText("دریافت مدل‌ها ناموفق بود  ▾");
+                    Toast.makeText(this, "ارتباط با فهرست مدل‌های رایگان برقرار نشد.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    JSONObject response = new JSONObject(responseText);
+                    if (httpStatus < 200 || httpStatus >= 300 || !response.optBoolean("ok")) {
+                        modelButton.setText("فهرست مدل‌ها در دسترس نیست  ▾");
+                        Toast.makeText(this, response.optString("error", "دریافت مدل‌های رایگان OpenRouter ناموفق بود."), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    JSONArray models = response.optJSONArray("models");
+                    if (models == null || models.length() == 0) {
+                        modelButton.setText("مدل رایگان موجود نیست  ▾");
+                        Toast.makeText(this, "در حال حاضر مدلی با سهمیهٔ رایگان در فهرست نیست.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    ScrollView scroll = new ScrollView(this);
+                    LinearLayout panel = vertical();
+                    panel.setPadding(dp(12), dp(10), dp(12), dp(10));
+                    panel.setBackground(shape(PANEL, LINE, 16));
+                    scroll.addView(panel);
+                    TextView automatic = text("انتخاب خودکار · مدل پیش‌فرض SYNORA", 13, CYAN, true);
+                    automatic.setPadding(dp(12), dp(14), dp(12), dp(14));
+                    automatic.setBackground(shape(PANEL_ALT, LINE, 12));
+                    panel.addView(automatic);
+                    automatic.setOnClickListener(v -> saveOpenRouterModel(null, "انتخاب خودکار", modelButton));
+                    for (int i = 0; i < models.length(); i++) {
+                        JSONObject item = models.optJSONObject(i);
+                        if (item == null) continue;
+                        String id = item.optString("id", "");
+                        if (!id.endsWith(":free")) continue;
+                        String name = item.optString("name", id);
+                        LinearLayout row = horizontal();
+                        row.setPadding(dp(12), dp(11), dp(12), dp(11));
+                        row.setBackground(shape(PANEL_ALT, LINE, 12));
+                        LinearLayout labels = vertical();
+                        labels.addView(text(name, 13, TEXT, true));
+                        TextView identifier = text(id, 10, MUTED, false);
+                        identifier.setTextDirection(View.TEXT_DIRECTION_LTR);
+                        labels.addView(identifier);
+                        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+                        row.addView(text(id.equals(selectedModelId) ? "✓" : "›", 18, CYAN, true));
+                        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+                        rowParams.topMargin = dp(6);
+                        panel.addView(row, rowParams);
+                        row.setOnClickListener(v -> saveOpenRouterModel(id, name, modelButton));
+                    }
+                    new AlertDialog.Builder(this)
+                        .setTitle("مدل‌های رایگان OpenRouter")
+                        .setView(scroll)
+                        .setNegativeButton("بستن", null)
+                        .show();
+                    modelButton.setText(selectedModelId == null ? "مدل رایگان · خودکار  ▾" : "مدل رایگان انتخاب‌شده  ▾");
+                } catch (Exception e) {
+                    modelButton.setText("خطا در فهرست مدل‌ها  ▾");
+                    Toast.makeText(this, "پاسخ فهرست مدل‌ها قابل‌خواندن نبود (HTTP " + httpStatus + ").", Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    private void saveOpenRouterModel(String modelId, String modelName, Button modelButton) {
+        if (activeChat != null && !activeChat.isNull("task_id")
+            && !activeChat.optString("task_id", "").isEmpty()) {
+            Toast.makeText(this, "مدل گفتگوی شروع‌شده قابل تغییر نیست.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        selectedProviderId = "openrouter";
+        selectedModelId = modelId;
+        getSharedPreferences("synora_native", MODE_PRIVATE).edit()
+            .putString("provider_id", "openrouter")
+            .putString("model_id", modelId == null ? "" : modelId)
+            .apply();
+        if (activeChat != null) {
+            try {
+                activeChat.put("provider_id", "openrouter");
+                activeChat.put("model_id", modelId == null ? JSONObject.NULL : modelId);
+                upsertActiveChat();
+                persistHistory();
+            } catch (Exception ignored) { }
+        }
+        modelButton.setText((modelId == null ? "مدل رایگان · خودکار" : modelName) + "  ▾");
+        Toast.makeText(this, modelId == null ? "انتخاب خودکار مدل‌های رایگان فعال شد." : "مدل رایگان انتخاب شد.", Toast.LENGTH_SHORT).show();
     }
 
     @Override protected void onResume() {
@@ -2220,7 +2373,7 @@ public class MainActivity extends Activity {
             {"home", "⌂", "خانه"},
             {"gallery", "▧", "گالری"},
             {"history", "◷", "تاریخچه"},
-            {"video", "▥", "پایش"},
+            {"video", "▥", "ویدیو"},
             {"settings", "⚙", "تنظیمات"}
         };
         for (String[] item : items) {
