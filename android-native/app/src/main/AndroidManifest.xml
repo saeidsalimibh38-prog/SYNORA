@@ -9,6 +9,7 @@
         android:roundIcon="@drawable/synora_logo"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
+        <activity android:name=".NativeManagementActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
