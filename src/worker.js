@@ -1434,7 +1434,7 @@ WEB_APP = WEB_APP.replace("</body></html>", `
  $('videoHubCreate').addEventListener('click',()=>{closeImageHub();$('videoCreateModal').classList.add('show');$('videoPrompt').focus();});
  let selectedVideoProvider='manus';\n let selectedVideoImageFile=null;\n $('videoImageChoose').addEventListener('click',()=>$('videoImageInput').click());\n $('videoImageInput').addEventListener('change',()=>{const file=$('videoImageInput').files&&$('videoImageInput').files[0];if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)){setStatus('فقط تصویر PNG، JPG یا WebP قابل انتخاب است.','bad');$('videoImageInput').value='';return;}if(file.size>10*1024*1024){setStatus('حجم تصویر باید حداکثر ۱۰ مگابایت باشد.','bad');$('videoImageInput').value='';return;}selectedVideoImageFile=file;$('videoImageStatus').textContent='تصویر انتخاب شد: '+file.name+' · '+formatFileSize(file.size);$('videoImageChoose').textContent='تغییر تصویر انتخابی';});
  const updateVideoProviderUI=()=>{
-   const isManus=selectedVideoProvider==='manus';
+   const isManus=selectedVideoProvider==='manus';\n   $('videoImageChoose').parentElement.style.display=isManus?'grid':'none';
    $('videoProviderManus').className=isManus?'primary':'secondary';
    $('videoProviderAgnes').className=isManus?'secondary':'primary';
    $('videoCostConsent').parentElement.style.display=isManus?'none':'flex';
@@ -2383,7 +2383,7 @@ async function sendManusVideo(){
  let chat=current();if(!chat){newChat();chat=current()}if(!chat)return;if(chat.pendingRequest){setStatus('ابتدا درخواست قبلی را پیگیری کن.','bad');return;}
  busy=true;$('videoCreateModal').classList.remove('show');let pending=null;
  try{
-  const uploadedAttachments=selectedVideoImageFile?[await uploadAttachment(selectedVideoImageFile,'manus')]:[];
+  const uploadedAttachments=selectedVideoImageFile?[await uploadAttachment(selectedVideoImageFile,'manus')]:[];\n  if(selectedVideoImageFile){selectedVideoImageFile=null;$('videoImageInput').value='';$('videoImageStatus').textContent='تصویر برای درخواست جاری بارگذاری شد. برای درخواست بعدی دوباره تصویر انتخاب کن.';$('videoImageChoose').textContent='＋ انتخاب تصویر برای تبدیل به ویدئو';}
   if(!chats.some(item=>item.id===chat.id)){chats.unshift(chat);draftChat=null;}
   chat.messages=Array.isArray(chat.messages)?chat.messages:[];const now=Date.now();
   chat.messages.push({role:'user',content:(selectedVideoImageFile?'تبدیل تصویر به ویدئو: ':'ساخت ویدئو با Manus: ')+prompt+(uploadedAttachments.length?'\n\nتصویر مرجع: '+uploadedAttachments.map(file=>file.filename).join('، '):''),at:now});chat.updatedAt=now;activeId=chat.id;persist();renderAll();
