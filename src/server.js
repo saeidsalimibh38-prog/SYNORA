@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, randomBytes } from "node:crypto";
+import { WEB_APP } from "./worker.js";
 import { createTask, getTaskMessages, sendTaskMessage } from "./providers/manus.js";
 
 const HOST = process.env.HOST || "0.0.0.0";
@@ -17,7 +18,7 @@ function json(res, status, body) {
 
 function authorized(req) {
   const expected = process.env.SYNORA_API_TOKEN || "";
-  const actual = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  const actual = (req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
   if (!expected || !actual) return false;
   const a = Buffer.from(actual);
   const b = Buffer.from(expected);
@@ -43,11 +44,26 @@ async function bodyJson(req) {
   }
 }
 
+function serveApp(res) {
+  const nonce = randomBytes(16).toString("base64");
+  const html = WEB_APP.replace(/<script\\b(?![^>]*\\bnonce=)/gi, `<script nonce="${nonce}"`);
+  const csp = `default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data: https://manuscdn.com https://*.manuscdn.com; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'`;
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": csp
+  });
+  res.end(html);
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
+  if (req.method === "GET" && url.pathname === "/") return serveApp(res);
+
   if (req.method === "GET" && url.pathname === "/health") {
-    return json(res, 200, { ok: true, service: "SYNORA", version: "0.1.0" });
+    return json(res, 200, { ok: true, service: "SYNORA", runtime: "nodejs", version: "0.2.0" });
   }
 
   if (!authorized(req)) return json(res, 401, { ok: false, error: "Unauthorized" });
@@ -72,7 +88,7 @@ const server = createServer(async (req, res) => {
       });
     }
 
-    const match = url.pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
+    const match = url.pathname.match(/^\\/api\\/tasks\\/([^/]+)\\/messages$/);
     if (match && !TASK_ID.test(match[1])) {
       return json(res, 400, { ok: false, error: "Invalid task ID." });
     }
