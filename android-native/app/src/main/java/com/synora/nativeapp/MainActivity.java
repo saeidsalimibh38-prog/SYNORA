@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
-        try { appTypeface = Typeface.createFromAsset(getAssets(), "fonts/MarkaziText.ttf"); } catch (Exception ignored) { appTypeface = Typeface.create("serif", Typeface.NORMAL); }
+        appTypeface = Typeface.create("sans-serif", Typeface.NORMAL);
         showPage("home");
     }
 
