@@ -1938,7 +1938,26 @@ export class IdempotencyStore {
         created_at: Number(existing.created_at) || null,
         completed_at: Number(existing.completed_at) || null,
         response: existing.state === "completed" ? existing.response : null,
-        status: existing.state === "completed" ? (existing.status || 200) : null
+        status: existing.state === "completed" ? (existing.status || 200) : null,
+        last_error: existing.last_error && typeof existing.last_error.code === "string" ? {
+          code: existing.last_error.code.slice(0, 80),
+          status: Number.isInteger(existing.last_error.status) ? existing.last_error.status : null,
+          at: Number(existing.last_error.at) || null
+        } : null
+      });
+    }
+    if (input.action === "note_error") {
+      if (typeof input.fingerprint !== "string" || !input.fingerprint) return json({ ok: false, error: "A request fingerprint is required." }, 400);
+      const errorCode = typeof input.error_code === "string" && /^[A-Z0-9_]{1,80}$/.test(input.error_code) ? input.error_code : "OPERATION_FAILED";
+      const errorStatus = Number.isInteger(input.error_status) && input.error_status >= 400 && input.error_status <= 599 ? input.error_status : null;
+      return this.ctx.storage.transaction(async txn => {
+        const existing = await txn.get(storageKey);
+        if (!existing) return json({ ok: false, error: "Idempotency reservation not found." }, 404);
+        if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "Request fingerprint mismatch." }, 409);
+        if (existing.state === "completed") return json({ ok: true, ignored: true });
+        const now = Date.now();
+        await txn.put(storageKey, { ...existing, last_error: { code: errorCode, status: errorStatus, at: now }, updated_at: now });
+        return json({ ok: true, recorded: true });
       });
     }
     if (input.action === "reserve") {
@@ -1980,10 +1999,30 @@ async function runIdempotent(env, key, fingerprint, operation) {
   if (!reservation.ok) return json(state, reservation.status);
   if (state.replayed) return json(state.response, state.status);
   if (!state.owner) return json({ ok: false, error: state.error || "Request is already in progress." }, 409);
-  const result = await operation();
+  const recordAttemptError = async (errorCode, errorStatus) => {
+    try {
+      await stub.fetch("https://idempotency.internal/note-error", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "note_error", key, fingerprint, error_code: errorCode, error_status: errorStatus })
+      });
+    } catch {}
+  };
+  let result;
+  try {
+    result = await operation();
+  } catch (error) {
+    const errorCode = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "OPERATION_FAILED";
+    const errorStatus = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
+    await recordAttemptError(errorCode, errorStatus);
+    throw error;
+  }
   const responseBody = await result.clone().json().catch(() => ({}));
   const saved = await stub.fetch("https://idempotency.internal/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "complete", key, fingerprint, response: responseBody, status: result.status }) });
-  if (!saved.ok) return json({ ok: false, error: "Operation completed but replay protection could not save its result. Do not retry with a new key." }, 503);
+  if (!saved.ok) {
+    await recordAttemptError("IDEMPOTENCY_COMPLETION_SAVE_FAILED", 503);
+    return json({ ok: false, error: "Operation completed but replay protection could not save its result. Do not retry with a new key." }, 503);
+  }
   return result;
 }
 
