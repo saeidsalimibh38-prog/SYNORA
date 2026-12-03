@@ -1988,32 +1988,119 @@ public class MainActivity extends Activity {
     }
 
     private void addHero(LinearLayout content) {
+        content.setPadding(dp(14), dp(12), dp(14), dp(18));
         LinearLayout hero = vertical();
         hero.setGravity(Gravity.CENTER);
-        hero.setPadding(dp(22), dp(36), dp(22), dp(36));
-        hero.setBackground(shape(Color.rgb(12, 31, 53), Color.rgb(35, 75, 111), 24));
+        hero.setPadding(dp(12), dp(14), dp(12), dp(10));
         ImageView heroLogo = new ImageView(this);
         heroLogo.setImageResource(R.drawable.synora_logo);
         heroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        hero.addView(heroLogo, new LinearLayout.LayoutParams(dp(116), dp(116)));
-        TextView title = text("SYNORA", 28, TEXT, true);
-        title.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-        titleParams.topMargin = dp(14);
-        hero.addView(title, titleParams);
-        TextView subtitle = text("فضای هوشمند گفتگو و خلاقیت", 14, MUTED, false);
+        hero.addView(heroLogo, new LinearLayout.LayoutParams(dp(190), dp(190)));
+        TextView greeting = text("سلام، رفیق! 👋", 29, TEXT, true);
+        greeting.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams greetingParams = new LinearLayout.LayoutParams(-1, -2);
+        greetingParams.topMargin = dp(2);
+        hero.addView(greeting, greetingParams);
+        TextView subtitle = text("من سینورا هستم، دستیار هوش مصنوعی شما\nاز چه کمکی بربیایم؟", 16, MUTED, false);
         subtitle.setGravity(Gravity.CENTER);
+        subtitle.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
-        subParams.topMargin = dp(7);
+        subParams.topMargin = dp(8);
         hero.addView(subtitle, subParams);
-        Button startChat = button("شروع گفت‌وگوی جدید  ➤", true);
-        LinearLayout.LayoutParams chatParams = new LinearLayout.LayoutParams(-1, dp(58));
-        chatParams.topMargin = dp(28);
-        hero.addView(startChat, chatParams);
-        startChat.setOnClickListener(v -> startNewChat());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(54);
-        content.addView(hero, params);
+        LinearLayout.LayoutParams heroParams = new LinearLayout.LayoutParams(-1, -2);
+        heroParams.bottomMargin = dp(20);
+        content.addView(hero, heroParams);
+
+        LinearLayout tools = horizontal();
+        tools.setGravity(Gravity.CENTER);
+        tools.setPadding(dp(7), dp(12), dp(7), dp(12));
+        tools.setBackground(shape(Color.rgb(13, 23, 58), Color.rgb(69, 58, 155), 22));
+        String[][] actions = {
+            {"▶", "ساخت ویدیو", "video"},
+            {"▧", "ساخت تصویر", "media"},
+            {"✎", "ویرایش تصویر", "gallery"},
+            {"▦", "ابزارها", "tools"}
+        };
+        for (String[] action : actions) {
+            LinearLayout tile = vertical();
+            tile.setGravity(Gravity.CENTER);
+            tile.setPadding(dp(3), dp(10), dp(3), dp(10));
+            tile.setBackground(shape(Color.rgb(23, 29, 78), Color.rgb(43, 55, 119), 17));
+            TextView icon = text(action[0], 24, action[2].equals("video") ? Color.rgb(165, 92, 255) : CYAN, true);
+            icon.setGravity(Gravity.CENTER);
+            tile.addView(icon);
+            TextView label = text(action[1], 10, TEXT, true);
+            label.setGravity(Gravity.CENTER);
+            tile.addView(label);
+            tile.setOnClickListener(v -> showPage(action[2]));
+            LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(88), 1);
+            tileParams.setMargins(dp(3), 0, dp(3), 0);
+            tools.addView(tile, tileParams);
+        }
+        LinearLayout.LayoutParams toolsParams = new LinearLayout.LayoutParams(-1, -2);
+        toolsParams.bottomMargin = dp(22);
+        content.addView(tools, toolsParams);
+
+        LinearLayout composer = horizontal();
+        composer.setPadding(dp(9), dp(8), dp(9), dp(8));
+        composer.setBackground(shape(Color.rgb(15, 20, 59), Color.rgb(91, 62, 190), 24));
+        composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        Button attach = button("⌁", false);
+        attach.setTextSize(24);
+        attach.setMinWidth(0); attach.setMinimumWidth(0);
+        composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
+        EditText quickInput = new EditText(this);
+        quickInput.setSingleLine(true);
+        quickInput.setTextColor(TEXT);
+        quickInput.setHintTextColor(MUTED);
+        quickInput.setHint("پیام خود را اینجا بنویسید...");
+        quickInput.setTextSize(14);
+        quickInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        quickInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        quickInput.setBackgroundColor(Color.TRANSPARENT);
+        quickInput.setPadding(dp(9), 0, dp(9), 0);
+        composer.addView(quickInput, new LinearLayout.LayoutParams(0, dp(46), 1));
+        Button send = button("➤", true);
+        send.setTextSize(20);
+        send.setMinWidth(0); send.setMinimumWidth(0);
+        send.setBackground(shape(Color.rgb(112, 49, 239), 0, 25));
+        composer.addView(send, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        attach.setOnClickListener(v -> showPage("chat"));
+        send.setOnClickListener(v -> {
+            String message = quickInput.getText().toString().trim();
+            if (message.isEmpty()) { showPage("chat"); return; }
+            startNewChat();
+            mainHandler.postDelayed(() -> {
+                if (activeChatInput != null) {
+                    activeChatInput.setText(message);
+                    if (activeChatSend != null) activeChatSend.performClick();
+                }
+            }, 350);
+        });
+        LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
+        composerParams.bottomMargin = dp(12);
+        content.addView(composer, composerParams);
+
+        LinearLayout modelRow = horizontal();
+        modelRow.setGravity(Gravity.CENTER);
+        modelRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+        modelRow.setBackground(shape(Color.rgb(17, 22, 61), Color.rgb(49, 53, 121), 28));
+        Button settings = button("⚙", false);
+        settings.setMinWidth(0); settings.setMinimumWidth(0);
+        modelRow.addView(settings, new LinearLayout.LayoutParams(dp(46), dp(44)));
+        settings.setOnClickListener(v -> showPage("settings"));
+        Button model = button("مدل هوش مصنوعی  ▾", false);
+        model.setTextSize(12);
+        modelRow.addView(model, new LinearLayout.LayoutParams(0, dp(44), 1));
+        model.setOnClickListener(v -> {
+            showPage("chat");
+            mainHandler.postDelayed(() -> { if (activeChatSend != null) loadProviders(button("انتخاب مدل", false)); }, 250);
+        });
+        Button history = button("◷", false);
+        history.setMinWidth(0); history.setMinimumWidth(0);
+        modelRow.addView(history, new LinearLayout.LayoutParams(dp(46), dp(44)));
+        history.setOnClickListener(v -> showPage("history"));
+        content.addView(modelRow);
     }
 
     private void addSectionTitle(LinearLayout content, String title, String subtitle) {
@@ -2075,22 +2162,21 @@ public class MainActivity extends Activity {
 
     private View buildNavigation(String active) {
         LinearLayout nav = horizontal();
-        nav.setPadding(dp(5), dp(7), dp(5), dp(7));
-        nav.setBackgroundColor(Color.rgb(10, 21, 38));
+        nav.setPadding(dp(5), dp(8), dp(5), dp(8));
+        nav.setBackground(shape(Color.rgb(5, 12, 31), Color.rgb(23, 34, 79), 24));
         String[][] items = {
             {"home", "⌂", "خانه"},
-            {"chat", "◉", "گفتگو"},
-            {"media", "▧", "تصویر"},
-            {"gallery", "▣", "گالری"},
-            {"video", "▶", "ویدیو"},
+            {"gallery", "▧", "گالری"},
+            {"history", "◷", "تاریخچه"},
+            {"video", "▥", "پایش"},
             {"settings", "⚙", "تنظیمات"}
         };
         for (String[] item : items) {
             LinearLayout cell = vertical();
             cell.setGravity(Gravity.CENTER);
-            TextView icon = text(item[1], 17, active.equals(item[0]) ? CYAN : MUTED, true);
+            TextView icon = text(item[1], 23, active.equals(item[0]) ? Color.rgb(167, 83, 255) : MUTED, true);
             icon.setGravity(Gravity.CENTER);
-            TextView label = text(item[2], 9, active.equals(item[0]) ? CYAN : MUTED, active.equals(item[0]));
+            TextView label = text(item[2], 10, active.equals(item[0]) ? Color.rgb(190, 130, 255) : MUTED, active.equals(item[0]));
             label.setGravity(Gravity.CENTER);
             cell.addView(icon);
             cell.addView(label);
