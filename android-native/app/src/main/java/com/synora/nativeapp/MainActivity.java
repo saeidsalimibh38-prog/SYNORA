@@ -716,6 +716,7 @@ public class MainActivity extends Activity {
         });
     }
 
+    // Resume only unfinished video-studio tasks; ordinary Manus chats are intentionally excluded.
     private JSONObject findPendingVideoChat() {
         for (int i = historyChats.length() - 1; i >= 0; i--) {
             JSONObject chat = historyChats.optJSONObject(i);
