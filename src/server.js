@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 import { WEB_APP } from "./worker.js";
 import { createTask, getTaskMessages, sendTaskMessage } from "./providers/manus.js";
+import { providerStatus, createPortableTask, continuePortableTask, listPortableMessages } from "./providers/portable.js";
 
 const HOST = process.env.HOST || "0.0.0.0";
 const PORT = Number(process.env.PORT || 3000);
@@ -69,23 +70,84 @@ const server = createServer(async (req, res) => {
   if (!authorized(req)) return json(res, 401, { ok: false, error: "Unauthorized" });
 
   try {
+    if (req.method === "GET" && url.pathname === "/api/verify") {
+      return json(res, 200, { ok: true, service: "SYNORA", authenticated: true, runtime: "nodejs" });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/providers") {
+      return json(res, 200, {
+        ok: true,
+        providers: providerStatus(),
+        storage: { configured: Boolean(process.env.DATABASE_URL) }
+      });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/tasks/continue") {
+      const input = await bodyJson(req);
+      if (typeof input.task_id !== "string" || !/^[A-Za-z0-9]{22}$/.test(input.task_id)) {
+        return json(res, 400, { ok: false, error: "Invalid task ID." });
+      }
+      if (typeof input.message !== "string" || !input.message.trim()) {
+        return json(res, 400, { ok: false, error: "A non-empty message is required." });
+      }
+      if (input.message.length > 30000) return json(res, 400, { ok: false, error: "Message is too long." });
+      if (input.task_id.startsWith("G") || input.task_id.startsWith("O")) {
+        const result = await continuePortableTask(input.task_id, input.message.trim());
+        return json(res, 200, { ok: true, provider: input.task_id.startsWith("G") ? "gemini" : "openrouter", ...result });
+      }
+      const result = await sendTaskMessage(input.task_id, input.message.trim());
+      return json(res, 200, { ok: true, provider: "manus", task_id: result.task_id, status: result.status });
+    }
+
+    const resultMatch = url.pathname.match(/^\\/api\\/tasks\\/([^/]+)\\/result$/);
+    if (req.method === "GET" && resultMatch && /^[A-Za-z0-9]{22}$/.test(resultMatch[1])) {
+      const taskId = resultMatch[1];
+      const result = taskId.startsWith("G") || taskId.startsWith("O")
+        ? await listPortableMessages(taskId)
+        : await getTaskMessages(taskId, { order: "desc", limit: 50 });
+      const messages = Array.isArray(result.messages) ? result.messages : [];
+      const final = messages.find(item => item?.assistant_message?.delivery_kind === "final" || item?.assistant_message?.content?.text);
+      const answer = typeof final?.assistant_message?.content?.text === "string" ? final.assistant_message.content.text : null;
+      return json(res, 200, { ok: true, answer, cached: Boolean(answer), messages_checked: messages.length });
+    }
+
+    const messageMatch = url.pathname.match(/^\\/api\\/tasks\\/([^/]+)\\/messages$/);
+    if (req.method === "GET" && messageMatch && /^[A-Za-z0-9]{22}$/.test(messageMatch[1])) {
+      const taskId = messageMatch[1];
+      const result = taskId.startsWith("G") || taskId.startsWith("O")
+        ? await listPortableMessages(taskId)
+        : await getTaskMessages(taskId, {
+            order: url.searchParams.get("order") === "asc" ? "asc" : "desc",
+            limit: url.searchParams.get("limit") || 50,
+            cursor: url.searchParams.get("cursor") || undefined
+          });
+      return json(res, 200, result);
+    }
     if (req.method === "POST" && url.pathname === "/api/tasks") {
       const input = await bodyJson(req);
       if (typeof input.message !== "string" || !input.message.trim()) {
         return json(res, 400, { ok: false, error: "A non-empty message is required." });
       }
+      if (input.message.length > 30000) return json(res, 400, { ok: false, error: "Message is too long." });
+      const providerId = typeof input.provider_id === "string" ? input.provider_id : "manus";
+      if (input.attachments && (!Array.isArray(input.attachments) || input.attachments.length)) {
+        return json(res, 415, { ok: false, error: "File attachments are not yet enabled on the independent runtime." });
+      }
+      if (providerId === "gemini" || providerId === "openrouter") {
+        const result = await createPortableTask(providerId, {
+          message: input.message.trim(),
+          title: typeof input.title === "string" ? input.title.trim().slice(0, 200) : undefined,
+          modelId: typeof input.model_id === "string" ? input.model_id : null
+        });
+        return json(res, 201, { ok: true, provider: providerId, task_id: result.task_id, task_title: result.task_title, model: result.model });
+      }
+      if (providerId !== "manus") return json(res, 400, { ok: false, error: "The selected AI provider is not available." });
       const result = await createTask({
         message: input.message.trim(),
         title: typeof input.title === "string" ? input.title.trim().slice(0, 200) : undefined,
         projectId: typeof input.project_id === "string" ? input.project_id : undefined
       });
-      return json(res, 201, {
-        ok: true,
-        provider: "manus",
-        task_id: result.task_id,
-        task_title: result.task_title,
-        task_url: result.task_url
-      });
+      return json(res, 201, { ok: true, provider: "manus", task_id: result.task_id, task_title: result.task_title, task_url: result.task_url });
     }
 
     const match = url.pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
