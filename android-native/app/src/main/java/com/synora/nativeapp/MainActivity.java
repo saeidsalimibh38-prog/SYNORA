@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        selectedProviderId = getSharedPreferences("synora_native", MODE_PRIVATE).getString("provider_id", "manus");
+        selectedModelId = getSharedPreferences("synora_native", MODE_PRIVATE).getString("model_id", null);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -119,6 +121,7 @@ public class MainActivity extends Activity {
     }
 
     private void showPage(String page) {
+        if ("tools".equals(page)) { startActivity(new Intent(this, NativeManagementActivity.class)); return; }
         currentPage = page;
         root = vertical();
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
