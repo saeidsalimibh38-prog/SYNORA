@@ -65,7 +65,29 @@ public final class NativeManagementActivity extends Activity {
         setContentView(root);
     }
     private void addInfo(String s){TextView t=label(s,13,MUTED,false);t.setPadding(dp(15),dp(13),dp(15),dp(13));GradientDrawable d=new GradientDrawable();d.setColor(PANEL);d.setCornerRadius(dp(15));d.setStroke(dp(1),LINE);t.setBackground(d);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);body.addView(t,p);}
-    private void addButton(String s,Runnable action){Button b=btn(s,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.bottomMargin=dp(8);body.addView(b,p);b.setOnClickListener(v->action.run());}
+    private void addButton(String s,Runnable action){
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(dp(14),dp(11),dp(14),dp(11));
+        GradientDrawable bg=new GradientDrawable();bg.setColor(PANEL);bg.setCornerRadius(dp(17));bg.setStroke(dp(1),LINE);card.setBackground(bg);card.setClickable(true);card.setFocusable(true);
+        TextView icon=label("✦",20,CYAN,true);icon.setGravity(Gravity.CENTER);GradientDrawable ib=new GradientDrawable();ib.setColor(0xff102b46);ib.setCornerRadius(dp(13));icon.setBackground(ib);card.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout copy=column();copy.setGravity(Gravity.CENTER_VERTICAL);TextView title=label(s,14,TEXT,true);title.setPadding(dp(12),0,dp(8),dp(3));copy.addView(title);
+        TextView sub=label(managementHint(s),11,MUTED,false);sub.setPadding(dp(12),0,dp(8),0);copy.addView(sub);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);card.addView(copy,cp);
+        TextView arrow=label("‹",24,CYAN,true);arrow.setGravity(Gravity.CENTER);card.addView(arrow,new LinearLayout.LayoutParams(dp(24),dp(42)));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);body.addView(card,p);card.setOnClickListener(v->action.run());
+    }
+    private String managementHint(String s){
+        if(s.contains("ارائه‌دهنده"))return "انتخاب سرویس و مدل برای گفتگوهای جدید";
+        if(s.contains("ChatGPT"))return "مشاهده و مدیریت درخواست‌های ورودی";
+        if(s.contains("پایش"))return "آمار سرویس، مصرف و وضعیت اجرا";
+        if(s.contains("عیب‌یابی"))return "بررسی اتصال و گزارش خطاها";
+        if(s.contains("انتشار"))return "نسخه‌ها و سوابق انتشار SYNORA";
+        if(s.contains("APK"))return "ساخت، پیگیری و دریافت نسخه اندروید";
+        if(s.contains("سطل"))return "بازیابی یا حذف گفتگوهای منتقل‌شده";
+        if(s.contains("پشتیبان"))return "ذخیره یا بازیابی نسخه پشتیبان گفتگوها";
+        if(s.contains("ضدتکرار"))return "بررسی نتیجهٔ درخواست قبلی";
+        if(s.contains("توکن"))return "اعتبارسنجی اتصال امن اپلیکیشن";
+        if(s.contains("Worker"))return "بررسی پاسخ‌گویی سرویس اصلی";
+        return "باز کردن ابزار مدیریتی";
+    }
     private void addAction(String title,String route,boolean auth){addButton(title,()->load(route));}
     private String token()throws Exception{String t=SecureTokenStore.read(this);if(t==null||t.isEmpty())throw new Exception("ابتدا توکن SYNORA را در تنظیمات اپ ذخیره کن.");return t;}
     private JSONObject request(String route,String method,JSONObject payload)throws Exception{return requestRaw(route,method,payload==null?null:payload.toString().getBytes(StandardCharsets.UTF_8),"application/json; charset=utf-8",null);}
@@ -84,7 +106,47 @@ public final class NativeManagementActivity extends Activity {
         if("/api/bridge-inbox".equals(route)){showBridge();return;}
         io.execute(()->{try{JSONObject d=request(route,"GET",null);runOnUiThread(()->showJson(route,d));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
     }
-    private void showJson(String title,JSONObject data){String s;try{s=data.toString(2);}catch(Exception e){s=data.toString();}new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("بستن",null).show();}
+    private String prettyTitle(String key){
+        switch(key){
+            case "ok":return "وضعیت";case "source":return "منبع اطلاعات";case "releases":return "سوابق انتشار";case "date":return "تاریخ";case "time":return "ساعت";case "title":return "عنوان";case "summary":return "توضیحات";case "commit":return "شناسه Commit";case "version_id":return "شناسه نسخه";case "version_tag":return "برچسب نسخه";case "timestamp":return "زمان ثبت";case "status":return "وضعیت";case "message":return "پیام";case "error":return "خطا";case "count":return "تعداد";case "total":return "مجموع";case "active":return "فعال";case "available":return "در دسترس";case "provider":return "ارائه‌دهنده";case "model":return "مدل";case "updatedAt":return "آخرین به‌روزرسانی";case "createdAt":return "زمان ایجاد";default:return key.replace('_',' ');
+        }
+    }
+    private void dataRow(LinearLayout parent,String key,String value){
+        LinearLayout row=column();row.setPadding(dp(12),dp(9),dp(12),dp(9));GradientDrawable shape=new GradientDrawable();shape.setColor(0xff0b192b);shape.setCornerRadius(dp(12));row.setBackground(shape);
+        TextView k=label(prettyTitle(key),11,MUTED,true);TextView v=label(value,13,TEXT,false);v.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);row.addView(k);row.addView(v);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(7);parent.addView(row,p);
+    }
+    private void renderObject(LinearLayout parent,JSONObject obj,int depth){
+        if(obj==null||depth>3)return;
+        java.util.Iterator<String> it=obj.keys();
+        while(it.hasNext()){
+            String key=it.next();Object value=obj.opt(key);
+            if(value==null||value==JSONObject.NULL)continue;
+            if(value instanceof JSONObject){
+                TextView section=label(prettyTitle(key),14,CYAN,true);section.setPadding(dp(4),dp(12),dp(4),dp(7));parent.addView(section);
+                LinearLayout nested=column();nested.setPadding(dp(10),dp(8),dp(10),dp(8));GradientDrawable ng=new GradientDrawable();ng.setColor(PANEL);ng.setCornerRadius(dp(15));ng.setStroke(dp(1),LINE);nested.setBackground(ng);parent.addView(nested);renderObject(nested,(JSONObject)value,depth+1);
+            }else if(value instanceof JSONArray){
+                JSONArray arr=(JSONArray)value;TextView section=label(prettyTitle(key)+" · "+arr.length(),14,CYAN,true);section.setPadding(dp(4),dp(12),dp(4),dp(7));parent.addView(section);
+                for(int i=0;i<arr.length();i++){
+                    Object item=arr.opt(i);LinearLayout itemCard=column();itemCard.setPadding(dp(12),dp(10),dp(12),dp(10));GradientDrawable cg=new GradientDrawable();cg.setColor(PANEL);cg.setCornerRadius(dp(15));cg.setStroke(dp(1),LINE);itemCard.setBackground(cg);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);ip.bottomMargin=dp(9);parent.addView(itemCard,ip);
+                    if(item instanceof JSONObject)renderObject(itemCard,(JSONObject)item,depth+1);else dataRow(itemCard,"مورد",String.valueOf(item));
+                }
+            }else{
+                String text=String.valueOf(value);
+                if("ok".equals(key))text="true".equalsIgnoreCase(text)?"موفق":"ناموفق";
+                if("commit".equals(key)&&"null".equals(text))text="ثبت نشده";
+                dataRow(parent,key,text);
+            }
+        }
+    }
+    private void showJson(String title,JSONObject data){
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);LinearLayout content=column();content.setPadding(dp(16),dp(12),dp(16),dp(18));scroll.addView(content);
+        TextView intro=label("گزارش مدیریتی SYNORA",12,MUTED,false);intro.setPadding(dp(4),dp(4),dp(4),dp(10));content.addView(intro);
+        LinearLayout top=column();top.setPadding(dp(14),dp(12),dp(14),dp(12));GradientDrawable tg=new GradientDrawable();tg.setColor(0xff102b46);tg.setCornerRadius(dp(16));tg.setStroke(dp(1),0xff245779);top.setBackground(tg);
+        TextView heading=label(title,17,TEXT,true);top.addView(heading);TextView status=label(data.optBoolean("ok",true)?"● اطلاعات دریافت شد":"● نیازمند بررسی",12,data.optBoolean("ok",true)?CYAN:0xffffb36b,false);top.addView(status);content.addView(top);
+        renderObject(content,data,0);
+        new AlertDialog.Builder(this).setView(scroll).setPositiveButton("بستن",null).show();
+    }
     private void showIdempotencyDialog(){
         EditText key=new EditText(this);key.setSingleLine(true);key.setHint("کلید درخواست ذخیره‌شده");
         new AlertDialog.Builder(this).setTitle("بررسی درخواست قبلی").setMessage("کلید ضدتکرار همان درخواست قبلی را وارد کن؛ این عملیات درخواست تازه‌ای به ارائه‌دهنده نمی‌فرستد.").setView(key)
