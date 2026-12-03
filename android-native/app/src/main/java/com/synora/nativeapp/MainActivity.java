@@ -737,9 +737,11 @@ public class MainActivity extends Activity {
                 String prefix = "توضیح ویدیو: ";
                 int at = userPrompt.lastIndexOf(prefix);
                 if (at >= 0) userPrompt = userPrompt.substring(at + prefix.length()).trim();
-                return new JSONObject(chat.toString()) {{
-                    try { put("_resume_prompt", userPrompt); } catch (Exception ignored) { }
-                }};
+                try {
+                    JSONObject resumable = new JSONObject(chat.toString());
+                    resumable.put("_resume_prompt", userPrompt);
+                    return resumable;
+                } catch (Exception ignored) { }
             }
         }
         return null;
