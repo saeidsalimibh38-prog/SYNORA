@@ -2009,6 +2009,11 @@ public class MainActivity extends Activity {
     }
 
     private void addHero(LinearLayout content) {
+        activeChat = null;
+        activeChatId = null;
+        pendingMessage = null;
+        pendingIdempotencyKey = null;
+        pendingTaskId = null;
         content.setPadding(dp(14), dp(12), dp(14), dp(18));
         LinearLayout hero = vertical();
         hero.setGravity(Gravity.CENTER);
@@ -2029,7 +2034,7 @@ public class MainActivity extends Activity {
         subParams.topMargin = dp(8);
         hero.addView(subtitle, subParams);
         LinearLayout.LayoutParams heroParams = new LinearLayout.LayoutParams(-1, -2);
-        heroParams.bottomMargin = dp(20);
+        heroParams.bottomMargin = dp(16);
         content.addView(hero, heroParams);
 
         LinearLayout tools = horizontal();
@@ -2059,48 +2064,15 @@ public class MainActivity extends Activity {
             tools.addView(tile, tileParams);
         }
         LinearLayout.LayoutParams toolsParams = new LinearLayout.LayoutParams(-1, -2);
-        toolsParams.bottomMargin = dp(22);
+        toolsParams.bottomMargin = dp(12);
         content.addView(tools, toolsParams);
 
-        LinearLayout composer = horizontal();
-        composer.setPadding(dp(9), dp(8), dp(9), dp(8));
-        composer.setBackground(shape(Color.rgb(15, 20, 59), Color.rgb(91, 62, 190), 24));
-        composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        Button attach = button("⌁", false);
-        attach.setTextSize(24);
-        attach.setMinWidth(0); attach.setMinimumWidth(0);
-        composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
-        EditText quickInput = new EditText(this);
-        quickInput.setSingleLine(true);
-        quickInput.setTextColor(TEXT);
-        quickInput.setHintTextColor(MUTED);
-        quickInput.setHint("پیام خود را اینجا بنویسید...");
-        quickInput.setTextSize(14);
-        quickInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
-        quickInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
-        quickInput.setBackgroundColor(Color.TRANSPARENT);
-        quickInput.setPadding(dp(9), 0, dp(9), 0);
-        composer.addView(quickInput, new LinearLayout.LayoutParams(0, dp(46), 1));
-        Button send = button("➤", true);
-        send.setTextSize(20);
-        send.setMinWidth(0); send.setMinimumWidth(0);
-        send.setBackground(shape(Color.rgb(112, 49, 239), 0, 25));
-        composer.addView(send, new LinearLayout.LayoutParams(dp(46), dp(46)));
-        attach.setOnClickListener(v -> showPage("chat"));
-        send.setOnClickListener(v -> {
-            String message = quickInput.getText().toString().trim();
-            if (message.isEmpty()) { showPage("chat"); return; }
-            startNewChat();
-            mainHandler.postDelayed(() -> {
-                if (activeChatInput != null) {
-                    activeChatInput.setText(message);
-                    if (activeChatSend != null) activeChatSend.performClick();
-                }
-            }, 350);
-        });
-        LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
-        composerParams.bottomMargin = dp(12);
-        content.addView(composer, composerParams);
+        LinearLayout messages = vertical();
+        messages.setPadding(0, dp(6), 0, dp(8));
+        content.addView(messages, new LinearLayout.LayoutParams(-1, -2));
+        activeMessageList = messages;
+        activeWelcome = hero;
+        activeSuggestions = tools;
 
         LinearLayout modelRow = horizontal();
         modelRow.setGravity(Gravity.CENTER);
@@ -2113,15 +2085,71 @@ public class MainActivity extends Activity {
         Button model = button("مدل هوش مصنوعی  ▾", false);
         model.setTextSize(12);
         modelRow.addView(model, new LinearLayout.LayoutParams(0, dp(44), 1));
-        model.setOnClickListener(v -> {
-            showPage("chat");
-            mainHandler.postDelayed(() -> { if (activeChatSend != null) loadProviders(button("انتخاب مدل", false)); }, 250);
-        });
+        model.setOnClickListener(v -> loadProviders(model));
         Button history = button("◷", false);
         history.setMinWidth(0); history.setMinimumWidth(0);
         modelRow.addView(history, new LinearLayout.LayoutParams(dp(46), dp(44)));
         history.setOnClickListener(v -> showPage("history"));
         content.addView(modelRow);
+
+        LinearLayout composer = horizontal();
+        composer.setPadding(dp(9), dp(8), dp(9), dp(8));
+        composer.setBackground(shape(Color.rgb(15, 20, 59), Color.rgb(91, 62, 190), 24));
+        composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        Button attach = button("⌁", false);
+        attach.setTextSize(24);
+        attach.setMinWidth(0);
+        attach.setMinimumWidth(0);
+        composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
+        EditText quickInput = new EditText(this);
+        quickInput.setSingleLine(true);
+        quickInput.setTextColor(TEXT);
+        quickInput.setHintTextColor(MUTED);
+        quickInput.setHint("پیام خود را اینجا بنویسید...");
+        quickInput.setTextSize(14);
+        quickInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        quickInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        quickInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        quickInput.setBackgroundColor(Color.TRANSPARENT);
+        quickInput.setPadding(dp(9), 0, dp(9), 0);
+        composer.addView(quickInput, new LinearLayout.LayoutParams(0, dp(46), 1));
+        Button send = button("➤", true);
+        send.setTextSize(20);
+        send.setMinWidth(0);
+        send.setMinimumWidth(0);
+        send.setBackground(shape(Color.rgb(112, 49, 239), 0, 25));
+        composer.addView(send, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        activeChatInput = quickInput;
+        activeChatSend = send;
+        chatComposer = composer;
+        attach.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.setType("*/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pick, PICK_CHAT_FILE_REQUEST);
+        });
+        quickInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                send.performClick();
+                return true;
+            }
+            return false;
+        });
+        send.setOnClickListener(v -> {
+            String message = quickInput.getText().toString().trim();
+            if (message.isEmpty()) {
+                Toast.makeText(this, "اول پیامت را بنویس.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            quickInput.setText("");
+            beginChatMessage(message, send);
+        });
+        send.setEnabled(historyLoaded);
+        loadHistory(false, () -> {
+            send.setEnabled(true);
+            renderActiveChat();
+        });
+        renderActiveChat();
     }
 
     private void addSectionTitle(LinearLayout content, String title, String subtitle) {
