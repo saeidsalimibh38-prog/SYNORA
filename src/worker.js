@@ -2769,7 +2769,7 @@ async function handle(request, env) {
     if (bodyResult.error) return json({ ok: false, error: bodyResult.status === 413 ? "حجم هر فایل نباید بیشتر از ۲۰ مگابایت باشد." : "خواندن فایل ناموفق بود." }, bodyResult.status);
     const bytes = bodyResult.bytes;
     if (!bytes.byteLength) return json({ ok: false, error: "فایل خالی است." }, 400);
-    const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && [0x03, 0x05, 0x07].includes(bytes[2]) && [0x04, 0x06, 0x08].includes(bytes[3]);
+    const isZip = bytes.length >= 22 && bytes[0] === 0x50 && bytes[1] === 0x4b && [0x03, 0x05, 0x07].includes(bytes[2]) && [0x04, 0x06, 0x08].includes(bytes[3]);
     const isPdf = bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
     const imageMime = detectManusImage(bytes);
     const expectedImageMime = ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" })[extension];
@@ -2796,7 +2796,7 @@ async function handle(request, env) {
         const created = await manusRequest(env, "/v2/file.upload", { method: "POST", body: JSON.stringify({ filename }) });
         if (!created?.file || typeof created.file.id !== "string" || typeof created.upload_url !== "string") return json({ ok: false, error: "پاسخ سرویس بارگذاری Manus معتبر نیست." }, 502);
         let uploadUrl; try { uploadUrl = new URL(created.upload_url); } catch { uploadUrl = null; }
-        if (!uploadUrl || uploadUrl.protocol !== "https:") return json({ ok: false, error: "نشانی بارگذاری Manus معتبر نیست." }, 502);
+        if (!uploadUrl || uploadUrl.protocol !== "https:" || uploadUrl.username || uploadUrl.password || (uploadUrl.port && uploadUrl.port !== "443")) return json({ ok: false, error: "نشانی بارگذاری Manus معتبر نیست." }, 502);
         const uploaded = await fetch(uploadUrl.toString(), { method: "PUT", body: bytes, signal: AbortSignal.timeout(60000) });
         if (!uploaded.ok) { const error = new Error("بارگذاری فایل در Manus ناموفق بود (HTTP " + uploaded.status + ")."); error.status = 502; error.monitoringStage = "manus_file_upload"; error.monitoringCode = "MANUS_FILE_UPLOAD_FAILED"; error.retryable = uploaded.status >= 500; throw error; }
         return json({ ok: true, file: { file_id: created.file.id, filename, size: bytes.byteLength, mime_type: mimeType, provider_id: providerId } }, 201);
