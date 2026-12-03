@@ -1461,7 +1461,7 @@ WEB_APP = WEB_APP.replace("</body></html>", `
    const media=entry.message.media,card=document.createElement('div');card.style.cssText='border:1px solid var(--border);border-radius:14px;padding:10px;min-width:0;background:var(--panel);display:flex;flex-direction:column;gap:8px';
    const player=document.createElement('div');player.style.cssText='min-height:80px';card.append(player);
    const caption=document.createElement('div');caption.style.cssText='font-size:12px;overflow-wrap:anywhere;color:var(--muted);line-height:1.7';caption.textContent=(media.prompt||entry.message.content||'ویدئوی تولیدشده').slice(0,180);
-   const provider=document.createElement('small');provider.style.color='var(--muted)';provider.textContent=media.id?'ذخیره‌شده در SYNORA':'پیوست ویدئویی Manus';
+   const provider=document.createElement('small');provider.style.color='var(--muted)';provider.textContent=media.id?'ویدئوی ثبت‌شده در تاریخچه SYNORA':'پیوست ویدئویی Manus';
    const open=document.createElement('button');open.type='button';open.className='secondary';open.style.cssText='width:100%;padding:9px;font-size:12px;margin-top:auto';open.textContent='رفتن به گفتگو';open.addEventListener('click',()=>{activeId=entry.chat.id;try{localStorage.setItem(ACTIVE_CHAT_KEY,activeId);localStorage.removeItem(ACTIVE_DRAFT_KEY)}catch{}closeVideoGallery();renderAll();setActive('chat');});
    card.append(caption,provider,open);host.append(card);
    await attachVideoToMessage(player,media.id||'',media.url||'',media.filename||'SYNORA-video.mp4');
