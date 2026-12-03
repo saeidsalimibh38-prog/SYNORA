@@ -2,6 +2,8 @@ package com.synora.nativeapp;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -35,11 +37,12 @@ public final class NativeManagementActivity extends Activity {
     private String backupText;
     private JSONArray trash=new JSONArray(), chats=new JSONArray();
     private long historyVersion=-1L;
+    private Typeface appTypeface;
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);showHome();}
+    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);try{appTypeface=Typeface.createFromAsset(getAssets(),"fonts/MarkaziText.ttf");}catch(Exception ignored){appTypeface=Typeface.create("serif",Typeface.NORMAL);}showHome();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
-    private TextView label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);t.setPadding(dp(5),dp(5),dp(5),dp(5));if(bold)t.setTypeface(null,1);return t;}
-    private Button btn(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(primary?BG:TEXT);b.setBackgroundColor(primary?CYAN:PANEL);return b;}
+    private TextView label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);t.setPadding(dp(5),dp(5),dp(5),dp(5));t.setTypeface(appTypeface!=null?appTypeface:Typeface.create("serif",Typeface.NORMAL),bold?Typeface.BOLD:Typeface.NORMAL);return t;}
+    private Button btn(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(14);b.setTextColor(primary?BG:TEXT);GradientDrawable d=new GradientDrawable();d.setColor(primary?CYAN:0xff132943);d.setCornerRadius(dp(15));if(!primary)d.setStroke(dp(1),LINE);b.setBackground(d);return b;}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     private void showHome(){
         LinearLayout root=column();root.setBackgroundColor(BG);
@@ -60,7 +63,7 @@ public final class NativeManagementActivity extends Activity {
         addButton("بازگشت به SYNORA",()->finish());
         setContentView(root);
     }
-    private void addInfo(String s){TextView t=label(s,12,MUTED,false);t.setBackgroundColor(PANEL);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);body.addView(t,p);}
+    private void addInfo(String s){TextView t=label(s,13,MUTED,false);t.setPadding(dp(15),dp(13),dp(15),dp(13));GradientDrawable d=new GradientDrawable();d.setColor(PANEL);d.setCornerRadius(dp(15));d.setStroke(dp(1),LINE);t.setBackground(d);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);body.addView(t,p);}
     private void addButton(String s,Runnable action){Button b=btn(s,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.bottomMargin=dp(8);body.addView(b,p);b.setOnClickListener(v->action.run());}
     private void addAction(String title,String route,boolean auth){addButton(title,()->load(route));}
     private String token()throws Exception{String t=SecureTokenStore.read(this);if(t==null||t.isEmpty())throw new Exception("ابتدا توکن SYNORA را در تنظیمات اپ ذخیره کن.");return t;}
