@@ -245,40 +245,52 @@ public class MainActivity extends Activity {
         welcomeParams.bottomMargin = dp(16);
         content.addView(welcome, welcomeParams);
 
-        addPromptChip(content, "✦  یک موضوع را برایم توضیح بده");
-        addPromptChip(content, "✎  در نوشتن و ویرایش متن کمکم کن");
-        addPromptChip(content, "▧  ایده‌ای برای ساخت تصویر دارم");
+        LinearLayout suggestions = vertical();
+        addPromptChip(suggestions, "✦  یک موضوع را برایم توضیح بده");
+        addPromptChip(suggestions, "✎  در نوشتن و ویرایش متن کمکم کن");
+        addPromptChip(suggestions, "▧  ایده‌ای برای ساخت تصویر دارم");
+        content.addView(suggestions);
 
         LinearLayout messageList = vertical();
         messageList.setPadding(0, dp(8), 0, dp(8));
         content.addView(messageList, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout composer = vertical();
-        composer.setPadding(dp(12), dp(10), dp(12), dp(10));
-        composer.setBackground(shape(PANEL, LINE, 18));
+        LinearLayout composer = horizontal();
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(dp(8), dp(7), dp(8), dp(7));
+        composer.setBackground(shape(PANEL, LINE, 26));
+        composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+
+        Button attach = button("+", false);
+        attach.setTextSize(22);
+        attach.setPadding(0, 0, 0, dp(3));
+        attach.setMinWidth(0);
+        attach.setMinimumWidth(0);
+        attach.setBackground(shape(PANEL_ALT, LINE, 22));
+        composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
         EditText input = new EditText(this);
         input.setTextColor(TEXT);
         input.setHintTextColor(MUTED);
-        input.setHint("پیامت را برای SYNORA بنویس...");
+        input.setHint("پیامت را بنویس...");
         input.setTextSize(14);
-        input.setMinLines(2);
-        input.setMaxLines(5);
-        input.setGravity(Gravity.TOP | Gravity.RIGHT);
+        input.setMinLines(1);
+        input.setMaxLines(4);
+        input.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
         input.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setBackgroundColor(Color.TRANSPARENT);
-        composer.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        input.setPadding(dp(10), dp(6), dp(10), dp(6));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, -2, 1);
+        composer.addView(input, inputParams);
 
-        LinearLayout actions = horizontal();
-        Button attach = button("＋ پیوست", false);
-        attach.setTextSize(11);
-        actions.addView(attach, new LinearLayout.LayoutParams(0, dp(42), 1));
-        Button send = button("ارسال  ➤", true);
-        send.setTextSize(11);
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(0, dp(42), 1);
-        sendParams.setMargins(dp(8), 0, 0, 0);
-        actions.addView(send, sendParams);
-        composer.addView(actions);
+        Button send = button("↑", true);
+        send.setTextSize(23);
+        send.setPadding(0, 0, 0, dp(3));
+        send.setMinWidth(0);
+        send.setMinimumWidth(0);
+        send.setBackground(shape(CYAN, 0, 22));
+        composer.addView(send, new LinearLayout.LayoutParams(dp(42), dp(42)));
         LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
         composerParams.topMargin = dp(18);
         content.addView(composer, composerParams);
@@ -296,6 +308,8 @@ public class MainActivity extends Activity {
                 } else {
                     pendingMessage = message;
                     pendingIdempotencyKey = UUID.randomUUID().toString();
+                    welcome.setVisibility(View.GONE);
+                    suggestions.setVisibility(View.GONE);
                     addChatBubble(messageList, message, true);
                     input.setText("");
                     pendingAssistantBubble = addChatBubble(messageList, "در حال ارسال درخواست به SYNORA…", false);
@@ -551,17 +565,30 @@ public class MainActivity extends Activity {
                     if (!data.optBoolean("ok")) throw new Exception("API error");
                     JSONArray list = data.optJSONArray("providers");
                     if (list == null) throw new Exception("Provider list missing");
-                    PopupMenu menu = new PopupMenu(this, modelButton);
+                    LinearLayout providerPanel = vertical();
+                    providerPanel.setPadding(dp(14), dp(8), dp(14), dp(8));
+                    providerPanel.setBackground(shape(PANEL, LINE, 18));
                     int added = 0;
                     for (int i = 0; i < list.length(); i++) {
                         JSONObject provider = list.optJSONObject(i);
                         if (provider == null || !provider.optBoolean("available")) continue;
                         String id = provider.optString("id");
                         String label = provider.optString("label", id);
-                        menu.getMenu().add(0, i, i, label).setOnMenuItemClickListener(item -> {
+                        LinearLayout providerRow = horizontal();
+                        providerRow.setPadding(dp(12), dp(13), dp(12), dp(13));
+                        providerRow.setBackground(shape(PANEL_ALT, LINE, 12));
+                        TextView providerName = text(label, 14, TEXT, true);
+                        providerRow.addView(providerName, new LinearLayout.LayoutParams(0, -2, 1));
+                        TextView providerMark = text(id.equals(selectedProviderId) ? "✓" : "›", 18, CYAN, true);
+                        providerMark.setGravity(Gravity.CENTER);
+                        providerRow.addView(providerMark, new LinearLayout.LayoutParams(dp(28), -2));
+                        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+                        rowParams.bottomMargin = dp(7);
+                        providerPanel.addView(providerRow, rowParams);
+                        providerRow.setOnClickListener(v -> {
                             selectedProviderId = id;
                             modelButton.setText(label + "  ▾");
-                            return true;
+                            ((AlertDialog) v.getTag()).dismiss();
                         });
                         added++;
                     }
@@ -569,8 +596,23 @@ public class MainActivity extends Activity {
                         modelButton.setText("ارائه‌دهنده‌ای فعال نیست  ▾");
                         Toast.makeText(this, "در حال حاضر هیچ ارائه‌دهندهٔ پیکربندی‌شده‌ای در SYNORA فعال نیست.", Toast.LENGTH_LONG).show();
                     } else {
+                        AlertDialog providerDialog = new AlertDialog.Builder(this)
+                            .setTitle("انتخاب ارائه‌دهنده")
+                            .setView(providerPanel)
+                            .setNegativeButton("بستن", null)
+                            .create();
+                        for (int i = 0; i < providerPanel.getChildCount(); i++) {
+                            View row = providerPanel.getChildAt(i);
+                            row.setTag(providerDialog);
+                        }
+                        providerDialog.setOnShowListener(dialog -> {
+                            if (providerDialog.getWindow() != null) {
+                                providerDialog.getWindow().setBackgroundDrawable(shape(BG, LINE, 20));
+                            }
+                            providerDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(CYAN);
+                        });
                         modelButton.setText("انتخاب ارائه‌دهنده  ▾");
-                        menu.show();
+                        providerDialog.show();
                     }
                 } catch (Exception e) {
                     modelButton.setText("خطا در فهرست  ▾");
