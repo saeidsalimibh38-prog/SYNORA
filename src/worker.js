@@ -2367,12 +2367,13 @@ async function sendManusVideo(){
   chat.messages=Array.isArray(chat.messages)?chat.messages:[];const now=Date.now();
   chat.messages.push({role:'user',content:'ساخت ویدئو با Manus: '+prompt,at:now});chat.updatedAt=now;activeId=chat.id;persist();renderAll();
   pending=addMessage('assistant','در حال ارسال درخواست تولید ویدئو به Manus…',true);setStatus('در حال ارسال درخواست به Manus…');
-  const key=crypto.randomUUID();chat.pendingRequest={key,message,model_id:null,provider_id:'manus',operation:chat.task_id?'message':'create',task_id:chat.task_id||null,previousAnswer:chat.lastAnswer||null,createdAt:Date.now(),submitted:false,attachments:[]};chat.pendingRequestKey=key;activeIdempotencyKey=key;persist();
+  const reuseManusTask=chat.provider_id==='manus'&&!!chat.task_id;
+  const key=crypto.randomUUID();chat.pendingRequest={key,message,model_id:null,provider_id:'manus',operation:reuseManusTask?'message':'create',task_id:reuseManusTask?chat.task_id:null,previousAnswer:chat.lastAnswer||null,createdAt:Date.now(),submitted:false,attachments:[]};chat.pendingRequestKey=key;activeIdempotencyKey=key;persist();
   let created;
   try{
-   created=chat.task_id?await api('/api/tasks/'+chat.task_id+'/messages','POST',{message,attachments:[],provider_id:'manus',idempotency_key:key}):await api('/api/tasks','POST',{message,attachments:[],title:chat.title,provider_id:'manus',idempotency_key:key});
+   created=reuseManusTask?await api('/api/tasks/'+chat.task_id+'/messages','POST',{message,attachments:[],provider_id:'manus',idempotency_key:key}):await api('/api/tasks','POST',{message,attachments:[],title:chat.title,provider_id:'manus',idempotency_key:key});
   }catch(error){
-   if(!chat.task_id||!/task\\s*not\\s*found|task_not_found/i.test(error&&error.message?error.message:''))throw error;
+   if(!reuseManusTask||!/task\\s*not\\s*found|task_not_found/i.test(error&&error.message?error.message:''))throw error;
    const retryKey=crypto.randomUUID();
    chat.pendingRequest.operation='create';chat.pendingRequest.task_id=null;chat.pendingRequest.key=retryKey;chat.pendingRequestKey=retryKey;activeIdempotencyKey=retryKey;persist();
    setStatus('وظیفهٔ قبلی در Manus پیدا نشد؛ درخواست ویدئو را با یک وظیفهٔ تازه می‌فرستم...');
@@ -2380,6 +2381,7 @@ async function sendManusVideo(){
    chat.provider_id='manus';chat.model_id=null;
   }
   if(!created||!created.task_id)throw new Error('شناسهٔ کار از Manus دریافت نشد.');
+  chat.provider_id='manus';chat.model_id=null;
   chat.task_id=created.task_id;chat.pendingRequest.task_id=created.task_id;chat.pendingRequest.submitted=true;persist();
   const result=await waitForAnswer(created.task_id,chat.pendingRequest.previousAnswer,message);
   pending.bubble.textContent=result.answer;const assistantRecord={role:'assistant',content:result.answer,at:Date.now()};if(result.media)assistantRecord.media=result.media;chat.messages.push(assistantRecord);if(result.media&&result.media.type==='video')attachVideoToMessage(pending.wrap,null,result.media.url,result.media.filename);chat.lastAnswer=result.answer;chat.updatedAt=Date.now();chat.pendingRequest=null;chat.pendingRequestKey=null;activeIdempotencyKey=null;persist();renderHistory();setStatus('پاسخ Manus دریافت شد. اگر فایل ویدئو به‌صورت پیوست برگشته باشد، در گفت‌وگو نمایش داده می‌شود.','good');
