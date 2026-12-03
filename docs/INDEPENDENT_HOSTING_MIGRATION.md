@@ -87,3 +87,34 @@ The independent runtime must account for these feature groups before cutover:
 ## Known limitation / next implementation task
 
 The current Node server is only a partial Manus bridge. The next code change should not simply deploy it as-is. First extract the embedded `WEB_APP` safely and create a route-by-route compatibility layer. Then port the Worker in small, testable groups.
+
+
+## Provider migration progress (independent Node runtime)
+
+The independent Node API now has an initial text-only provider layer:
+
+- Manus remains wired through the existing `src/providers/manus.js` adapter.
+- Gemini uses the Interactions API and persists interaction IDs and conversation messages in PostgreSQL.
+- OpenRouter uses Chat Completions, restricts selectable models to IDs ending in `:free`, and exposes a filtered free-model catalog endpoint.
+- Provider discovery is available at authenticated `GET /api/providers`.
+- Free OpenRouter model discovery is available at authenticated `GET /api/openrouter/models`.
+- Task creation, continuation, message listing, and result retrieval are wired for Gemini and OpenRouter.
+- PostgreSQL schema is in `migrations/001_provider_tasks.sql`; the runtime also creates the table idempotently at startup.
+
+Required independent-host environment variables:
+
+- `SYNORA_API_TOKEN`
+- `DATABASE_URL`
+- `MANUS_API_KEY` (when Manus is enabled)
+- `GEMINI_API_KEY` (when Gemini is enabled)
+- `GEMINI_MODEL` (optional; default follows the Worker configuration)
+- `GEMINI_FALLBACK_MODELS` (optional)
+- `OPENROUTER_API_KEY` (when OpenRouter is enabled)
+- `OPENROUTER_MODEL` (optional; must be a free model ID ending in `:free`)
+
+Important limitations before deployment:
+
+- Attachments, ZIP analysis, generated image/video handling, APK build operations, GitHub bridge, monitoring, and usage reporting are not yet ported.
+- Provider calls have not been tested against live credentials and no model/API calls were made during this code change.
+- Gemini and OpenRouter require PostgreSQL; their provider cards report unavailable until both their API key and database are configured.
+- The independent host has not been deployed or exposed publicly. The Cloudflare production Worker remains unchanged.
