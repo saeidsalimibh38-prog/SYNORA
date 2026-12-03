@@ -1,0 +1,37 @@
+name: SYNORA Independent Runtime Check
+
+on:
+  push:
+    branches:
+      - synora-independent-hosting
+  pull_request:
+    branches:
+      - synora-independent-hosting
+
+jobs:
+  node-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run check
+      - name: Smoke test independent Node server
+        run: |
+          set -euo pipefail
+          SYNORA_API_TOKEN=ci-test-token PORT=3187 npm start > /tmp/synora.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:3187/health > /tmp/health.json; then
+              break
+            fi
+            sleep 1
+          done
+          node -e "const x=require('/tmp/health.json'); if(x.ok!==true || x.runtime!=='nodejs') process.exit(1)"
+          curl --silent --fail http://127.0.0.1:3187/ > /tmp/synora.html
+          grep -q 'SYNORA' /tmp/synora.html
+          curl --silent http://127.0.0.1:3187/api/providers -o /tmp/unauthorized.json -w '%{http_code}' | grep -q '^401$'
