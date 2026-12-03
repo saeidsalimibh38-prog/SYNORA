@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
         });
 
         LinearLayout header = horizontal();
-        header.setPadding(dp(18), dp(12), dp(18), dp(12));
+        header.setPadding(dp(24), dp(18), dp(24), dp(14));
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.synora_logo);
         logo.setContentDescription("SYNORA");
@@ -195,7 +195,7 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         LinearLayout content = vertical();
-        content.setPadding(dp(18), dp(18), dp(18), dp(24));
+        content.setPadding(dp(24), dp(20), dp(24), dp(28));
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         buildPageContent(content, page);
@@ -2014,7 +2014,7 @@ public class MainActivity extends Activity {
         pendingMessage = null;
         pendingIdempotencyKey = null;
         pendingTaskId = null;
-        content.setPadding(dp(14), dp(12), dp(14), dp(18));
+        content.setPadding(dp(22), dp(16), dp(22), dp(22));
         LinearLayout hero = vertical();
         hero.setGravity(Gravity.CENTER);
         hero.setPadding(dp(12), dp(14), dp(12), dp(10));
@@ -2022,11 +2022,6 @@ public class MainActivity extends Activity {
         heroLogo.setImageResource(R.drawable.synora_logo);
         heroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         hero.addView(heroLogo, new LinearLayout.LayoutParams(dp(190), dp(190)));
-        TextView greeting = text("سلام، رفیق! 👋", 29, TEXT, true);
-        greeting.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams greetingParams = new LinearLayout.LayoutParams(-1, -2);
-        greetingParams.topMargin = dp(2);
-        hero.addView(greeting, greetingParams);
         TextView subtitle = text("من سینورا هستم، دستیار هوش مصنوعی شما\nاز چه کمکی بربیایم؟", 16, MUTED, false);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setLineSpacing(dp(4), 1f);
@@ -2045,7 +2040,7 @@ public class MainActivity extends Activity {
             {"▶", "ساخت ویدیو", "video"},
             {"▧", "ساخت تصویر", "media"},
             {"✎", "ویرایش تصویر", "gallery"},
-            {"▦", "ابزارها", "tools"}
+            {"▣", "ساخت APK", "apk"}
         };
         for (String[] action : actions) {
             LinearLayout tile = vertical();
@@ -2058,7 +2053,15 @@ public class MainActivity extends Activity {
             TextView label = text(action[1], 10, TEXT, true);
             label.setGravity(Gravity.CENTER);
             tile.addView(label);
-            tile.setOnClickListener(v -> showPage(action[2]));
+            tile.setOnClickListener(v -> {
+                if ("apk".equals(action[2])) {
+                    Intent intent = new Intent(this, NativeManagementActivity.class);
+                    intent.putExtra("open_builds", true);
+                    startActivity(intent);
+                } else {
+                    showPage(action[2]);
+                }
+            });
             LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(88), 1);
             tileParams.setMargins(dp(3), 0, dp(3), 0);
             tools.addView(tile, tileParams);
@@ -2211,7 +2214,7 @@ public class MainActivity extends Activity {
 
     private View buildNavigation(String active) {
         LinearLayout nav = horizontal();
-        nav.setPadding(dp(5), dp(8), dp(5), dp(8));
+        nav.setPadding(dp(14), dp(10), dp(14), dp(10));
         nav.setBackground(shape(Color.rgb(5, 12, 31), Color.rgb(23, 34, 79), 24));
         String[][] items = {
             {"home", "⌂", "خانه"},
