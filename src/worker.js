@@ -328,14 +328,11 @@ async function normalizeHistoryItems(items) {
   return normalized;
 }
 
-async function readRequestBytes(request, maxBytes) {
-  const declaredLength = request.headers.get("content-length");
-  if (declaredLength !== null) {
-    if (!/^\d+$/.test(declaredLength.trim())) return { error: "Invalid Content-Length header.", status: 400 };
-    if (Number(declaredLength) > maxBytes) return { error: "Request body exceeds the allowed size.", status: 413 };
-  }
-  if (!request.body) return { bytes: new Uint8Array(0) };
-  const reader = request.body.getReader();
+async function readStreamBytes(stream, maxBytes) {
+  if (!stream) return { bytes: new Uint8Array(0) };
+  let reader;
+  try { reader = stream.getReader(); }
+  catch { return { error: "Request body stream is unavailable.", status: 400 }; }
   const chunks = [];
   let totalBytes = 0;
   try {
@@ -364,6 +361,15 @@ async function readRequestBytes(request, maxBytes) {
     offset += chunk.byteLength;
   }
   return { bytes };
+}
+
+async function readRequestBytes(request, maxBytes) {
+  const declaredLength = request.headers.get("content-length");
+  if (declaredLength !== null) {
+    if (!/^\d+$/.test(declaredLength.trim())) return { error: "Invalid Content-Length header.", status: 400 };
+    if (Number(declaredLength) > maxBytes) return { error: "Request body exceeds the allowed size.", status: 413 };
+  }
+  return readStreamBytes(request.body, maxBytes);
 }
 
 async function readJson(request) {
@@ -1585,8 +1591,12 @@ async function downloadBuiltApk(env, meta) {
   if (!artifact || typeof artifact.archive_download_url !== "string") return json({ ok: false, error: "فایل خروجی APK در GitHub پیدا نشد یا مهلت نگهداری آن تمام شده است." }, 404);
   const archiveResponse = await fetch(artifact.archive_download_url, { headers, redirect: "follow", signal: AbortSignal.timeout(60000) });
   if (!archiveResponse.ok) return json({ ok: false, error: "دریافت فایل خروجی از GitHub ناموفق بود." }, 502);
-  const archiveBytes = new Uint8Array(await archiveResponse.arrayBuffer());
-  if (archiveBytes.byteLength < 22 || archiveBytes.byteLength > 100 * 1024 * 1024 || archiveBytes[0] !== 0x50 || archiveBytes[1] !== 0x4b) return json({ ok: false, error: "ساختار فایل خروجی GitHub معتبر نیست یا حجم آن بیش از حد مجاز است." }, 502);
+  const declaredArchiveLength = Number(archiveResponse.headers.get("content-length") || 0);
+  if (declaredArchiveLength > 100 * 1024 * 1024) return json({ ok: false, error: "حجم فایل خروجی GitHub بیش از حد مجاز است." }, 502);
+  const archiveResult = await readStreamBytes(archiveResponse.body, 100 * 1024 * 1024);
+  if (archiveResult.error) return json({ ok: false, error: "خواندن فایل خروجی GitHub ناموفق بود یا حجم آن بیش از حد مجاز است." }, 502);
+  const archiveBytes = archiveResult.bytes;
+  if (archiveBytes.byteLength < 22 || archiveBytes[0] !== 0x50 || archiveBytes[1] !== 0x4b) return json({ ok: false, error: "ساختار فایل خروجی GitHub معتبر نیست یا حجم آن بیش از حد مجاز است." }, 502);
   let files;
   try { files = unzipSync(archiveBytes); } catch { return json({ ok: false, error: "بازکردن بستهٔ خروجی APK ناموفق بود." }, 502); }
   const apkEntry = Object.entries(files).find(([name, bytes]) => name.split("/").pop() === "app-debug.apk" && bytes instanceof Uint8Array);
