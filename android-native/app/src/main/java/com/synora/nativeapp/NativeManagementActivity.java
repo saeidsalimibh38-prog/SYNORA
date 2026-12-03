@@ -14,6 +14,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -31,7 +32,7 @@ import java.util.concurrent.Executors;
 /** Native management center for the existing SYNORA Worker APIs. */
 public final class NativeManagementActivity extends Activity {
     private static final String API="https://synora-web.saeidsalimissb76.workers.dev";
-    private static final int BG=0xff07101f, PANEL=0xff0f1d32, LINE=0xff273e5b, TEXT=0xffeef5ff, MUTED=0xff97abc9, CYAN=0xff55cff2;
+    private static final int BG=Ui.BG, PANEL=Ui.PANEL, LINE=Ui.STROKE, TEXT=Ui.TEXT, MUTED=Ui.MUTED, CYAN=Ui.CYAN;
     private static final int PICK_ZIP=5201, SAVE_BACKUP=5202, PICK_BACKUP=5203, SAVE_APK=5204;
     private byte[] pendingApk;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -41,28 +42,34 @@ public final class NativeManagementActivity extends Activity {
     private long historyVersion=-1L;
     private Typeface appTypeface;
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);appTypeface = Typeface.create("sans-serif", Typeface.NORMAL);showHome();if(getIntent().getBooleanExtra("open_builds",false))showBuilds();}
+    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);appTypeface = Ui.regular(this);showHome();if(getIntent().getBooleanExtra("open_builds",false))showBuilds();if(getIntent().getBooleanExtra("open_monitoring",false))load("/api/monitoring");}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
-    private TextView label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);t.setPadding(dp(5),dp(5),dp(5),dp(5));t.setTypeface(appTypeface!=null?appTypeface:Typeface.create("serif",Typeface.NORMAL),bold?Typeface.BOLD:Typeface.NORMAL);return t;}
-    private Button btn(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(14);b.setTextColor(primary?BG:TEXT);if(appTypeface!=null)b.setTypeface(appTypeface);GradientDrawable d=new GradientDrawable();d.setColor(primary?CYAN:0xff132943);d.setCornerRadius(dp(15));if(!primary)d.setStroke(dp(1),LINE);b.setBackground(d);return b;}
+    private TextView label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);t.setPadding(dp(5),dp(5),dp(5),dp(5));t.setTypeface(bold?Ui.bold(this):Ui.regular(this));return t;}
+    private Button btn(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(14);b.setTextColor(primary?0xffffffff:TEXT);b.setTypeface(Ui.bold(this));b.setStateListAnimator(null);b.setBackground(Ui.ripple(primary?Ui.gradient(this,0xff8b5cf6,0xff4f46e5,0,16):Ui.gradient(this,0xff1b2360,0xff10173f,0xff3a47a8,16)));return b;}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     private void showHome(){
         LinearLayout root=column();root.setBackgroundColor(BG);
-        LinearLayout toolbar=new LinearLayout(this);toolbar.setOrientation(LinearLayout.HORIZONTAL);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(18),dp(16),dp(18),dp(12));
-        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.synora_logo);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setContentDescription("لوگوی SYNORA");
-        toolbar.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        LinearLayout brand=column();brand.setGravity(Gravity.CENTER_VERTICAL);brand.setPadding(dp(11),0,0,0);
-        TextView name=label("SYNORA",18,TEXT,true);brand.addView(name);
-        TextView subtitle=label("مرکز ابزارهای کاربردی",11,MUTED,false);brand.addView(subtitle);
+        LinearLayout toolbar=new LinearLayout(this);toolbar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);toolbar.setOrientation(LinearLayout.HORIZONTAL);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(18),dp(16),dp(18),dp(10));
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.synora_logo_png);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setContentDescription("لوگوی SYNORA");
+        toolbar.addView(logo,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout brand=column();brand.setGravity(Gravity.CENTER_VERTICAL);brand.setPadding(dp(12),0,dp(8),0);
+        TextView name=label("SYNORA",21,TEXT,true);name.setLetterSpacing(0.06f);name.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);name.setTextDirection(View.TEXT_DIRECTION_LTR);name.setPadding(0,0,0,0);brand.addView(name);
+        TextView subtitle=label("مرکز ابزارهای کاربردی",11,MUTED,false);subtitle.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);subtitle.setPadding(0,0,0,0);brand.addView(subtitle);
         toolbar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        TextView close=label("×",27,TEXT,false);close.setGravity(Gravity.CENTER);close.setBackground(roundRect(PANEL,LINE,14));close.setOnClickListener(v->finish());
-        toolbar.addView(close,new LinearLayout.LayoutParams(dp(42),dp(42)));root.addView(toolbar);
+        View close=Ui.glassIconButton(this,R.drawable.ic_home,0xffa9b8ff,44,22,15);close.setContentDescription("بازگشت به SYNORA");close.setOnClickListener(v->finish());
+        toolbar.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));root.addView(toolbar);
 
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);body=column();body.setPadding(dp(18),dp(4),dp(18),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout hero=column();hero.setPadding(dp(18),dp(18),dp(18),dp(18));hero.setBackground(roundRect(0xff102a45,0xff245779,20));
-        TextView eyebrow=label("WORKSPACE TOOLS",10,CYAN,true);hero.addView(eyebrow);
-        TextView heading=label("همه ابزارها،\nیک‌جا و مرتب",21,TEXT,true);heading.setPadding(0,dp(5),0,dp(5));hero.addView(heading);
-        TextView intro=label("مدیریت سرویس، نگهداری گفتگوها و ساخت نسخه اندروید.",12,MUTED,false);hero.addView(intro);addCard(hero,body,0);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);body=column();body.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);body.setPadding(dp(18),dp(6),dp(18),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout hero=new LinearLayout(this);hero.setOrientation(LinearLayout.HORIZONTAL);hero.setGravity(Gravity.CENTER_VERTICAL);hero.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);hero.setPadding(dp(18),dp(18),dp(18),dp(18));hero.setBackground(Ui.gradient(this,0xff1d1b6e,0xff0c1238,0xff5b4bd6,24));
+        FrameLayout crownTile=new FrameLayout(this);crownTile.setBackground(Ui.gradient(this,0xff8b5cf6,0xff3b82f6,0,20));
+        ImageView crown=new ImageView(this);crown.setImageResource(R.drawable.ic_crown);crown.setColorFilter(0xffffffff);crownTile.addView(crown,new FrameLayout.LayoutParams(dp(30),dp(30),Gravity.CENTER));
+        hero.addView(crownTile,new LinearLayout.LayoutParams(dp(60),dp(60)));
+        LinearLayout heroText=column();heroText.setPadding(dp(14),0,0,0);
+        TextView eyebrow=label("WORKSPACE TOOLS",10,0xffa78bfa,true);eyebrow.setLetterSpacing(0.2f);eyebrow.setTextDirection(View.TEXT_DIRECTION_LTR);eyebrow.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);heroText.addView(eyebrow);
+        TextView heading=label("همه ابزارها،\nیک‌جا و مرتب",19,TEXT,true);heroText.addView(heading);
+        TextView intro=label("مدیریت سرویس، نگهداری گفتگوها و ساخت نسخه اندروید.",12,MUTED,false);heroText.addView(intro);
+        hero.addView(heroText,new LinearLayout.LayoutParams(0,-2,1));
+        addCard(hero,body,0);
         addGroupTitle("مدیریت سرویس","پایش و پیکربندی فضای SYNORA");
         addAction("مدیریت ارائه‌دهنده‌ها و مدل‌های رایگان","/api/providers",true);
         addAction("صندوق درخواست‌های ChatGPT و Manus","/api/bridge-inbox",true);
@@ -82,26 +89,45 @@ public final class NativeManagementActivity extends Activity {
     }
     private GradientDrawable roundRect(int color,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
     private void addGroupTitle(String title,String caption){
-        LinearLayout block=column();block.setPadding(dp(2),dp(14),dp(2),dp(8));
-        TextView heading=label(title,16,TEXT,true);block.addView(heading);
-        TextView sub=label(caption,11,MUTED,false);block.addView(sub);body.addView(block);
+        LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.HORIZONTAL);block.setGravity(Gravity.CENTER_VERTICAL);block.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);block.setPadding(dp(2),dp(18),dp(2),dp(10));
+        View bar=new View(this);bar.setBackground(Ui.gradient(this,0xff8b5cf6,0xff4cc9ff,0,3));block.addView(bar,new LinearLayout.LayoutParams(dp(4),dp(34)));
+        LinearLayout copy=column();copy.setPadding(dp(10),0,0,0);
+        TextView heading=label(title,16,TEXT,true);heading.setPadding(0,0,0,0);copy.addView(heading);
+        TextView sub=label(caption,11,MUTED,false);sub.setPadding(0,dp(2),0,0);copy.addView(sub);block.addView(copy,new LinearLayout.LayoutParams(0,-2,1));body.addView(block);
     }
     private void addCard(LinearLayout card,LinearLayout parent,int bottom){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(bottom==0?12:bottom);parent.addView(card,p);}
     private void addInfo(String s){TextView t=label(s,13,MUTED,false);t.setPadding(dp(15),dp(13),dp(15),dp(13));t.setBackground(roundRect(PANEL,LINE,15));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);body.addView(t,p);}
     private void addButton(String s,Runnable action){
-        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(dp(14),dp(11),dp(14),dp(11));
-        card.setBackground(roundRect(PANEL,LINE,17));card.setClickable(true);card.setFocusable(true);
-        TextView icon=label(toolIcon(s),19,CYAN,true);icon.setGravity(Gravity.CENTER);icon.setBackground(roundRect(0xff102b46,0,13));card.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
-        LinearLayout copy=column();copy.setGravity(Gravity.CENTER_VERTICAL);TextView title=label(s,14,TEXT,true);title.setPadding(dp(12),0,dp(8),dp(3));copy.addView(title);
+        if(s.startsWith("بازگشت")){Button back=btn(s,true);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,dp(52));bp.topMargin=dp(14);body.addView(back,bp);back.setOnClickListener(v->action.run());return;}
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);card.setPadding(dp(14),dp(12),dp(14),dp(12));
+        card.setBackground(Ui.ripple(Ui.gradient(this,0xff141b52,0xff0d1340,0xff2d3a86,18)));card.setClickable(true);card.setFocusable(true);
+        int[] tint=toolColors(s);
+        FrameLayout tile=new FrameLayout(this);tile.setBackground(Ui.gradient(this,tint[0],tint[1],0,15));
+        ImageView icon=new ImageView(this);icon.setImageResource(toolIcon(s));icon.setColorFilter(0xffffffff);tile.addView(icon,new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER));
+        card.addView(tile,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        LinearLayout copy=column();copy.setGravity(Gravity.CENTER_VERTICAL);TextView title=label(s,14,TEXT,true);title.setPadding(dp(12),0,dp(8),dp(2));copy.addView(title);
         TextView sub=label(managementHint(s),11,MUTED,false);sub.setPadding(dp(12),0,dp(8),0);copy.addView(sub);card.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView arrow=label("‹",24,CYAN,true);arrow.setGravity(Gravity.CENTER);card.addView(arrow,new LinearLayout.LayoutParams(dp(24),dp(42)));
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(9);body.addView(card,p);card.setOnClickListener(v->action.run());
+        ImageView arrow=new ImageView(this);arrow.setImageResource(R.drawable.ic_chevron_left);arrow.setColorFilter(0xff8e9ad0);card.addView(arrow,new LinearLayout.LayoutParams(dp(24),dp(24)));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);body.addView(card,p);card.setOnClickListener(v->action.run());
     }
-    private String toolIcon(String s){
-        if(s.contains("ارائه‌دهنده"))return "◈";if(s.contains("درخواست"))return "✉";if(s.contains("پایش"))return "◷";
-        if(s.contains("عیب‌یابی"))return "⌕";if(s.contains("انتشار"))return "↗";if(s.contains("APK"))return "↓";
-        if(s.contains("سطل"))return "▤";if(s.contains("پشتیبان"))return "◫";if(s.contains("ضدتکرار"))return "✓";
-        if(s.contains("توکن"))return "⌑";if(s.contains("Worker"))return "◎";return "‹";
+    private int[] toolColors(String s){
+        if(s.contains("ارائه‌دهنده"))return new int[]{0xff8b5cf6,0xff6d3bea};
+        if(s.contains("ضدتکرار")||s.contains("توکن"))return new int[]{0xff6366f1,0xff4338ca};
+        if(s.contains("درخواست"))return new int[]{0xff3b82f6,0xff2563eb};
+        if(s.contains("پایش"))return new int[]{0xff06b6d4,0xff0e7490};
+        if(s.contains("عیب‌یابی"))return new int[]{0xfff59e0b,0xffd97706};
+        if(s.contains("انتشار"))return new int[]{0xffa855f7,0xff7e22ce};
+        if(s.contains("APK"))return new int[]{0xff22c55e,0xff15803d};
+        if(s.contains("سطل"))return new int[]{0xfff43f5e,0xffbe123c};
+        if(s.contains("پشتیبان"))return new int[]{0xff38bdf8,0xff0369a1};
+        return new int[]{0xff14b8a6,0xff0f766e};
+    }
+    private int toolIcon(String s){
+        if(s.contains("ضدتکرار")||s.contains("توکن"))return R.drawable.ic_key;
+        if(s.contains("ارائه‌دهنده"))return R.drawable.ic_sparkle;if(s.contains("درخواست"))return R.drawable.ic_inbox;if(s.contains("پایش"))return R.drawable.ic_chart;
+        if(s.contains("عیب‌یابی"))return R.drawable.ic_wrench;if(s.contains("انتشار"))return R.drawable.ic_history;if(s.contains("APK"))return R.drawable.ic_android;
+        if(s.contains("سطل"))return R.drawable.ic_delete;if(s.contains("پشتیبان"))return R.drawable.ic_backup;
+        if(s.contains("Worker"))return R.drawable.ic_health;return R.drawable.ic_apps;
     }
     private String managementHint(String s){
         if(s.contains("ارائه‌دهنده"))return "انتخاب سرویس و مدل برای گفتگوهای جدید";
@@ -208,7 +234,7 @@ public final class NativeManagementActivity extends Activity {
             row.setText(names[i]);
             row.setTextColor(Color.rgb(235, 239, 255));
             row.setTextSize(15);
-            row.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            row.setTypeface(Ui.regular(this));
             row.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
             row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
             row.setPadding(dp(16), dp(13), dp(16), dp(13));

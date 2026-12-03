@@ -32,10 +32,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Download SYNORA Persian font
+      - name: Download SYNORA Persian font (Vazirmatn)
         run: |
           mkdir -p android-native/app/src/main/assets/fonts
-          curl -L --fail --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/markazitext/MarkaziText%5Bwght%5D.ttf" -o android-native/app/src/main/assets/fonts/MarkaziText.ttf
+          curl -L --fail --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf" -o android-native/app/src/main/assets/fonts/Vazirmatn.ttf || echo "Font download failed; the app falls back to the system sans-serif font."
       - name: Compile and assemble native APK
         working-directory: android-native
         run: gradle --no-daemon --stacktrace --max-workers=2 assembleDebug

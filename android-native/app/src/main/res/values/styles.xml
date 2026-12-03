@@ -4,10 +4,10 @@
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:colorAccent">#55CFF2</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#07101F</item>
-        <item name="android:navigationBarColor">#07101F</item>
+        <item name="android:statusBarColor">#050B1F</item>
+        <item name="android:navigationBarColor">#050B1F</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">#07101F</item>
+        <item name="android:windowBackground">#050B1F</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>

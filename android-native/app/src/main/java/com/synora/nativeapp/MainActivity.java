@@ -46,13 +46,13 @@ import android.provider.OpenableColumns;
  * Network/API integration is intentionally deferred to later approved stages.
  */
 public class MainActivity extends Activity {
-    private static final int BG = Color.rgb(7, 16, 31);
-    private static final int PANEL = Color.rgb(15, 29, 50);
-    private static final int PANEL_ALT = Color.rgb(19, 40, 65);
-    private static final int LINE = Color.rgb(39, 62, 91);
-    private static final int TEXT = Color.rgb(238, 245, 255);
-    private static final int MUTED = Color.rgb(151, 171, 201);
-    private static final int CYAN = Color.rgb(85, 207, 242);
+    private static final int BG = Ui.BG;
+    private static final int PANEL = Ui.PANEL;
+    private static final int PANEL_ALT = Ui.PANEL_HI;
+    private static final int LINE = Ui.STROKE;
+    private static final int TEXT = Ui.TEXT;
+    private static final int MUTED = Ui.MUTED;
+    private static final int CYAN = Ui.CYAN;
     private static final String API_BASE = "https://synora-web.saeidsalimissb76.workers.dev";
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
-        appTypeface = Typeface.create("sans-serif", Typeface.NORMAL);
+        appTypeface = Ui.regular(this);
         showPage("home");
     }
 
@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(appTypeface != null ? appTypeface : Typeface.create("serif", Typeface.NORMAL), bold ? Typeface.BOLD : Typeface.NORMAL);
+        view.setTypeface(bold ? Ui.bold(this) : Ui.regular(this));
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
         return view;
@@ -159,36 +159,32 @@ public class MainActivity extends Activity {
         });
 
         LinearLayout header = horizontal();
-        header.setPadding(dp(24), dp(18), dp(24), dp(14));
+        header.setPadding(dp(20), dp(14), dp(20), dp(10));
+        View management = Ui.glassIconButton(this, R.drawable.ic_apps, 0xFF8FA8FF, 44, 22, 15);
+        management.setContentDescription("ابزارها");
+        management.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
+        header.addView(management, new LinearLayout.LayoutParams(dp(44), dp(44)));
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.synora_logo);
+        logo.setImageResource(R.drawable.synora_logo_png);
         logo.setContentDescription("SYNORA");
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        header.addView(logo, new LinearLayout.LayoutParams(dp(46), dp(46)));
-
+        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        logoParams.setMargins(dp(10), 0, 0, 0);
+        header.addView(logo, logoParams);
         LinearLayout brand = vertical();
         LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, -2, 1);
         brandParams.setMargins(dp(11), 0, 0, 0);
-        brand.addView(text("SYNORA", 18, TEXT, true));
+        TextView wordmark = text("SYNORA", 20, TEXT, true);
+        wordmark.setLetterSpacing(0.05f);
+        brand.addView(wordmark);
         brand.addView(text("فضای کاری هوشمند", 10, MUTED, false));
         header.addView(brand, brandParams);
         TextView pageName = text(pageTitle(page), 11, CYAN, true);
         header.addView(pageName);
-        Button management = button("☷", false);
-        management.setTextSize(19);
-        management.setMinWidth(0);
-        management.setMinimumWidth(0);
-        management.setPadding(0, 0, 0, 0);
-        LinearLayout.LayoutParams managementParams = new LinearLayout.LayoutParams(dp(42), dp(42));
-        managementParams.setMargins(dp(8), 0, 0, 0);
-        header.addView(management, managementParams);
-        header.removeView(management);
-        header.addView(management, 0);
-        management.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
         root.addView(header);
 
         View divider = new View(this);
-        divider.setBackgroundColor(LINE);
+        divider.setBackgroundColor(0x00000000);
         root.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
 
         ScrollView scroll = new ScrollView(this);
@@ -289,7 +285,7 @@ public class MainActivity extends Activity {
 
     private void addChatScreen(LinearLayout content) {
         addSectionTitle(content, "گفتگوی هوشمند", "فضای اختصاصی گفتگو");
-        Button newChatButton = button("＋ گفتگوی جدید", false);
+        Button newChatButton = button("گفتگوی جدید", false);
         LinearLayout.LayoutParams newChatParams = new LinearLayout.LayoutParams(-1, dp(44));
         newChatParams.bottomMargin = dp(12);
         content.addView(newChatButton, newChatParams);
@@ -301,7 +297,7 @@ public class MainActivity extends Activity {
         String activeProviderLabel = "openrouter".equals(selectedProviderId)
             ? (selectedModelId == null ? "OpenRouter · مدل خودکار" : "OpenRouter · مدل انتخابی")
             : ("gemini".equals(selectedProviderId) ? "Google Gemini" : "Manus");
-        Button modelButton = button(activeProviderLabel + "  ▾", false);
+        Button modelButton = button(activeProviderLabel + "", false);
         modelButton.setTextSize(11);
         modelRow.addView(modelButton);
         LinearLayout.LayoutParams modelParams = new LinearLayout.LayoutParams(-1, -2);
@@ -314,7 +310,7 @@ public class MainActivity extends Activity {
         welcome.setPadding(dp(18), dp(24), dp(18), dp(22));
         welcome.setBackground(shape(Color.rgb(12, 31, 53), Color.rgb(35, 75, 111), 20));
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.synora_logo);
+        mark.setImageResource(R.drawable.synora_logo_png);
         mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         welcome.addView(mark, new LinearLayout.LayoutParams(dp(68), dp(68)));
         TextView title = text("از کجا شروع کنیم؟", 19, TEXT, true);
@@ -347,15 +343,12 @@ public class MainActivity extends Activity {
         LinearLayout composer = horizontal();
         composer.setGravity(Gravity.CENTER_VERTICAL);
         composer.setPadding(dp(8), dp(7), dp(8), dp(7));
-        composer.setBackground(shape(PANEL, LINE, 26));
+        composer.setBackground(Ui.gradient(this, 0xFF141B52, 0xFF0D1340, 0xFF5B4BD6, 26));
         composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
 
-        Button attach = button("+", false);
-        attach.setTextSize(22);
-        attach.setPadding(0, 0, 0, dp(3));
-        attach.setMinWidth(0);
-        attach.setMinimumWidth(0);
-        attach.setBackground(shape(PANEL_ALT, LINE, 22));
+        ImageView attach = Ui.icon(this, R.drawable.ic_attach, 0xFFA9B8FF, 24);
+        attach.setPadding(dp(8), dp(8), dp(8), dp(8));
+        attach.setBackground(Ui.ripple(Ui.fill(this, 0x00000000, 0, 22)));
         composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         EditText input = new EditText(this);
@@ -374,13 +367,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, -2, 1);
         composer.addView(input, inputParams);
 
-        Button send = button("↑", true);
-        send.setTextSize(23);
-        send.setPadding(0, 0, 0, dp(3));
-        send.setMinWidth(0);
-        send.setMinimumWidth(0);
-        send.setBackground(shape(CYAN, 0, 22));
-        composer.addView(send, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        Button send = new Ui.IconSendButton(this, R.drawable.ic_send, 44, 20);
+        send.setText("↑");
+        composer.addView(send, new LinearLayout.LayoutParams(-2, dp(44)));
         activeChatInput = input;
         activeChatSend = send;
         chatComposer = composer;
@@ -674,7 +663,7 @@ public class MainActivity extends Activity {
             aspect[0] = w==0?"16:9":w==1?"9:16":"1:1";
             aspectButton.setText("نسبت: "+aspect[0]);
         }).show());
-        Button chooseImage = button("＋ انتخاب تصویر مرجع برای تبدیل به ویدیو", false);
+        Button chooseImage = button("انتخاب تصویر مرجع برای تبدیل به ویدیو", false);
         LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(-1, dp(45));
         chooseParams.topMargin = dp(8);
         content.addView(chooseImage, chooseParams);
@@ -695,12 +684,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
         statusParams.topMargin = dp(10);
         content.addView(status, statusParams);
-        Button play = button("▶ پخش ویدیوی ساخته‌شده", false);
+        Button play = button("پخش ویدیوی ساخته‌شده", false);
         play.setVisibility(View.GONE);
         LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(-1, dp(48));
         playParams.topMargin = dp(12);
         content.addView(play, playParams);
-        Button resume = button("↻ پیگیری آخرین درخواست ویدیو", false);
+        Button resume = button("پیگیری آخرین درخواست ویدیو", false);
         resume.setVisibility(View.GONE);
         LinearLayout.LayoutParams resumeParams = new LinearLayout.LayoutParams(-1, dp(46));
         resumeParams.topMargin = dp(8);
@@ -1057,7 +1046,7 @@ public class MainActivity extends Activity {
         saveParams.topMargin = dp(8);
         card.addView(save, saveParams);
         final byte[][] imageBytes = new byte[1][];
-        Button edit = button("✎ ویرایش با هوش مصنوعی", true);
+        Button edit = button("ویرایش با هوش مصنوعی", true);
         LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(-1, dp(42));
         editParams.topMargin = dp(7);
         card.addView(edit, editParams);
@@ -1303,7 +1292,7 @@ public class MainActivity extends Activity {
 
     private void addHistoryScreen(LinearLayout content) {
         addSectionTitle(content, "تاریخچه گفتگوها", "گفتگوهای ذخیره‌شده در SYNORA");
-        Button newChat = button("＋ گفتگوی جدید", true);
+        Button newChat = button("گفتگوی جدید", true);
         content.addView(newChat, new LinearLayout.LayoutParams(-1, dp(48)));
         newChat.setOnClickListener(v -> startNewChat());
         LinearLayout list = vertical();
@@ -1924,14 +1913,14 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 modelButton.setEnabled(true);
                 if (payload == null) {
-                    modelButton.setText("اتصال ناموفق  ▾");
+                    modelButton.setText("اتصال ناموفق");
                     Toast.makeText(this, "ارتباط با SYNORA برقرار نشد؛ اتصال اینترنت را بررسی کن.", Toast.LENGTH_LONG).show();
                     return;
                 }
                 try {
                     JSONObject data = new JSONObject(payload);
                     if (httpStatus == 401) {
-                        modelButton.setText("توکن نامعتبر  ▾");
+                        modelButton.setText("توکن نامعتبر");
                         Toast.makeText(this, "توکن SYNORA پذیرفته نشد؛ از تنظیمات دوباره واردش کن.", Toast.LENGTH_LONG).show();
                         return;
                     }
@@ -1978,14 +1967,14 @@ public class MainActivity extends Activity {
                                     persistHistory();
                                 } catch (Exception ignored) { }
                             }
-                            modelButton.setText(label + "  ▾");
+                            modelButton.setText(label + "");
                             ((AlertDialog) v.getTag()).dismiss();
                             if ("openrouter".equals(id)) loadOpenRouterModels(modelButton);
                         });
                         added++;
                     }
                     if (added == 0) {
-                        modelButton.setText("ارائه‌دهنده‌ای فعال نیست  ▾");
+                        modelButton.setText("ارائه‌دهنده‌ای فعال نیست");
                         Toast.makeText(this, "در حال حاضر هیچ ارائه‌دهندهٔ پیکربندی‌شده‌ای در SYNORA فعال نیست.", Toast.LENGTH_LONG).show();
                     } else {
                         AlertDialog providerDialog = new AlertDialog.Builder(this)
@@ -2003,11 +1992,11 @@ public class MainActivity extends Activity {
                             }
                             providerDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(CYAN);
                         });
-                        modelButton.setText("انتخاب ارائه‌دهنده  ▾");
+                        modelButton.setText("انتخاب ارائه‌دهنده");
                         providerDialog.show();
                     }
                 } catch (Exception e) {
-                    modelButton.setText("خطا در فهرست  ▾");
+                    modelButton.setText("خطا در فهرست");
                     Toast.makeText(this, "پاسخ دریافتی از SYNORA قابل‌خواندن نبود (HTTP " + httpStatus + ").", Toast.LENGTH_LONG).show();
                 }
             });
@@ -2064,20 +2053,20 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 modelButton.setEnabled(true);
                 if (responseText == null) {
-                    modelButton.setText("دریافت مدل‌ها ناموفق بود  ▾");
+                    modelButton.setText("دریافت مدل‌ها ناموفق بود");
                     Toast.makeText(this, "ارتباط با فهرست مدل‌های رایگان برقرار نشد.", Toast.LENGTH_LONG).show();
                     return;
                 }
                 try {
                     JSONObject response = new JSONObject(responseText);
                     if (httpStatus < 200 || httpStatus >= 300 || !response.optBoolean("ok")) {
-                        modelButton.setText("فهرست مدل‌ها در دسترس نیست  ▾");
+                        modelButton.setText("فهرست مدل‌ها در دسترس نیست");
                         Toast.makeText(this, response.optString("error", "دریافت مدل‌های رایگان OpenRouter ناموفق بود."), Toast.LENGTH_LONG).show();
                         return;
                     }
                     JSONArray models = response.optJSONArray("models");
                     if (models == null || models.length() == 0) {
-                        modelButton.setText("مدل رایگان موجود نیست  ▾");
+                        modelButton.setText("مدل رایگان موجود نیست");
                         Toast.makeText(this, "در حال حاضر مدلی با سهمیهٔ رایگان در فهرست نیست.", Toast.LENGTH_LONG).show();
                         return;
                     }
@@ -2117,9 +2106,9 @@ public class MainActivity extends Activity {
                         .setView(scroll)
                         .setNegativeButton("بستن", null)
                         .show();
-                    modelButton.setText(selectedModelId == null ? "مدل رایگان · خودکار  ▾" : "مدل رایگان انتخاب‌شده  ▾");
+                    modelButton.setText(selectedModelId == null ? "مدل رایگان · خودکار" : "مدل رایگان انتخاب‌شده");
                 } catch (Exception e) {
-                    modelButton.setText("خطا در فهرست مدل‌ها  ▾");
+                    modelButton.setText("خطا در فهرست مدل‌ها");
                     Toast.makeText(this, "پاسخ فهرست مدل‌ها قابل‌خواندن نبود (HTTP " + httpStatus + ").", Toast.LENGTH_LONG).show();
                 }
             });
@@ -2147,7 +2136,7 @@ public class MainActivity extends Activity {
                 persistHistory();
             } catch (Exception ignored) { }
         }
-        modelButton.setText((modelId == null ? "مدل رایگان · خودکار" : modelName) + "  ▾");
+        modelButton.setText((modelId == null ? "مدل رایگان · خودکار" : modelName) + "");
         Toast.makeText(this, modelId == null ? "انتخاب خودکار مدل‌های رایگان فعال شد." : "مدل رایگان انتخاب شد.", Toast.LENGTH_SHORT).show();
     }
 
@@ -2179,60 +2168,84 @@ public class MainActivity extends Activity {
         pendingMessage = null;
         pendingIdempotencyKey = null;
         pendingTaskId = null;
-        content.setPadding(dp(22), dp(16), dp(22), dp(22));
+        content.setPadding(dp(20), dp(8), dp(20), dp(16));
         LinearLayout hero = vertical();
         hero.setGravity(Gravity.CENTER);
-        hero.setPadding(dp(12), dp(14), dp(12), dp(10));
+        hero.setPadding(dp(8), dp(6), dp(8), dp(6));
+        android.widget.FrameLayout logoBox = new android.widget.FrameLayout(this);
+        View ring = new View(this);
+        GradientDrawable ringShape = new GradientDrawable();
+        ringShape.setShape(GradientDrawable.OVAL);
+        ringShape.setColor(0x1A5B34E0);
+        ringShape.setStroke(dp(1), 0x805B7CFF);
+        ring.setBackground(ringShape);
+        logoBox.addView(ring, new android.widget.FrameLayout.LayoutParams(dp(196), dp(196), Gravity.CENTER));
         ImageView heroLogo = new ImageView(this);
-        heroLogo.setImageResource(R.drawable.synora_logo);
+        heroLogo.setImageResource(R.drawable.synora_logo_png);
         heroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        hero.addView(heroLogo, new LinearLayout.LayoutParams(dp(190), dp(190)));
-        TextView subtitle = text("من سینورا هستم، دستیار هوش مصنوعی شما\nاز چه کمکی بربیایم؟", 16, MUTED, false);
+        logoBox.addView(heroLogo, new android.widget.FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
+        hero.addView(logoBox, new LinearLayout.LayoutParams(dp(210), dp(210)));
+
+        TextView title = text("سلام، رفیق! 👋", 27, TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(10);
+        hero.addView(title, titleParams);
+        String sub = "من سینورا هستم، دستیار هوش مصنوعی شما\nچه کمکی از دستم برمی‌آید؟";
+        android.text.SpannableString spannable = new android.text.SpannableString(sub);
+        int at = sub.indexOf("سینورا");
+        spannable.setSpan(new android.text.style.ForegroundColorSpan(0xFFA78BFA), at, at + 6, 0);
+        TextView subtitle = text("", 15, MUTED, false);
+        subtitle.setText(spannable);
         subtitle.setGravity(Gravity.CENTER);
-        subtitle.setLineSpacing(dp(4), 1f);
+        subtitle.setLineSpacing(dp(6), 1f);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
-        subParams.topMargin = dp(8);
+        subParams.topMargin = dp(6);
         hero.addView(subtitle, subParams);
         LinearLayout.LayoutParams heroParams = new LinearLayout.LayoutParams(-1, -2);
-        heroParams.bottomMargin = dp(16);
+        heroParams.bottomMargin = dp(18);
         content.addView(hero, heroParams);
 
         LinearLayout tools = horizontal();
         tools.setGravity(Gravity.CENTER);
-        tools.setPadding(dp(7), dp(12), dp(7), dp(12));
-        tools.setBackground(shape(Color.rgb(13, 23, 58), Color.rgb(69, 58, 155), 22));
-        String[][] actions = {
-            {"▶", "ساخت ویدیو", "video"},
-            {"▧", "ساخت تصویر", "media"},
-            {"✎", "ویرایش تصویر", "gallery"},
-            {"▣", "ساخت APK", "apk"}
+        tools.setPadding(dp(8), dp(10), dp(8), dp(10));
+        tools.setBackground(Ui.gradient(this, 0xFF121A4D, 0xFF0C1238, 0xFF4B3FBF, 24));
+        Object[][] actions = {
+            {R.drawable.ic_play, "ساخت ویدیو", "video", 0xFFB06BFF},
+            {R.drawable.ic_image, "ساخت تصویر", "media", 0xFF4CC9FF},
+            {R.drawable.ic_edit, "ویرایش تصویر", "gallery", 0xFFA78BFA},
+            {R.drawable.ic_android, "ساخت APK", "apk", 0xFF5BA8FF}
         };
-        for (String[] action : actions) {
+        for (Object[] action : actions) {
             LinearLayout tile = vertical();
             tile.setGravity(Gravity.CENTER);
-            tile.setPadding(dp(3), dp(10), dp(3), dp(10));
-            tile.setBackground(shape(Color.rgb(23, 29, 78), Color.rgb(43, 55, 119), 17));
-            TextView icon = text(action[0], 24, action[2].equals("video") ? Color.rgb(165, 92, 255) : CYAN, true);
-            icon.setGravity(Gravity.CENTER);
+            tile.setPadding(dp(2), dp(12), dp(2), dp(10));
+            tile.setBackground(Ui.ripple(Ui.gradient(this, 0xFF1A2260, 0xFF121A47, 0xFF34408F, 18)));
+            ImageView icon = Ui.icon(this, (Integer) action[0], (Integer) action[3], 30);
             tile.addView(icon);
-            TextView label = text(action[1], 10, TEXT, true);
+            TextView label = text((String) action[1], 11, TEXT, false);
             label.setGravity(Gravity.CENTER);
-            tile.addView(label);
+            label.setSingleLine(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = dp(8);
+            tile.addView(label, lp);
+            final String destination = (String) action[2];
+            tile.setClickable(true);
             tile.setOnClickListener(v -> {
-                if ("apk".equals(action[2])) {
+                if ("apk".equals(destination)) {
                     Intent intent = new Intent(this, NativeManagementActivity.class);
                     intent.putExtra("open_builds", true);
                     startActivity(intent);
                 } else {
-                    showPage(action[2]);
+                    showPage(destination);
                 }
             });
             LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(88), 1);
-            tileParams.setMargins(dp(3), 0, dp(3), 0);
+            tileParams.setMargins(dp(4), 0, dp(4), 0);
             tools.addView(tile, tileParams);
         }
         LinearLayout.LayoutParams toolsParams = new LinearLayout.LayoutParams(-1, -2);
-        toolsParams.bottomMargin = dp(12);
+        toolsParams.bottomMargin = dp(14);
         content.addView(tools, toolsParams);
 
         LinearLayout messages = vertical();
@@ -2242,54 +2255,68 @@ public class MainActivity extends Activity {
         activeWelcome = hero;
         activeSuggestions = tools;
 
-        LinearLayout modelRow = horizontal();
-        modelRow.setGravity(Gravity.CENTER);
-        modelRow.setPadding(dp(10), dp(8), dp(10), dp(8));
-        modelRow.setBackground(shape(Color.rgb(17, 22, 61), Color.rgb(49, 53, 121), 28));
-        Button settings = button("⚙", false);
-        settings.setMinWidth(0); settings.setMinimumWidth(0);
-        modelRow.addView(settings, new LinearLayout.LayoutParams(dp(46), dp(44)));
-        settings.setOnClickListener(v -> showPage("settings"));
-        Button model = button("مدل هوش مصنوعی  ▾", false);
-        model.setTextSize(12);
-        modelRow.addView(model, new LinearLayout.LayoutParams(0, dp(44), 1));
-        model.setOnClickListener(v -> loadProviders(model));
-        Button history = button("◷", false);
-        history.setMinWidth(0); history.setMinimumWidth(0);
-        modelRow.addView(history, new LinearLayout.LayoutParams(dp(46), dp(44)));
-        history.setOnClickListener(v -> showPage("history"));
-        content.addView(modelRow);
-
+        // Composer (pinned above the model row): attach, input, send
         LinearLayout composer = horizontal();
-        composer.setPadding(dp(9), dp(8), dp(9), dp(8));
-        composer.setBackground(shape(Color.rgb(15, 20, 59), Color.rgb(91, 62, 190), 24));
+        composer.setPadding(dp(10), dp(8), dp(10), dp(8));
+        composer.setBackground(Ui.gradient(this, 0xFF141B52, 0xFF0D1340, 0xFF5B4BD6, 28));
         composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        Button attach = button("⌁", false);
-        attach.setTextSize(24);
-        attach.setMinWidth(0);
-        attach.setMinimumWidth(0);
+        ImageView attach = Ui.icon(this, R.drawable.ic_attach, 0xFFA9B8FF, 24);
+        attach.setPadding(dp(8), dp(8), dp(8), dp(8));
+        attach.setBackground(Ui.ripple(Ui.fill(this, 0x00000000, 0, 22)));
+        attach.setContentDescription("پیوست فایل");
         composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
         EditText quickInput = new EditText(this);
         quickInput.setSingleLine(true);
         quickInput.setTextColor(TEXT);
-        quickInput.setHintTextColor(MUTED);
+        quickInput.setHintTextColor(0xFF7E89BD);
         quickInput.setHint("پیام خود را اینجا بنویسید...");
         quickInput.setTextSize(14);
+        quickInput.setTypeface(Ui.regular(this));
         quickInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         quickInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
         quickInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
         quickInput.setBackgroundColor(Color.TRANSPARENT);
         quickInput.setPadding(dp(9), 0, dp(9), 0);
         composer.addView(quickInput, new LinearLayout.LayoutParams(0, dp(46), 1));
-        Button send = button("➤", true);
-        send.setTextSize(20);
-        send.setMinWidth(0);
-        send.setMinimumWidth(0);
-        send.setBackground(shape(Color.rgb(112, 49, 239), 0, 25));
-        composer.addView(send, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        Button send = new Ui.IconSendButton(this, R.drawable.ic_send, 48, 22);
+        send.setText("↑");
+        composer.addView(send, new LinearLayout.LayoutParams(-2, dp(48)));
         activeChatInput = quickInput;
         activeChatSend = send;
+
+        // Model row (original content): settings, model, history
+        LinearLayout modelRow = horizontal();
+        modelRow.setGravity(Gravity.CENTER);
+        modelRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+        modelRow.setBackground(Ui.gradient(this, 0xFF141B52, 0xFF0D1340, 0xFF3A47A8, 28));
+        View settings = Ui.glassIconButton(this, R.drawable.ic_settings, 0xFFA9B8FF, 44, 22, 22);
+        settings.setContentDescription("تنظیمات");
+        modelRow.addView(settings, new LinearLayout.LayoutParams(dp(46), dp(44)));
+        settings.setOnClickListener(v -> showPage("settings"));
+        String homeModelLabel = "openrouter".equals(selectedProviderId)
+            ? (selectedModelId == null ? "OpenRouter · مدل خودکار" : "OpenRouter · مدل انتخابی")
+            : ("gemini".equals(selectedProviderId) ? "Google Gemini" : "Manus");
+        Button model = button(homeModelLabel, false);
+        model.setTextSize(12);
+        model.setSingleLine(true);
+        model.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        android.graphics.drawable.Drawable chevron = getResources().getDrawable(R.drawable.ic_chevron_down).mutate();
+        chevron.setTint(0xFFA9B8FF);
+        chevron.setBounds(0, 0, dp(22), dp(22));
+        model.setCompoundDrawables(null, null, chevron, null);
+        model.setCompoundDrawablePadding(dp(6));
+        model.setPadding(dp(18), 0, dp(18), 0);
+        LinearLayout.LayoutParams modelBtnParams = new LinearLayout.LayoutParams(0, dp(44), 1);
+        modelBtnParams.setMargins(dp(8), 0, dp(8), 0);
+        modelRow.addView(model, modelBtnParams);
+        model.setOnClickListener(v -> loadProviders(model));
+        View history = Ui.glassIconButton(this, R.drawable.ic_history, 0xFFA9B8FF, 44, 22, 22);
+        history.setContentDescription("تاریخچه");
+        modelRow.addView(history, new LinearLayout.LayoutParams(dp(46), dp(44)));
+        history.setOnClickListener(v -> showPage("history"));
+        content.addView(modelRow);
         chatComposer = composer;
+
         attach.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("*/*");
@@ -2371,38 +2398,53 @@ public class MainActivity extends Activity {
         button.setText(title);
         button.setTextSize(13);
         button.setAllCaps(false);
-        button.setTextColor(primary ? Color.rgb(5, 23, 38) : TEXT);
-        if (appTypeface != null) button.setTypeface(appTypeface);
-        button.setBackground(shape(primary ? CYAN : PANEL_ALT, primary ? 0 : LINE, 14));
+        button.setTextColor(primary ? Color.WHITE : TEXT);
+        button.setTypeface(Ui.bold(this));
+        button.setStateListAnimator(null);
+        button.setBackground(Ui.ripple(primary
+            ? Ui.gradient(this, 0xFF8B5CF6, 0xFF4F46E5, 0, 16)
+            : Ui.gradient(this, 0xFF1B2360, 0xFF10173F, 0xFF3A47A8, 16)));
         return button;
     }
 
     private View buildNavigation(String active) {
         LinearLayout nav = horizontal();
-        nav.setPadding(dp(14), dp(10), dp(14), dp(10));
-        nav.setBackground(shape(Color.rgb(5, 12, 31), Color.rgb(23, 34, 79), 24));
-        String[][] items = {
-            {"home", "⌂", "خانه"},
-            {"gallery", "▧", "گالری"},
-            {"history", "◷", "تاریخچه"},
-            {"video", "▥", "ویدیو"},
-            {"settings", "⚙", "تنظیمات"}
+        nav.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        nav.setPadding(dp(8), dp(8), dp(8), dp(8));
+        nav.setBackground(Ui.gradient(this, 0xFF0B1135, 0xFF080D28, 0xFF1F2A6B, 26));
+        Object[][] items = {
+            {"home", R.drawable.ic_home, "خانه"},
+            {"gallery", R.drawable.ic_image, "گالری"},
+            {"history", R.drawable.ic_history, "تاریخچه"},
+            {"video", R.drawable.ic_play, "ویدیو"},
+            {"settings", R.drawable.ic_settings, "تنظیمات"}
         };
-        for (String[] item : items) {
+        for (Object[] item : items) {
+            final String key = (String) item[0];
+            boolean on = active.equals(key);
             LinearLayout cell = vertical();
             cell.setGravity(Gravity.CENTER);
-            TextView icon = text(item[1], 23, active.equals(item[0]) ? Color.rgb(167, 83, 255) : MUTED, true);
-            icon.setGravity(Gravity.CENTER);
-            TextView label = text(item[2], 10, active.equals(item[0]) ? Color.rgb(190, 130, 255) : MUTED, active.equals(item[0]));
+            cell.setPadding(dp(2), dp(7), dp(2), dp(7));
+            if (on) cell.setBackground(Ui.gradient(this, 0xFF2A2478, 0xFF171B5C, 0xFF6D4DE8, 18));
+            else cell.setBackground(Ui.ripple(Ui.fill(this, 0x00000000, 0, 18)));
+            int tint = on ? 0xFFC4A6FF : 0xFF8E9AD0;
+            cell.addView(Ui.icon(this, (Integer) item[1], tint, 24));
+            TextView label = text((String) item[2], 10, on ? 0xFFD4C2FF : MUTED, on);
             label.setGravity(Gravity.CENTER);
-            cell.addView(icon);
-            cell.addView(label);
-            cell.setPadding(0, dp(3), 0, dp(3));
+            label.setSingleLine(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = dp(3);
+            cell.addView(label, lp);
             cell.setClickable(true);
-            cell.setOnClickListener(v -> showPage(item[0]));
-            nav.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+            cell.setOnClickListener(v -> showPage(key));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+            cp.setMargins(dp(2), 0, dp(2), 0);
+            nav.addView(cell, cp);
         }
-        return nav;
+        LinearLayout wrap = vertical();
+        wrap.setPadding(dp(10), dp(4), dp(10), dp(8));
+        wrap.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+        return wrap;
     }
 
     @Override public void onBackPressed() {
