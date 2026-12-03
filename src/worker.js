@@ -2534,7 +2534,7 @@ document.addEventListener('keydown',function(event){
 </body></html>`);
 
 
-async function handle(request, env) {
+export async function handle(request, env) {
   const url = new URL(request.url);
 
   if (request.method === "GET" && url.pathname === "/") {
@@ -2547,7 +2547,7 @@ async function handle(request, env) {
   }
 
   if (request.method === "GET" && url.pathname === "/health") {
-    return json({ ok: true, service: "SYNORA", runtime: "cloudflare-workers", version: "0.2.0" });
+    return json({ ok: true, service: "SYNORA", runtime: env.SYNORA_RUNTIME || "cloudflare-workers", version: "0.3.0" });
   }
 
   const signedManusVideoMatch = url.pathname.match(/^\/media\/manus-video\/([a-f0-9]{32})$/);
