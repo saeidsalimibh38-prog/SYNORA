@@ -58,7 +58,7 @@ function serveApp(res) {
   res.end(html);
 }
 
-const server = createServer(async (req, res) => {
+export async function handleRequest(req, res) {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
   if (req.method === "GET" && url.pathname === "/") return serveApp(res);
@@ -218,8 +218,11 @@ const server = createServer(async (req, res) => {
     const status = Number.isInteger(error.status) ? error.status : 502;
     return json(res, status, { ok: false, error: error.message || "Unexpected error." });
   }
-});
+}
 
-server.listen(PORT, HOST, () => {
-  console.log(`SYNORA listening on ${HOST}:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  const server = createServer(handleRequest);
+  server.listen(PORT, HOST, () => {
+    console.log(`SYNORA listening on ${HOST}:${PORT}`);
+  });
+}
