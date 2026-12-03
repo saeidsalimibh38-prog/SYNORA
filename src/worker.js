@@ -328,12 +328,56 @@ async function normalizeHistoryItems(items) {
   return normalized;
 }
 
+async function readRequestBytes(request, maxBytes) {
+  const declaredLength = request.headers.get("content-length");
+  if (declaredLength !== null) {
+    if (!/^\\d+$/.test(declaredLength.trim())) return { error: "Invalid Content-Length header.", status: 400 };
+    if (Number(declaredLength) > maxBytes) return { error: "Request body exceeds the allowed size.", status: 413 };
+  }
+  if (!request.body) return { bytes: new Uint8Array(0) };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      if (!(part.value instanceof Uint8Array)) {
+        try { await reader.cancel(); } catch {}
+        return { error: "Request body stream is invalid.", status: 400 };
+      }
+      totalBytes += part.value.byteLength;
+      if (totalBytes > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        return { error: "Request body exceeds the allowed size.", status: 413 };
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch {}
+    return { error: "Request body could not be read.", status: 400 };
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes };
+}
+
 async function readJson(request) {
-  const length = Number(request.headers.get("content-length") || 0);
-  if (length > MAX_BODY_BYTES) return { error: "Request body exceeds 1 MB.", status: 413 };
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
-    return { error: "Request body exceeds 1 MB.", status: 413 };
+  const contentType = String(request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType && contentType !== "application/json" && !contentType.endsWith("+json")) {
+    return { error: "Content-Type must be application/json.", status: 415 };
+  }
+  const result = await readRequestBytes(request, MAX_BODY_BYTES);
+  if (result.error) return result;
+  let raw;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(result.bytes);
+  } catch {
+    return { error: "Request body must be valid UTF-8 JSON.", status: 400 };
   }
   try {
     return { value: raw ? JSON.parse(raw) : {} };
@@ -1575,12 +1619,12 @@ async function handleBuildApi(request, env, url) {
     if (request.headers.get("x-synora-confirm-build") !== "true") return json({ ok: false, error: "برای شروع ساخت باید تأیید صریح ارسال شود." }, 400);
     const filename = (request.headers.get("x-synora-filename") || "").trim();
     if (!filename.toLowerCase().endsWith(".zip") || filename.includes("/") || filename.includes("\\")) return json({ ok: false, error: "یک فایل ZIP معتبر انتخاب کن." }, 415);
-    const declaredLength = Number(request.headers.get("content-length") || 0);
-    if (declaredLength > BUILD_SOURCE_MAX_BYTES) return json({ ok: false, error: "حجم ZIP نباید بیشتر از ۲۰ مگابایت باشد." }, 413);
-    const bytes = await request.arrayBuffer();
-    if (!bytes.byteLength || bytes.byteLength > BUILD_SOURCE_MAX_BYTES) return json({ ok: false, error: "فایل ZIP خالی یا بزرگ‌تر از ۲۰ مگابایت است." }, bytes.byteLength ? 413 : 400);
-    const view = new Uint8Array(bytes);
-    if (view[0] !== 0x50 || view[1] !== 0x4b) return json({ ok: false, error: "محتوای فایل ZIP معتبر نیست." }, 415);
+    const bodyResult = await readRequestBytes(request, BUILD_SOURCE_MAX_BYTES);
+    if (bodyResult.error) return json({ ok: false, error: bodyResult.status === 413 ? "حجم ZIP نباید بیشتر از ۲۰ مگابایت باشد." : "خواندن فایل ZIP ناموفق بود." }, bodyResult.status);
+    const view = bodyResult.bytes;
+    if (!view.byteLength) return json({ ok: false, error: "فایل ZIP خالی است." }, 400);
+    if (view.length < 22 || view[0] !== 0x50 || view[1] !== 0x4b || ![0x03, 0x05, 0x07].includes(view[2]) || ![0x04, 0x06, 0x08].includes(view[3])) return json({ ok: false, error: "محتوای فایل ZIP معتبر نیست." }, 415);
+    const bytes = view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
     const id = crypto.randomUUID().replace(/-/g, "");
     const sourceKey = "build:source:v1:" + id;
     const meta = { id, status: "queued", filename: filename.slice(0, 180), source_key: sourceKey, created_at: Date.now(), updated_at: Date.now(), artifact_url: null, run_id: null, error: null };
@@ -2721,10 +2765,19 @@ async function handle(request, env) {
       ? ["pdf", "docx", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(extension)
       : ["pdf", "txt", "png", "jpg", "jpeg", "webp", "zip"].includes(extension);
     if (!filename || !mimeType || !providerAllowed) return json({ ok: false, error: providerId === "manus" ? "فقط PDF، DOCX، TXT، ZIP، PNG، JPG و WEBP پشتیبانی می‌شوند." : "برای این ارائه‌دهنده PDF، TXT، ZIP و تصاویر PNG/JPG/WEBP پشتیبانی می‌شوند." }, 415);
-    const declaredLength = Number(request.headers.get("content-length") || 0);
-    if (declaredLength > MAX_FILE_BYTES) return json({ ok: false, error: "حجم هر فایل نباید بیشتر از ۲۰ مگابایت باشد." }, 413);
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    if (!bytes.byteLength || bytes.byteLength > MAX_FILE_BYTES) return json({ ok: false, error: bytes.byteLength ? "حجم هر فایل نباید بیشتر از ۲۰ مگابایت باشد." : "فایل خالی است." }, bytes.byteLength ? 413 : 400);
+    const bodyResult = await readRequestBytes(request, MAX_FILE_BYTES);
+    if (bodyResult.error) return json({ ok: false, error: bodyResult.status === 413 ? "حجم هر فایل نباید بیشتر از ۲۰ مگابایت باشد." : "خواندن فایل ناموفق بود." }, bodyResult.status);
+    const bytes = bodyResult.bytes;
+    if (!bytes.byteLength) return json({ ok: false, error: "فایل خالی است." }, 400);
+    const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && [0x03, 0x05, 0x07].includes(bytes[2]) && [0x04, 0x06, 0x08].includes(bytes[3]);
+    const isPdf = bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+    const imageMime = detectManusImage(bytes);
+    const expectedImageMime = ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" })[extension];
+    if ((expectedImageMime && imageMime !== expectedImageMime) ||
+        (extension === "pdf" && !isPdf) ||
+        ((extension === "zip" || extension === "docx") && !isZip)) {
+      return json({ ok: false, error: "محتوای واقعی فایل با پسوند آن مطابقت ندارد." }, 415);
+    }
     if (providerId === "openrouter" && ((extension === "pdf" && bytes.byteLength > 15 * 1024 * 1024) || (extension === "txt" && bytes.byteLength > 256 * 1024) || (["png","jpg","jpeg","webp"].includes(extension) && bytes.byteLength > 8 * 1024 * 1024))) {
       return json({ ok: false, error: "برای OpenRouter سقف هر PDF برابر ۱۵ مگابایت، تصویر ۸ مگابایت و TXT برابر ۲۵۶ کیلوبایت است." }, 413);
     }
