@@ -8,6 +8,10 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.Toast;
+import android.text.InputType;
+import android.widget.PopupMenu;
 import android.widget.LinearLayout;
 import android.widget.ImageView;
 import android.widget.ScrollView;
@@ -127,6 +131,10 @@ public class MainActivity extends Activity {
     }
 
     private void buildPageContent(LinearLayout content, String page) {
+        if ("chat".equals(page)) {
+            addChatScreen(content);
+            return;
+        }
         if ("home".equals(page)) {
             addHero(content);
             addSectionTitle(content, "فضای کاری", "قابلیت‌های اصلی");
@@ -167,6 +175,108 @@ public class MainActivity extends Activity {
             content.addView(home, params);
             home.setOnClickListener(v -> showPage("home"));
         }
+    }
+
+
+    private void addChatScreen(LinearLayout content) {
+        addSectionTitle(content, "گفتگوی هوشمند", "فضای اختصاصی گفتگو");
+        LinearLayout modelRow = horizontal();
+        modelRow.setPadding(dp(13), dp(10), dp(13), dp(10));
+        modelRow.setBackground(shape(PANEL, LINE, 14));
+        modelRow.addView(text("مدل فعال", 11, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        Button modelButton = button("OpenRouter · مدل رایگان  ▾", false);
+        modelButton.setTextSize(11);
+        modelRow.addView(modelButton);
+        LinearLayout.LayoutParams modelParams = new LinearLayout.LayoutParams(-1, -2);
+        modelParams.bottomMargin = dp(18);
+        content.addView(modelRow, modelParams);
+        modelButton.setOnClickListener(v -> {
+            PopupMenu menu = new PopupMenu(this, modelButton);
+            menu.getMenu().add("OpenRouter · مدل‌های رایگان");
+            menu.getMenu().add("Google Gemini");
+            menu.getMenu().add("Manus");
+            menu.setOnMenuItemClickListener(item -> {
+                modelButton.setText(item.getTitle() + "  ▾");
+                Toast.makeText(this, "انتخاب نمایشی است؛ اتصال مدل در مرحله بعد انجام می‌شود.", Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            menu.show();
+        });
+
+        LinearLayout welcome = vertical();
+        welcome.setGravity(Gravity.CENTER);
+        welcome.setPadding(dp(18), dp(24), dp(18), dp(22));
+        welcome.setBackground(shape(Color.rgb(12, 31, 53), Color.rgb(35, 75, 111), 20));
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.synora_logo);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        welcome.addView(mark, new LinearLayout.LayoutParams(dp(68), dp(68)));
+        TextView title = text("از کجا شروع کنیم؟", 19, TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(12);
+        welcome.addView(title, titleParams);
+        TextView hint = text("سؤالت را بنویس یا یکی از پیشنهادها را انتخاب کن.", 11, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
+        hintParams.topMargin = dp(7);
+        welcome.addView(hint, hintParams);
+        LinearLayout.LayoutParams welcomeParams = new LinearLayout.LayoutParams(-1, -2);
+        welcomeParams.bottomMargin = dp(16);
+        content.addView(welcome, welcomeParams);
+
+        addPromptChip(content, "✦  یک موضوع را برایم توضیح بده");
+        addPromptChip(content, "✎  در نوشتن و ویرایش متن کمکم کن");
+        addPromptChip(content, "▧  ایده‌ای برای ساخت تصویر دارم");
+
+        LinearLayout composer = vertical();
+        composer.setPadding(dp(12), dp(10), dp(12), dp(10));
+        composer.setBackground(shape(PANEL, LINE, 18));
+        EditText input = new EditText(this);
+        input.setTextColor(TEXT);
+        input.setHintTextColor(MUTED);
+        input.setHint("پیامت را برای SYNORA بنویس...");
+        input.setTextSize(14);
+        input.setMinLines(2);
+        input.setMaxLines(5);
+        input.setGravity(Gravity.TOP | Gravity.RIGHT);
+        input.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        composer.addView(input, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout actions = horizontal();
+        Button attach = button("＋ پیوست", false);
+        attach.setTextSize(11);
+        actions.addView(attach, new LinearLayout.LayoutParams(0, dp(42), 1));
+        Button send = button("ارسال  ➤", true);
+        send.setTextSize(11);
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(0, dp(42), 1);
+        sendParams.setMargins(dp(8), 0, 0, 0);
+        actions.addView(send, sendParams);
+        composer.addView(actions);
+        LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
+        composerParams.topMargin = dp(18);
+        content.addView(composer, composerParams);
+
+        attach.setOnClickListener(v -> Toast.makeText(this, "انتخاب فایل در مرحله بعد فعال می‌شود.", Toast.LENGTH_SHORT).show());
+        send.setOnClickListener(v -> {
+            if (input.getText().toString().trim().isEmpty()) {
+                Toast.makeText(this, "اول پیامت را بنویس.", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "اتصال امن به سرویس SYNORA در مرحله بعد پیاده‌سازی می‌شود؛ پیامی ارسال نشد.", Toast.LENGTH_LONG).show();
+            }
+        });
+        addInfoPanel(content, "این صفحه فعلاً رابط بومی است. انتخاب مدل، پیوست و ارسال واقعی پس از بررسی مسیرهای API موجود SYNORA متصل می‌شوند.");
+    }
+
+    private void addPromptChip(LinearLayout content, String label) {
+        TextView chip = text(label, 11, TEXT, false);
+        chip.setPadding(dp(13), dp(11), dp(13), dp(11));
+        chip.setBackground(shape(PANEL, LINE, 13));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(8);
+        content.addView(chip, params);
     }
 
     private void addHero(LinearLayout content) {
