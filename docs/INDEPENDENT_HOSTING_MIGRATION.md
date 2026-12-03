@@ -118,3 +118,46 @@ Important limitations before deployment:
 - Provider calls have not been tested against live credentials and no model/API calls were made during this code change.
 - Gemini and OpenRouter require PostgreSQL; their provider cards report unavailable until both their API key and database are configured.
 - The independent host has not been deployed or exposed publicly. The Cloudflare production Worker remains unchanged.
+
+
+## First free-host deployment target
+
+A Render Blueprint is provided at the repository root in `render.yaml`.
+
+### Web service
+
+- Provider: Render Free Web Service
+- Branch: `synora-independent-hosting`
+- Build: `npm install`
+- Start: `npm start`
+- Health check: `/health`
+- Required secrets are marked `sync: false` in the Blueprint and must be entered in the Render dashboard.
+- The free web service is for preview/testing only: Render spins it down after 15 minutes without inbound traffic, and the next request can take about a minute to wake it.
+
+### PostgreSQL
+
+Use a separate PostgreSQL provider rather than Render's free Postgres for this initial test environment. Render documents that free Postgres databases expire 30 days after creation. Neon currently documents a Free plan with 1 GB storage per project and 100 compute-unit hours per month; its compute scales to zero after 5 minutes idle.
+
+Create a Neon project, copy its pooled connection string, and add it as the Render service's `DATABASE_URL` secret. Do not put database URLs or provider keys in GitHub files or chat messages.
+
+### Required Render environment secrets
+
+- `SYNORA_API_TOKEN`: a newly generated, strong API token for this independent runtime. Do not reuse or paste it into source files.
+- `DATABASE_URL`: Neon pooled PostgreSQL connection string.
+- `MANUS_API_KEY`: only if Manus should be enabled on this host.
+- `GEMINI_API_KEY`: only if Gemini should be enabled.
+- `OPENROUTER_API_KEY`: only if OpenRouter should be enabled.
+
+Optional model variables are prefilled in `render.yaml`.
+
+### Manual deployment sequence
+
+1. Sign in to Render and connect the GitHub account that owns this repository.
+2. Create a new Blueprint from this repository and select the `synora-independent-hosting` branch.
+3. Review the service settings from `render.yaml`; do not select a paid plan.
+4. Create the Neon Free project and add its pooled connection string as `DATABASE_URL` in Render.
+5. Add the required API token and whichever provider keys are intended for testing.
+6. Deploy and wait for the Render health check to pass.
+7. Test `/health`, then open the root URL and enter the independent runtime's API token in SYNORA settings.
+
+Do not switch the existing production URL or disable the Cloudflare Worker as part of this test.
