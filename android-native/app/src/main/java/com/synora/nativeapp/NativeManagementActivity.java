@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -53,6 +54,8 @@ public final class NativeManagementActivity extends Activity {
         addButton("مدیریت ساخت APK",()->showBuilds());
         addButton("سطل زباله و بازیابی گفتگوها",()->showTrash());
         addButton("پشتیبان‌گیری و بازیابی تاریخچه",()->showBackup());
+        addButton("بررسی وضعیت درخواست با کلید ضدتکرار",()->showIdempotencyDialog());
+        addButton("تأیید اتصال و توکن SYNORA",()->load("/api/verify"));
         addButton("بررسی سلامت Worker",()->loadPublic("/health"));
         addButton("بازگشت به SYNORA",()->finish());
         setContentView(root);
@@ -78,6 +81,14 @@ public final class NativeManagementActivity extends Activity {
         io.execute(()->{try{JSONObject d=request(route,"GET",null);runOnUiThread(()->showJson(route,d));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
     }
     private void showJson(String title,JSONObject data){String s;try{s=data.toString(2);}catch(Exception e){s=data.toString();}new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("بستن",null).show();}
+    private void showIdempotencyDialog(){
+        EditText key=new EditText(this);key.setSingleLine(true);key.setHint("کلید درخواست ذخیره‌شده");
+        new AlertDialog.Builder(this).setTitle("بررسی درخواست قبلی").setMessage("کلید ضدتکرار همان درخواست قبلی را وارد کن؛ این عملیات درخواست تازه‌ای به ارائه‌دهنده نمی‌فرستد.").setView(key)
+            .setNegativeButton("انصراف",null).setPositiveButton("بررسی",(d,w)->{
+                String value=key.getText().toString().trim();if(value.isEmpty()){toast("کلید درخواست را وارد کن.");return;}
+                io.execute(()->{try{JSONObject body=new JSONObject().put("key",value);JSONObject result=request("/api/idempotency/status","POST",body);runOnUiThread(()->showJson("وضعیت درخواست قبلی",result));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+            }).show();
+    }
     private void showProviders(){
         io.execute(()->{try{JSONObject d=request("/api/providers","GET",null);JSONArray a=d.optJSONArray("providers");runOnUiThread(()->{
             if(a==null){toast("فهرست ارائه‌دهنده‌ها خالی است.");return;}
