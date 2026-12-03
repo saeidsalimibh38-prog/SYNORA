@@ -2055,7 +2055,7 @@ WEB_APP = WEB_APP.replace("</body></html>", `
 .msg.has-generated-image{width:min(1100px,96%);max-width:1100px}
 .generated-image{display:block;width:100%;max-width:100%;height:auto;max-height:78vh;object-fit:contain;object-position:center;border-radius:16px;border:1px solid var(--line);margin-top:10px;background:#0b1020;cursor:zoom-in}
 .generated-image:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-.generated-image-status{font-size:12px;color:var(--muted);margin-top:8px}
+.generated-image-status{font-size:12px;color:var(--muted);margin-top:8px}.generated-image-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.generated-image-edit{min-height:38px;padding:7px 12px;font-size:12px}.generated-image-edit:disabled{opacity:.55;cursor:wait}
 .synora-image-viewer{position:fixed;inset:0;z-index:10060;display:grid;place-items:center;padding:18px;background:rgba(2,6,16,.94);backdrop-filter:blur(8px)}
 .synora-image-viewer img{display:block;max-width:96vw;max-height:92vh;width:auto;height:auto;object-fit:contain;border-radius:10px;box-shadow:0 18px 70px #000b}
 .synora-image-viewer-close{position:absolute;top:14px;right:14px;width:44px;height:44px;border:1px solid #ffffff55;border-radius:50%;background:#17243c;color:#fff;font-size:26px;line-height:1;cursor:pointer}
@@ -2111,6 +2111,16 @@ async function attachImageToMessage(wrap,id){
   status.className='generated-image-status';
   status.textContent='در حال بارگذاری تصویر دریافتی…';
   wrap.append(image,status);
+  const actions=document.createElement("div");
+  actions.className="generated-image-actions";
+  const editButton=document.createElement("button");
+  editButton.type="button";
+  editButton.className="secondary generated-image-edit";
+  editButton.textContent="✎ ویرایش تصویر";
+  editButton.disabled=true;
+  editButton.addEventListener("click",()=>editSynoraImage(id,editButton));
+  actions.append(editButton);
+  wrap.append(actions);
   let objectUrl=null;
   try{
     const response=await fetch('/api/images/'+id,{headers:{Authorization:'Bearer '+token}});
@@ -2125,7 +2135,7 @@ async function attachImageToMessage(wrap,id){
     const head=new Uint8Array(await blob.slice(0,16).arrayBuffer());
     const signature=Array.from(head).map(value=>value.toString(16).padStart(2,'0')).join(' ');
     objectUrl=URL.createObjectURL(blob);
-    image.onload=()=>{status.remove()};
+    image.onload=()=>{status.remove();editButton.disabled=false};
     image.onerror=()=>{
       if(objectUrl)URL.revokeObjectURL(objectUrl);
       image.dataset.viewerSrc='';
@@ -2135,11 +2145,74 @@ async function attachImageToMessage(wrap,id){
     image.src=objectUrl;
   }catch(error){
     image.remove();
+    editButton.disabled=true;
     const name=error&&error.name?String(error.name):'Error';
     const message=error&&error.message?String(error.message):'خطای نامشخص';
     status.textContent='دریافت تصویر ناموفق بود: '+message+(name==='TypeError'?' (خطای شبکه یا دسترسی مرورگر به Worker)':'');
   }
 }
+
+async function prepareSynoraImageForEdit(id){
+  const response=await fetch('/api/images/'+id,{headers:{Authorization:'Bearer '+token}});
+  if(!response.ok)throw new Error('دریافت تصویر اصلی ناموفق بود (HTTP '+response.status+').');
+  const sourceBlob=await response.blob();
+  if(!sourceBlob.type.startsWith('image/'))throw new Error('فایل ذخیره‌شده تصویر معتبر نیست.');
+  if(typeof createImageBitmap!=='function')throw new Error('مرورگر این گوشی امکان آماده‌سازی تصویر برای ویرایش را ندارد.');
+  const bitmap=await createImageBitmap(sourceBlob);
+  const sourceWidth=bitmap.width,sourceHeight=bitmap.height;
+  if(!sourceWidth||!sourceHeight||sourceWidth>8192||sourceHeight>8192){bitmap.close();throw new Error('ابعاد تصویر اصلی معتبر نیست.');}
+  let outputBlob=null;
+  for(const maxSide of [511,448,384,320]){
+    const scale=Math.min(1,maxSide/Math.max(sourceWidth,sourceHeight));
+    const width=Math.max(1,Math.floor(sourceWidth*scale)),height=Math.max(1,Math.floor(sourceHeight*scale));
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    const context=canvas.getContext('2d',{alpha:false});
+    if(!context){bitmap.close();throw new Error('آماده‌سازی تصویر در مرورگر ناموفق بود.');}
+    context.fillStyle='#ffffff';context.fillRect(0,0,width,height);context.drawImage(bitmap,0,0,width,height);
+    for(const quality of [0.82,0.72,0.62]){
+      const candidate=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+      if(candidate&&candidate.size<=650*1024){outputBlob=candidate;break;}
+    }
+    if(outputBlob)break;
+  }
+  bitmap.close();
+  if(!outputBlob)throw new Error('حجم تصویر برای ارسال امن بیش از حد است؛ تصویر کوچک‌تر یا ساده‌تری انتخاب کن.');
+  const bytes=new Uint8Array(await outputBlob.arrayBuffer());let binary='';
+  for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,Math.min(bytes.length,offset+0x8000)));
+  return {image_base64:btoa(binary),source_width:sourceWidth,source_height:sourceHeight};
+}
+async function editSynoraImage(imageId,button){
+  if(busy||!token)return;
+  const instruction=window.prompt('چه تغییری روی همین تصویر انجام شود؟');
+  if(typeof instruction!=='string'||!instruction.trim())return;
+  const prompt=instruction.trim();
+  if(prompt.length>2048){setStatus('توضیح ویرایش نباید بیشتر از ۲۰۴۸ نویسه باشد.','bad');return;}
+  const activeChat=current();if(!activeChat)return;const chatId=activeChat.id;
+  busy=true;if(button)button.disabled=true;$('sendBtn').disabled=true;$('attachBtn').disabled=true;
+  setStatus('در حال آماده‌سازی تصویر برای ویرایش…');
+  try{
+    const source=await prepareSynoraImageForEdit(imageId);
+    setStatus('در حال ویرایش تصویر با مدل رایگان…');
+    const result=await api('/api/images/edit','POST',{image_id:imageId,prompt,image_base64:source.image_base64,source_width:source.source_width,source_height:source.source_height,idempotency_key:crypto.randomUUID()});
+    if(!result||result.ok!==true||!result.image||!/^[a-f0-9]{32}$/.test(result.image.id))throw new Error(result&&result.error?result.error:'پاسخ ویرایش تصویر معتبر نیست.');
+    const targetChat=chats.find(item=>item.id===chatId);
+    if(!targetChat)throw new Error('گفت‌وگوی اصلی دیگر در فهرست موجود نیست؛ تصویر ساخته شد اما به تاریخچه افزوده نشد.');
+    const now=Date.now();targetChat.messages=Array.isArray(targetChat.messages)?targetChat.messages:[];
+    targetChat.messages.push({role:'user',content:'ویرایش تصویر: '+prompt,at:now});
+    targetChat.messages.push({role:'assistant',content:'نسخهٔ ویرایش‌شده آماده شد.',media:{type:'image',id:result.image.id,prompt},at:Date.now()});
+    targetChat.lastAnswer='نسخهٔ ویرایش‌شده آماده شد.';targetChat.updatedAt=Date.now();persist();
+    if(activeId===chatId)renderAll();renderHistory();
+    const remaining=Number(result.quota&&result.quota.remaining);
+    setStatus(Number.isFinite(remaining)?'ویرایش تصویر انجام شد؛ سهمیهٔ امروز: '+remaining+' مورد باقی مانده.':'ویرایش تصویر انجام شد.','good');
+  }catch(error){
+    const detail=error&&error.message?error.message:'ویرایش تصویر ناموفق بود.';
+    setStatus('ویرایش تصویر انجام نشد: '+detail,'bad');addStatusLog('خطای ویرایش تصویر: '+String(detail).slice(0,700),'bad');
+  }finally{
+    busy=false;$('sendBtn').disabled=false;$('attachBtn').disabled=false;
+    if(button&&button.isConnected)button.disabled=false;renderPendingRecovery();
+  }
+}
+
 function showPersistentImageError(detail,error){
   document.getElementById('imageErrorDialog')?.remove();
   const overlay=document.createElement('div');
