@@ -176,3 +176,37 @@ Optional model variables:
 - Vercel Hobby is for personal, non-commercial use and is subject to monthly quotas and a 300-second maximum function duration.
 - Neon Free has monthly compute, storage, and network-transfer limits. It is suitable for the initial validation stage, not a promise of unlimited storage or availability.
 - Do not switch the existing production URL or disable the Cloudflare Worker during this test.
+
+## Route parity audit — 2026-12-03
+
+A direct comparison of the production Worker route dispatch and the independent Node handler confirms that the independent runtime is still a limited test build.
+
+### Implemented in the independent Node handler
+
+- `GET /` and `GET /health`
+- `GET /api/verify`
+- `GET /api/providers`
+- `GET /api/openrouter/models`
+- `POST /api/tasks`
+- `POST /api/tasks/continue`
+- `GET /api/tasks/:id/result`
+- `GET/POST /api/tasks/:id/messages`
+
+### Still missing from the independent Node handler
+
+- Monitoring, diagnostics, usage reporting, and idempotency status
+- Build creation, build status, build downloads, release history, and APK artifacts
+- GitHub bridge tasks, bridge inbox, bridge files, build source/result routes
+- File uploads and ZIP/file processing
+- Image generation, editing, quota, and image retrieval
+- Video creation, retrieval, media streaming, and Manus video playback
+- Conversation history GET/POST and trash synchronization
+- Portable object storage, signed file URLs, and upload lifecycle handling
+
+### Deployment gate
+
+Do not connect a public production domain or direct real work to this independent runtime yet. The next engineering phase is to port the missing route families behind portable storage and provider interfaces, then add route-level tests against the production request/response contracts. A green syntax/smoke workflow only proves that the limited Node server starts and responds; it does not prove feature parity or live provider correctness.
+
+### Vercel runtime configuration check
+
+The Vercel entry point is `api/index.js`, which exports the existing request handler and disables automatic body parsing. The current Hobby documentation lists a 300-second maximum for Node.js Functions with Fluid Compute, matching the current function configuration. This remains a request-scoped serverless runtime, not a persistent Node process.
