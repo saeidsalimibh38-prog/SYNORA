@@ -298,7 +298,10 @@ public class MainActivity extends Activity {
         modelRow.setPadding(dp(13), dp(10), dp(13), dp(10));
         modelRow.setBackground(shape(PANEL, LINE, 14));
         modelRow.addView(text("مدل فعال", 11, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
-        Button modelButton = button("OpenRouter · مدل رایگان  ▾", false);
+        String activeProviderLabel = "openrouter".equals(selectedProviderId)
+            ? (selectedModelId == null ? "OpenRouter · مدل خودکار" : "OpenRouter · مدل انتخابی")
+            : ("gemini".equals(selectedProviderId) ? "Google Gemini" : "Manus");
+        Button modelButton = button(activeProviderLabel + "  ▾", false);
         modelButton.setTextSize(11);
         modelRow.addView(modelButton);
         LinearLayout.LayoutParams modelParams = new LinearLayout.LayoutParams(-1, -2);
