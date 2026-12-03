@@ -1338,6 +1338,10 @@ public class MainActivity extends Activity {
             detailParams.topMargin = dp(5);
             labels.addView(detail, detailParams);
             row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+            Button trashButton = button("سطل", false);
+            trashButton.setTextSize(11);
+            trashButton.setContentDescription("انتقال گفتگو به سطل زباله");
+            row.addView(trashButton, new LinearLayout.LayoutParams(dp(58), dp(42)));
             row.addView(text("‹", 24, CYAN, true));
             row.setClickable(true);
             row.setOnClickListener(v -> openChat(id));
@@ -1371,6 +1375,7 @@ public class MainActivity extends Activity {
                 }).show();
                 return true;
             });
+            trashButton.setOnClickListener(v -> row.performLongClick());
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
             rowParams.bottomMargin = dp(9);
             list.addView(row, rowParams);
@@ -1541,7 +1546,10 @@ public class MainActivity extends Activity {
                 JSONObject saved = requestJson("/api/history", "GET", token, null).optJSONObject("history");
                 historyUpdatedAt = saved == null || saved.isNull("updatedAt") ? -1L : saved.optLong("updatedAt", -1L);
             } catch (Exception e) {
-                mainHandler.post(() -> Toast.makeText(this, "ذخیرهٔ تاریخچه انجام نشد: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                mainHandler.post(() -> {
+                    Toast.makeText(this, "همگام‌سازی تاریخچه انجام نشد؛ در حال بازخوانی نسخهٔ سرور: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    loadHistory(true, null);
+                });
             }
         });
     }

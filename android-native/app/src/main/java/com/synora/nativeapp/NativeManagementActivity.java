@@ -127,13 +127,22 @@ public final class NativeManagementActivity extends Activity {
         if(bytes!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type",mime);try(OutputStream o=c.getOutputStream()){o.write(bytes);}}
         int status=c.getResponseCode();InputStream in=status>=200&&status<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();
         if(in!=null){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);in.close();}c.disconnect();
-        JSONObject data=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));if(status<200||status>=300)throw new Exception(data.optString("error","خطای سرور HTTP "+status));return data;
+        String raw=new String(out.toByteArray(),StandardCharsets.UTF_8);
+        JSONObject data;
+        try { data=new JSONObject(raw.isEmpty()?"{}":raw); }
+        catch(Exception parse){ throw new Exception(status==401?"توکن SYNORA معتبر نیست.":"پاسخ نامعتبر از سرویس دریافت شد (HTTP "+status+")."); }
+        if(status<200||status>=300)throw new Exception(data.optString("error",status==401?"توکن SYNORA معتبر نیست.":"خطای سرور HTTP "+status));return data;
     }
     private void loadPublic(String route){io.execute(()->{try{JSONObject d=requestRaw(route,"GET",null,null,null);runOnUiThread(()->showJson("سلامت Worker",d));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
     private void load(String route){
         if("/api/providers".equals(route)){showProviders();return;}
         if("/api/bridge-inbox".equals(route)){showBridge();return;}
-        io.execute(()->{try{JSONObject d=request(route,"GET",null);runOnUiThread(()->showJson(route,d));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+        io.execute(()->{try{JSONObject d=request(route,"GET",null);runOnUiThread(()->showReport(route,d));}catch(Exception e){runOnUiThread(()->toast(networkError(e)));}});
+    }
+    private String networkError(Exception e){String m=e==null?null:e.getMessage();if(m==null||m.trim().isEmpty())return "اتصال به سرویس برقرار نشد. اینترنت و توکن SYNORA را بررسی کن.";if(m.contains("Unable to resolve")||m.contains("timeout")||m.contains("timed out")||m.contains("failed to connect"))return "اتصال به SYNORA برقرار نشد؛ اینترنت را بررسی کن و دوباره تلاش کن.";return m;}
+    private void showReport(String route,JSONObject data){
+        String title="/api/releases".equals(route)?"تاریخچه انتشارها":"/api/monitoring".equals(route)?"پایش سرویس و آمار مصرف":"عیب‌یابی اتصال";
+        showJson(title,data,"/api/releases".equals(route)?"تاریخچه انتشار و گزارش پایش منبع مرجع هستند و حذف آن‌ها مجاز نیست.":"این گزارش فقط خواندنی است؛ برای دادهٔ تازه دوباره بارگذاری کن.");
     }
     private String prettyTitle(String key){
         switch(key){
@@ -168,9 +177,10 @@ public final class NativeManagementActivity extends Activity {
             }
         }
     }
-    private void showJson(String title,JSONObject data){
+    private void showJson(String title,JSONObject data){showJson(title,data,null);}
+    private void showJson(String title,JSONObject data,String note){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);LinearLayout content=column();content.setPadding(dp(16),dp(12),dp(16),dp(18));scroll.addView(content);
-        TextView intro=label("گزارش مدیریتی SYNORA",12,MUTED,false);intro.setPadding(dp(4),dp(4),dp(4),dp(10));content.addView(intro);
+        TextView intro=label(note==null?"گزارش مدیریتی SYNORA":"گزارش مدیریتی SYNORA\n"+note,12,MUTED,false);intro.setPadding(dp(4),dp(4),dp(4),dp(10));content.addView(intro);
         LinearLayout top=column();top.setPadding(dp(14),dp(12),dp(14),dp(12));GradientDrawable tg=new GradientDrawable();tg.setColor(0xff102b46);tg.setCornerRadius(dp(16));tg.setStroke(dp(1),0xff245779);top.setBackground(tg);
         TextView heading=label(title,17,TEXT,true);top.addView(heading);TextView status=label(data.optBoolean("ok",true)?"● اطلاعات دریافت شد":"● نیازمند بررسی",12,data.optBoolean("ok",true)?CYAN:0xffffb36b,false);top.addView(status);content.addView(top);
         renderObject(content,data,0);
@@ -237,12 +247,16 @@ public final class NativeManagementActivity extends Activity {
     }
     private void showBridge(){
         io.execute(()->{try{JSONObject d=request("/api/bridge-inbox","GET",null);JSONArray a=d.optJSONArray("items");runOnUiThread(()->{
-            if(a==null||a.length()==0){toast("صندوق درخواست خالی است.");return;}
+            if(a==null||a.length()==0){toast("صندوق درخواست‌های ChatGPT و Manus خالی است.");return;}
             String[] names=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);names[i]="#"+(x==null?"?":x.optString("issue_number"))+" · "+(x==null?"":x.optString("title"));}
-            showSeparatedChoices("درخواست‌های ChatGPT", names, (parent, view, n, id) -> {JSONObject x=a.optJSONObject(n);if(x==null)return;String detail="درخواست:\n"+x.optString("request")+"\n\nپاسخ Manus:\n"+x.optString("answer","هنوز آماده نیست.");new AlertDialog.Builder(this).setTitle(names[n]).setMessage(detail).setPositiveButton("بستن",null).setNeutralButton("حذف از صندوق",(dd,w)->deleteBridge(x.optInt("issue_number"))).show();});
-        });}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+            showSeparatedChoices("درخواست‌های ChatGPT و Manus", names, (parent, view, n, id) -> {JSONObject x=a.optJSONObject(n);if(x==null)return;String detail="درخواست:\n"+x.optString("request")+"\n\nپاسخ Manus:\n"+x.optString("answer","هنوز آماده نیست.");new AlertDialog.Builder(this).setTitle(names[n]).setMessage(detail).setPositiveButton("بستن",null).setNegativeButton("حذف از صندوق",(dd,w)->confirmDeleteBridge(x.optInt("issue_number"))).show();});
+        });}catch(Exception e){runOnUiThread(()->toast(networkError(e)));}});
     }
-    private void deleteBridge(int issue){io.execute(()->{try{request("/api/bridge-inbox/"+issue,"DELETE",null);runOnUiThread(()->toast("از صندوق SYNORA حذف شد."));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});}
+    private void confirmDeleteBridge(int issue){
+        if(issue<=0){toast("شناسهٔ درخواست برای حذف معتبر نیست.");return;}
+        new AlertDialog.Builder(this).setTitle("حذف از صندوق").setMessage("این درخواست فقط از صندوق SYNORA حذف می‌شود و گفت‌وگوی شما را حذف نمی‌کند. ادامه می‌دهی؟").setNegativeButton("انصراف",null).setPositiveButton("حذف",(d,w)->deleteBridge(issue)).show();
+    }
+    private void deleteBridge(int issue){io.execute(()->{try{request("/api/bridge-inbox/"+issue,"DELETE",null);runOnUiThread(()->{toast("درخواست با موفقیت از صندوق حذف شد.");showBridge();});}catch(Exception e){runOnUiThread(()->toast("حذف از صندوق انجام نشد: "+networkError(e)));}});}
     private void showBuilds(){
         io.execute(()->{try{JSONObject d=request("/api/builds","GET",null);JSONArray a=d.optJSONArray("builds");runOnUiThread(()->{
             String[] names=new String[a==null?0:a.length()];for(int i=0;i<names.length;i++){JSONObject x=a.optJSONObject(i);names[i]=x.optString("status")+" · "+x.optString("filename");}
@@ -264,13 +278,15 @@ public final class NativeManagementActivity extends Activity {
     }
     private void showTrash(){
         io.execute(()->{try{JSONObject d=request("/api/history","GET",null);JSONObject h=d.optJSONObject("history");JSONArray c=h==null?new JSONArray():h.optJSONArray("chats");JSONArray t=h==null?new JSONArray():h.optJSONArray("trash");long ver=h==null?-1:h.optLong("updatedAt",-1);chats=c==null?new JSONArray():c;trash=t==null?new JSONArray():t;historyVersion=ver;
-            runOnUiThread(()->{if(trash.length()==0){toast("سطل زباله خالی است.");return;}String[] names=new String[trash.length()];for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);names[i]=x==null?"":x.optString("title","گفتگو");}
-                new AlertDialog.Builder(this).setTitle("سطل زباله · برای بازیابی انتخاب کن").setItems(names,(di,n)->{JSONObject selected=trash.optJSONObject(n);if(selected==null)return;new AlertDialog.Builder(this).setTitle("بازیابی گفتگو").setMessage(selected.optString("title")).setNegativeButton("انصراف",null).setPositiveButton("بازیابی",(dd,w)->restoreChat(selected)).setNeutralButton("حذف دائمی",(dd,w)->deleteTrash(selected)).show();}).show();});
-        }catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+            runOnUiThread(()->{if(trash.length()==0){toast("سطل زباله خالی است؛ گفتگویی برای بازیابی یا حذف دائمی وجود ندارد.");return;}String[] names=new String[trash.length()];for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);names[i]=x==null?"گفتگو":x.optString("title","گفتگو");}
+                new AlertDialog.Builder(this).setTitle("سطل زباله · یک گفتگو را انتخاب کن").setItems(names,(di,n)->{JSONObject selected=trash.optJSONObject(n);if(selected==null)return;new AlertDialog.Builder(this).setTitle("عملیات روی گفتگو").setMessage("«"+selected.optString("title","گفتگو")+"»\n\nبازیابی آن را به تاریخچه برمی‌گرداند. حذف دائمی غیرقابل‌بازگشت است.").setNegativeButton("بستن",null).setPositiveButton("بازیابی",(dd,w)->restoreChat(selected)).setNeutralButton("حذف دائمی",(dd,w)->confirmPermanentDelete(selected)).show();}).show();});
+        }catch(Exception e){runOnUiThread(()->toast("خواندن سطل زباله انجام نشد: "+networkError(e)));}});
     }
-    private void saveHistory(){io.execute(()->{try{JSONObject h=new JSONObject();h.put("chats",chats);h.put("trash",trash);JSONObject b=new JSONObject();b.put("history",h);b.put("expectedUpdatedAt",historyVersion<0?JSONObject.NULL:historyVersion);request("/api/history","POST",b);runOnUiThread(()->toast("تاریخچه ذخیره شد."));}catch(Exception e){runOnUiThread(()->toast("ذخیره تاریخچه ناموفق بود: "+e.getMessage()));}});}
-    private void restoreChat(JSONObject item){JSONArray n=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))n.put(x);}trash=n;chats.put(item);saveHistory();}
-    private void deleteTrash(JSONObject item){JSONArray n=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))n.put(x);}trash=n;saveHistory();}
+    private void saveHistory(String successMessage,JSONArray oldChats,JSONArray oldTrash){io.execute(()->{try{JSONObject h=new JSONObject();h.put("chats",chats);h.put("trash",trash);JSONObject b=new JSONObject();b.put("history",h);b.put("expectedUpdatedAt",historyVersion<0?JSONObject.NULL:historyVersion);request("/api/history","POST",b);JSONObject saved=request("/api/history","GET",null).optJSONObject("history");if(saved!=null)historyVersion=saved.optLong("updatedAt",historyVersion);runOnUiThread(()->toast(successMessage));}catch(Exception e){chats=oldChats;trash=oldTrash;runOnUiThread(()->toast("همگام‌سازی تاریخچه انجام نشد؛ تغییری اعمال نشد: "+networkError(e)));}});}
+    private void restoreChat(JSONObject item){try{JSONArray oldChats=new JSONArray(chats.toString()),oldTrash=new JSONArray(trash.toString()),next=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))next.put(x);}trash=next;if(findById(chats,item.optString("id"))==null)chats.put(item);saveHistory("گفتگو با موفقیت بازیابی شد.",oldChats,oldTrash);}catch(Exception e){toast("بازیابی گفتگو انجام نشد: "+e.getMessage());}}
+    private void confirmPermanentDelete(JSONObject item){new AlertDialog.Builder(this).setTitle("تأیید حذف دائمی").setMessage("این گفتگو برای همیشه از تاریخچه و سطل زباله حذف می‌شود و قابل بازیابی نیست. برای ادامه، حذف دائمی را تأیید کن.").setNegativeButton("انصراف",null).setPositiveButton("تأیید حذف دائمی",(d,w)->deleteTrash(item)).show();}
+    private void deleteTrash(JSONObject item){try{JSONArray oldChats=new JSONArray(chats.toString()),oldTrash=new JSONArray(trash.toString()),next=new JSONArray();for(int i=0;i<trash.length();i++){JSONObject x=trash.optJSONObject(i);if(x!=null&&!x.optString("id").equals(item.optString("id")))next.put(x);}trash=next;saveHistory("گفتگو برای همیشه حذف شد.",oldChats,oldTrash);}catch(Exception e){toast("حذف دائمی انجام نشد: "+e.getMessage());}}
+    private JSONObject findById(JSONArray source,String id){if(source==null||id==null)return null;for(int i=0;i<source.length();i++){JSONObject x=source.optJSONObject(i);if(x!=null&&id.equals(x.optString("id")))return x;}return null;}
     private void showBackup(){
         new AlertDialog.Builder(this).setTitle("پشتیبان‌گیری SYNORA").setMessage("خروجی شامل متن گفتگوها، سطل زباله و ارجاع رسانه‌هاست؛ خود فایل رسانه‌ای جداگانه ذخیره نمی‌شود.").setNeutralButton("ذخیره پشتیبان",(d,w)->exportBackup()).setPositiveButton("بازیابی فایل",(d,w)->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK_BACKUP);}).setNegativeButton("بستن",null).show();
     }
