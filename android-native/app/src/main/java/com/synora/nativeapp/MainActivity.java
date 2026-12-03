@@ -617,14 +617,27 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(-1, dp(48));
         playParams.topMargin = dp(12);
         content.addView(play, playParams);
+        Button resume = button("↻ پیگیری آخرین درخواست ویدیو", false);
+        resume.setVisibility(View.GONE);
+        LinearLayout.LayoutParams resumeParams = new LinearLayout.LayoutParams(-1, dp(46));
+        resumeParams.topMargin = dp(8);
+        content.addView(resume, resumeParams);
         final String[] latestVideoUrl = new String[1];
         play.setOnClickListener(v -> openVideoUrl(latestVideoUrl[0]));
+        resume.setOnClickListener(v -> resumeLatestVideoTask(generate, status, play, resume, latestVideoUrl));
         generate.setEnabled(false);
-        loadHistory(false, () -> generate.setEnabled(true));
-        generate.setOnClickListener(v -> startVideoGeneration(prompt, generate, status, play, latestVideoUrl));
+        loadHistory(false, () -> {
+            generate.setEnabled(true);
+            JSONObject pendingVideo = findPendingVideoChat();
+            if (pendingVideo != null) {
+                resume.setVisibility(View.VISIBLE);
+                status.setText("یک درخواست ویدیوی قبلی در تاریخچه وجود دارد؛ می‌توانی پیگیری آن را ادامه بدهی.");
+            }
+        });
+        generate.setOnClickListener(v -> startVideoGeneration(prompt, generate, status, play, resume, latestVideoUrl));
     }
 
-    private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, String[] latestVideoUrl) {
+    private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl) {
         String description = prompt.getText().toString().trim();
         if (description.isEmpty()) {
             prompt.setError("توضیح ویدیو را وارد کن.");
@@ -641,7 +654,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (token == null || token.isEmpty()) {
-            showTokenDialog(() -> startVideoGeneration(prompt, generate, status, play, latestVideoUrl));
+            showTokenDialog(() -> startVideoGeneration(prompt, generate, status, play, resume, latestVideoUrl));
             return;
         }
         if (!historyLoaded) {
@@ -653,6 +666,7 @@ public class MainActivity extends Activity {
         generate.setText("در حال ارسال درخواست…");
         status.setText("درخواست به Manus ارسال می‌شود. ممکن است ساخت ویدیو چند دقیقه طول بکشد.");
         play.setVisibility(View.GONE);
+        resume.setVisibility(View.GONE);
         latestVideoUrl[0] = null;
         final String requestKey = UUID.randomUUID().toString();
         final String taskPrompt = "لطفاً بر اساس توضیح زیر یک ویدیوی واقعی تولید کن. فایل نهایی را به‌صورت پیوست ویدیویی قابل‌پخش (ترجیحاً MP4) به همین تسک اضافه کن؛ فقط متن یا سناریو تحویل نده. اگر امکان تولید ویدیو در دسترس نیست، صریح اعلام کن و لینک ساختگی ارائه نکن.\n\nتوضیح ویدیو: " + description;
@@ -685,7 +699,7 @@ public class MainActivity extends Activity {
                         persistHistory();
                         status.setText("درخواست ثبت شد؛ Manus در حال ساخت ویدیو است…");
                         generate.setText("در حال ساخت ویدیو…");
-                        pollVideoTask(taskId, chatId, description, token, generate, status, play, latestVideoUrl);
+                        pollVideoTask(taskId, chatId, description, token, generate, status, play, resume, latestVideoUrl);
                     } catch (Exception e) {
                         generate.setEnabled(true);
                         generate.setText("تلاش دوباره");
@@ -702,7 +716,67 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void pollVideoTask(String taskId, String chatId, String prompt, String token, Button generate, TextView status, Button play, String[] latestVideoUrl) {
+    private JSONObject findPendingVideoChat() {
+        for (int i = historyChats.length() - 1; i >= 0; i--) {
+            JSONObject chat = historyChats.optJSONObject(i);
+            if (chat == null || !"manus".equals(chat.optString("provider_id"))) continue;
+            String taskId = chat.optString("task_id", "");
+            if (taskId.isEmpty() || "null".equals(taskId)) continue;
+            JSONArray messages = chat.optJSONArray("messages");
+            if (messages == null) continue;
+            boolean hasVideo = false;
+            String userPrompt = "";
+            for (int j = 0; j < messages.length(); j++) {
+                JSONObject message = messages.optJSONObject(j);
+                if (message == null) continue;
+                if ("user".equals(message.optString("role"))) userPrompt = message.optString("content", userPrompt);
+                JSONObject media = message.optJSONObject("media");
+                if (media != null && "video".equals(media.optString("type"))) hasVideo = true;
+            }
+            if (!hasVideo && !userPrompt.isEmpty()) {
+                String prefix = "توضیح ویدیو: ";
+                int at = userPrompt.lastIndexOf(prefix);
+                if (at >= 0) userPrompt = userPrompt.substring(at + prefix.length()).trim();
+                return new JSONObject(chat.toString()) {{
+                    try { put("_resume_prompt", userPrompt); } catch (Exception ignored) { }
+                }};
+            }
+        }
+        return null;
+    }
+
+    private void resumeLatestVideoTask(Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl) {
+        JSONObject chat = findPendingVideoChat();
+        if (chat == null) {
+            resume.setVisibility(View.GONE);
+            status.setText("درخواست ویدیوی قابل پیگیری در تاریخچه پیدا نشد.");
+            return;
+        }
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            status.setText("خواندن توکن امن ناموفق بود.");
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> resumeLatestVideoTask(generate, status, play, resume, latestVideoUrl));
+            return;
+        }
+        String taskId = chat.optString("task_id", "");
+        String chatId = chat.optString("id", "");
+        String prompt = chat.optString("_resume_prompt", "درخواست ویدیویی قبلی");
+        if (taskId.isEmpty() || chatId.isEmpty()) {
+            status.setText("اطلاعات درخواست قبلی کامل نیست.");
+            return;
+        }
+        resume.setEnabled(false);
+        generate.setEnabled(false);
+        generate.setText("در حال پیگیری…");
+        status.setText("در حال بررسی همان درخواست قبلی در Manus؛ درخواست تازه‌ای ساخته نمی‌شود.");
+        pollVideoTask(taskId, chatId, prompt, token, generate, status, play, resume, latestVideoUrl);
+    }
+
+    private void pollVideoTask(String taskId, String chatId, String prompt, String token, Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl) {
         network.execute(() -> {
             Exception lastError = null;
             String lastAnswer = "";
@@ -736,6 +810,7 @@ public class MainActivity extends Activity {
                             persistHistory();
                             latestVideoUrl[0] = videoUrl;
                             play.setVisibility(View.VISIBLE);
+                            resume.setVisibility(View.GONE);
                             status.setText("ویدیو آماده شد و در گالری SYNORA ثبت شد.");
                             generate.setEnabled(true);
                             generate.setText("ساخت ویدیوی جدید");
@@ -757,6 +832,8 @@ public class MainActivity extends Activity {
                 status.setText(message);
                 generate.setEnabled(true);
                 generate.setText("ارسال درخواست تازه");
+                resume.setVisibility(View.VISIBLE);
+                resume.setEnabled(true);
             });
         });
     }
