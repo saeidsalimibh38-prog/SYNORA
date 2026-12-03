@@ -10,12 +10,13 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "check": "node --check api/index.js && node --check src/server.js && node --check src/providers/manus.js && node --check src/providers/portable.js && node --check src/worker.js",
+    "check": "node --check api/index.js && node --check src/server.js && node --check src/independent-adapters.js && node --check src/providers/manus.js && node --check src/providers/portable.js && node --check src/worker.js",
     "cf:dev": "npx wrangler dev",
     "cf:deploy": "npx wrangler deploy"
   },
   "dependencies": {
     "fflate": "^0.8.2",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "@aws-sdk/client-s3": "^3.900.0"
   }
 }
