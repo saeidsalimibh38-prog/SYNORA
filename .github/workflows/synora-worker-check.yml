@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - synora-web-worker
+      - synora-image-integration-20261202
       - fix/video-template-newline-stage-1
     paths:
       - 'src/worker.js'
