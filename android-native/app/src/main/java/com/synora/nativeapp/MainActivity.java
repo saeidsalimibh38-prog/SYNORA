@@ -6,6 +6,8 @@ import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.content.Intent;
+import android.content.ClipboardManager;
+import android.content.ClipData;
 import android.net.Uri;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -1531,6 +1533,23 @@ public class MainActivity extends Activity {
         bubble.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         bubble.setPadding(dp(14), dp(11), dp(14), dp(11));
         bubble.setBackground(shape(user ? Color.rgb(35, 54, 91) : PANEL, user ? Color.rgb(59, 78, 119) : LINE, 16));
+        bubble.setTextIsSelectable(true);
+        bubble.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this).setTitle("عملیات روی پیام").setItems(new String[]{"کپی متن", "اشتراک‌گذاری"}, (dialog, choice) -> {
+                if (choice == 0) {
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("SYNORA", message));
+                    Toast.makeText(this, "متن پیام کپی شد.", Toast.LENGTH_SHORT).show();
+                } else {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_TEXT, message);
+                    try { startActivity(Intent.createChooser(share, "اشتراک‌گذاری پیام")); }
+                    catch (Exception e) { Toast.makeText(this, "اشتراک‌گذاری در دسترس نیست.", Toast.LENGTH_LONG).show(); }
+                }
+            }).show();
+            return true;
+        });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
             user ? (int)(getResources().getDisplayMetrics().widthPixels * .82f) : -1, -2);
         params.gravity = user ? Gravity.START : Gravity.END;
