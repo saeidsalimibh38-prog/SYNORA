@@ -71,6 +71,8 @@ public class MainActivity extends Activity {
     private String activeChatId;
     private JSONObject activeChat;
     private LinearLayout activeMessageList;
+    private LinearLayout chatComposer;
+    private Typeface appTypeface;
     private EditText activeChatInput;
     private Button activeChatSend;
     private View activeWelcome;
@@ -90,6 +92,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
+        try { appTypeface = Typeface.createFromAsset(getAssets(), "fonts/MarkaziText.ttf"); } catch (Exception ignored) { appTypeface = Typeface.create("serif", Typeface.NORMAL); }
         showPage("home");
     }
 
@@ -110,7 +113,7 @@ public class MainActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        view.setTypeface(appTypeface != null ? appTypeface : Typeface.create("serif", Typeface.NORMAL), bold ? Typeface.BOLD : Typeface.NORMAL);
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
         return view;
@@ -132,6 +135,8 @@ public class MainActivity extends Activity {
     private void showPage(String page) {
         if ("tools".equals(page)) { startActivity(new Intent(this, NativeManagementActivity.class)); return; }
         currentPage = page;
+        chatComposer = null;
+        getWindow().setSoftInputMode("chat".equals(page) ? android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE : android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         root = vertical();
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setBackgroundColor(BG);
@@ -150,8 +155,17 @@ public class MainActivity extends Activity {
         brand.addView(text("SYNORA", 18, TEXT, true));
         brand.addView(text("فضای کاری هوشمند", 10, MUTED, false));
         header.addView(brand, brandParams);
-        TextView pageName = text(pageTitle(page), 12, CYAN, true);
+        TextView pageName = text(pageTitle(page), 11, CYAN, true);
         header.addView(pageName);
+        Button management = button("☷", false);
+        management.setTextSize(19);
+        management.setMinWidth(0);
+        management.setMinimumWidth(0);
+        management.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams managementParams = new LinearLayout.LayoutParams(dp(42), dp(42));
+        managementParams.setMargins(dp(8), 0, 0, 0);
+        header.addView(management, managementParams);
+        management.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
         root.addView(header);
 
         View divider = new View(this);
@@ -167,7 +181,13 @@ public class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         buildPageContent(content, page);
 
-        root.addView(buildNavigation(page));
+        if ("chat".equals(page) && chatComposer != null) {
+            LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
+            composerParams.setMargins(dp(12), dp(6), dp(12), dp(8));
+            root.addView(chatComposer, composerParams);
+        } else {
+            root.addView(buildNavigation(page));
+        }
         setContentView(root);
     }
 
@@ -207,14 +227,6 @@ public class MainActivity extends Activity {
         }
         if ("home".equals(page)) {
             addHero(content);
-            addSectionTitle(content, "فضای کاری", "قابلیت‌های اصلی");
-            addCard(content, "◉", "گفتگوی هوشمند", "Manus، Gemini و مدل‌های رایگان", "chat");
-            addCard(content, "▧", "ساخت و ویرایش تصویر", "ساخت تصویر با مدل رایگان FLUX", "media");
-            addCard(content, "▣", "گالری تصاویر و ویدیوها", "همه خروجی‌های ذخیره‌شده در تاریخچه SYNORA", "gallery");
-            addCard(content, "▶", "ساخت ویدیو", "تولید و مدیریت ویدیوها با Manus", "video");
-            addCard(content, "◷", "تاریخچه گفتگوها", "مشاهده و ادامه گفتگوهای ذخیره‌شده", "history");
-            addCard(content, "▦", "ابزارها", "فایل‌ها، ساخت APK و امکانات جانبی", "tools");
-            addCard(content, "⚙", "تنظیمات", "اتصال‌ها و تنظیمات برنامه", "settings");
         } else {
             addSectionTitle(content, pageTitle(page), "صفحه بومی اندروید");
             String description;
@@ -349,9 +361,7 @@ public class MainActivity extends Activity {
         composer.addView(send, new LinearLayout.LayoutParams(dp(42), dp(42)));
         activeChatInput = input;
         activeChatSend = send;
-        LinearLayout.LayoutParams composerParams = new LinearLayout.LayoutParams(-1, -2);
-        composerParams.topMargin = dp(18);
-        content.addView(composer, composerParams);
+        chatComposer = composer;
 
         attach.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -382,7 +392,6 @@ public class MainActivity extends Activity {
             renderActiveChat();
             send.setEnabled(true);
         });
-        addInfoPanel(content, "گفتگوها در تاریخچهٔ SYNORA ذخیره و با سرویس فعلی همگام می‌شوند.");
     }
 
 
@@ -1978,33 +1987,30 @@ public class MainActivity extends Activity {
 
     private void addHero(LinearLayout content) {
         LinearLayout hero = vertical();
-        hero.setPadding(dp(18), dp(20), dp(18), dp(20));
-        hero.setBackground(shape(Color.rgb(13, 36, 61), Color.rgb(39, 92, 130), 22));
-        LinearLayout brandLine = horizontal();
+        hero.setGravity(Gravity.CENTER);
+        hero.setPadding(dp(22), dp(36), dp(22), dp(36));
+        hero.setBackground(shape(Color.rgb(12, 31, 53), Color.rgb(35, 75, 111), 24));
         ImageView heroLogo = new ImageView(this);
         heroLogo.setImageResource(R.drawable.synora_logo);
         heroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        brandLine.addView(heroLogo, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        TextView brandText = text("SYNORA  /  فضای کاری هوشمند", 11, CYAN, true);
-        LinearLayout.LayoutParams brandTextParams = new LinearLayout.LayoutParams(-2, -2);
-        brandTextParams.setMargins(dp(10), 0, 0, 0);
-        brandLine.addView(brandText, brandTextParams);
-        hero.addView(brandLine);
-        TextView title = text("همه ابزارها،\nدر یک اپلیکیشن مستقل.", 25, TEXT, true);
+        hero.addView(heroLogo, new LinearLayout.LayoutParams(dp(116), dp(116)));
+        TextView title = text("SYNORA", 28, TEXT, true);
+        title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-        titleParams.topMargin = dp(12);
+        titleParams.topMargin = dp(14);
         hero.addView(title, titleParams);
-        TextView subtitle = text("گفتگو، ساخت تصویر و ویدیو، تاریخچه و مدیریت ابزارها؛ با صفحه‌های اختصاصی اندروید.", 12, MUTED, false);
+        TextView subtitle = text("فضای هوشمند گفتگو و خلاقیت", 14, MUTED, false);
+        subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
-        subParams.topMargin = dp(9);
+        subParams.topMargin = dp(7);
         hero.addView(subtitle, subParams);
-        Button startChat = button("شروع گفتگوی جدید  ➤", true);
-        LinearLayout.LayoutParams chatParams = new LinearLayout.LayoutParams(-1, dp(48));
-        chatParams.topMargin = dp(16);
+        Button startChat = button("شروع گفت‌وگوی جدید  ➤", true);
+        LinearLayout.LayoutParams chatParams = new LinearLayout.LayoutParams(-1, dp(58));
+        chatParams.topMargin = dp(28);
         hero.addView(startChat, chatParams);
         startChat.setOnClickListener(v -> startNewChat());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(22);
+        params.topMargin = dp(54);
         content.addView(hero, params);
     }
 
