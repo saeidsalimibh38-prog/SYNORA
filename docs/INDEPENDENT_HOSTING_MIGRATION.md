@@ -210,3 +210,65 @@ Do not connect a public production domain or direct real work to this independen
 ### Vercel runtime configuration check
 
 The Vercel entry point is `api/index.js`, which exports the existing request handler and disables automatic body parsing. The current Hobby documentation lists a 300-second maximum for Node.js Functions with Fluid Compute, matching the current function configuration. This remains a request-scoped serverless runtime, not a persistent Node process.
+
+
+## Full route-handler portability pass — 2026-12-03
+
+The independent Node server now invokes the same shared request handler used by the Cloudflare Worker. This avoids maintaining a second, incomplete copy of the application routes and preserves the existing request/response contracts while the runtime bindings are replaced.
+
+### Route families now routed through the shared handler
+
+- Full conversation history read/write and trash synchronization.
+- Provider discovery, free OpenRouter model discovery, Manus/Gemini/OpenRouter tasks, attachments, ZIP text extraction, task messages and result retrieval.
+- Image generation/editing, image quota and image retrieval.
+- Agnes video creation/status/playback and signed Manus video playback.
+- APK build dispatch/status/download and GitHub Actions bridge task, inbox, file and build callbacks.
+- Usage counters, idempotency inspection/replay, monitoring events and connectivity diagnostics.
+- The existing RTL frontend, security headers, authentication, rate limiting, request validation and media range responses.
+
+### Cloudflare binding replacements
+
+- `SYNORA_HISTORY` is implemented as a PostgreSQL-backed KV-compatible adapter. Text and metadata live in PostgreSQL; binary values use the configured S3-compatible bucket when available, otherwise PostgreSQL BYTEA is used.
+- `SYNORA_IDEMPOTENCY` is implemented with PostgreSQL transactions and advisory locks, including usage counters and daily image quota.
+- `SYNORA_RATE_LIMITER` is implemented as a PostgreSQL fixed-window limiter.
+- `AI.run` is bridged to the Cloudflare Workers AI REST API. This keeps the current FLUX generation/edit models working, but image generation/editing still requires optional Cloudflare AI account credentials. The website, Node API, task routing, history and primary storage do not run on Cloudflare.
+- Video generation continues to use the existing Agnes API integration; APK building and bridge callbacks continue to use GitHub Actions.
+
+### Independent runtime environment variables
+
+Required for the full API:
+- `DATABASE_URL`
+- `SYNORA_API_TOKEN` (new independent token; do not reuse the production secret)
+
+Provider integrations, when enabled:
+- `MANUS_API_KEY`
+- `GEMINI_API_KEY`
+- `OPENROUTER_API_KEY`
+- `AGNES_API_KEY` for video generation
+- `GITHUB_ACTIONS_TOKEN` for APK builds and GitHub bridge operations
+- `BRIDGE_API_SECRET` for the private bridge endpoints
+
+Optional S3-compatible object storage:
+- `S3_ENDPOINT`
+- `S3_BUCKET`
+- `S3_ACCESS_KEY_ID`
+- `S3_SECRET_ACCESS_KEY`
+- `S3_REGION` (defaults to `auto`)
+- `S3_FORCE_PATH_STYLE` (defaults to `true`)
+
+Optional image/edit engine bridge:
+- `CF_ACCOUNT_ID`
+- `CF_API_TOKEN`
+
+Operational settings:
+- `SYNORA_RATE_LIMIT_MAX` (requests per minute per limiter key; defaults to 100)
+- `PGPOOL_MAX` (defaults to 8)
+- `PGSSLMODE=disable` only for a trusted local PostgreSQL connection; otherwise TLS verification is used with the provider's standard hosted-database configuration.
+
+### Validation status
+
+- The shared-handler migration is committed only to `synora-independent-hosting`.
+- The production branch and production Worker were not changed.
+- CI is being used to verify package installation, syntax, server startup, frontend delivery and unauthenticated API rejection.
+- Live database, S3, provider, image/video, GitHub Actions and APK workflows still require independent-host credentials and end-to-end testing. No real provider requests or paid model calls have been made by this code change.
+- Do not cut over or treat the independent deployment as production-ready until `/ready` succeeds and each configured integration has been checked.
