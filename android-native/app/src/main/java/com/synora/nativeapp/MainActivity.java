@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String selectedProviderId = "manus";
+    private String selectedModelId;
     private String pendingMessage;
     private String pendingIdempotencyKey;
     private String pendingTaskId;
