@@ -18,7 +18,7 @@ function json(res, status, body) {
 
 function authorized(req) {
   const expected = process.env.SYNORA_API_TOKEN || "";
-  const actual = (req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+  const actual = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!expected || !actual) return false;
   const a = Buffer.from(actual);
   const b = Buffer.from(expected);
@@ -46,7 +46,7 @@ async function bodyJson(req) {
 
 function serveApp(res) {
   const nonce = randomBytes(16).toString("base64");
-  const html = WEB_APP.replace(/<script\\b(?![^>]*\\bnonce=)/gi, `<script nonce="${nonce}"`);
+  const html = WEB_APP.replace(/<script\b(?![^>]*\bnonce=)/gi, `<script nonce="${nonce}"`);
   const csp = `default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data: https://manuscdn.com https://*.manuscdn.com; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'`;
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
@@ -88,7 +88,7 @@ const server = createServer(async (req, res) => {
       });
     }
 
-    const match = url.pathname.match(/^\\/api\\/tasks\\/([^/]+)\\/messages$/);
+    const match = url.pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
     if (match && !TASK_ID.test(match[1])) {
       return json(res, 400, { ok: false, error: "Invalid task ID." });
     }
