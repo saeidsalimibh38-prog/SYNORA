@@ -2739,7 +2739,7 @@ async function handle(request, env) {
     if (!openRouterProvider.isConfigured(env)) return json({ ok: false, error: "OpenRouter is not configured." }, 503);
     try {
       const response = await fetch("https://openrouter.ai/api/v1/models", {
-        headers: { "Accept": "application/json", "X-Title": "SYNORA" },
+        headers: { "Accept": "application/json", "Authorization": "Bearer " + env.OPENROUTER_API_KEY, "X-Title": "SYNORA" },
         signal: AbortSignal.timeout(15000)
       });
       if (!response.ok) return json({ ok: false, error: "فهرست مدل‌های OpenRouter در دسترس نیست (HTTP " + response.status + ")." }, 502);
