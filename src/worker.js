@@ -2284,7 +2284,7 @@ async function handle(request, env) {
     crypto.getRandomValues(nonceBytes);
     const nonce = btoa(String.fromCharCode(...nonceBytes));
     const html = WEB_APP.replace(/<script\b(?![^>]*\bnonce=)/gi, `<script nonce="${nonce}"`);
-    const csp = `default-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'`;
+    const csp = `default-src 'self'; img-src 'self' blob: data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'`;
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": csp } });
   }
 
