@@ -118,7 +118,7 @@ function monitoringRoute(path) {
   return path.startsWith("/api/") ? "api_other" : "other";
 }
 
-async function recordMonitoringEvent(env, request, response, startedAt, error = null) {
+export async function recordMonitoringEvent(env, request, response, startedAt, error = null) {
   try {
     if (!env.SYNORA_HISTORY) return;
     const url = new URL(request.url);
