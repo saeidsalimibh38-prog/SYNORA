@@ -189,6 +189,10 @@ public class MainActivity extends Activity {
             addGalleryScreen(content);
             return;
         }
+        if ("video".equals(page)) {
+            addVideoStudioScreen(content);
+            return;
+        }
         if ("home".equals(page)) {
             addHero(content);
             addSectionTitle(content, "فضای کاری", "قابلیت‌های اصلی");
@@ -573,6 +577,198 @@ public class MainActivity extends Activity {
             persistHistory();
         } catch (Exception e) {
             Toast.makeText(this, "تصویر ساخته شد، اما ثبت آن در تاریخچه انجام نشد.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void addVideoStudioScreen(LinearLayout content) {
+        addSectionTitle(content, "استودیوی ویدیو", "تولید ویدیو با Manus");
+        addInfoPanel(content, "توضیحت را بنویس تا درخواست از مسیر فعلی SYNORA به Manus فرستاده شود. پس از آماده‌شدن فایل ویدیویی، خروجی خودکار در گالری ثبت می‌شود. زمان ساخت به پیچیدگی درخواست بستگی دارد.");
+        TextView provider = text("سرویس فعال: Manus", 11, CYAN, true);
+        provider.setPadding(dp(12), dp(10), dp(12), dp(10));
+        provider.setBackground(shape(PANEL, LINE, 12));
+        LinearLayout.LayoutParams providerParams = new LinearLayout.LayoutParams(-1, -2);
+        providerParams.bottomMargin = dp(12);
+        content.addView(provider, providerParams);
+
+        EditText prompt = new EditText(this);
+        prompt.setTextColor(TEXT);
+        prompt.setHintTextColor(MUTED);
+        prompt.setHint("مثلاً: یک ویدیوی کوتاه سینمایی از حرکت آرام ابرها بر فراز کوهستان…");
+        prompt.setTextSize(14);
+        prompt.setMinLines(4);
+        prompt.setMaxLines(8);
+        prompt.setGravity(Gravity.TOP | Gravity.RIGHT);
+        prompt.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        prompt.setPadding(dp(14), dp(13), dp(14), dp(13));
+        prompt.setBackground(shape(PANEL, LINE, 15));
+        content.addView(prompt, new LinearLayout.LayoutParams(-1, -2));
+
+        Button generate = button("ارسال درخواست ساخت ویدیو", true);
+        LinearLayout.LayoutParams generateParams = new LinearLayout.LayoutParams(-1, dp(50));
+        generateParams.topMargin = dp(12);
+        content.addView(generate, generateParams);
+        TextView status = text("درخواست فقط با زدن دکمه ارسال می‌شود. پردازش تابع دسترسی Manus است.", 11, MUTED, false);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+        statusParams.topMargin = dp(10);
+        content.addView(status, statusParams);
+        Button play = button("▶ پخش ویدیوی ساخته‌شده", false);
+        play.setVisibility(View.GONE);
+        LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(-1, dp(48));
+        playParams.topMargin = dp(12);
+        content.addView(play, playParams);
+        final String[] latestVideoUrl = new String[1];
+        play.setOnClickListener(v -> openVideoUrl(latestVideoUrl[0]));
+        generate.setEnabled(false);
+        loadHistory(false, () -> generate.setEnabled(true));
+        generate.setOnClickListener(v -> startVideoGeneration(prompt, generate, status, play, latestVideoUrl));
+    }
+
+    private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, String[] latestVideoUrl) {
+        String description = prompt.getText().toString().trim();
+        if (description.isEmpty()) {
+            prompt.setError("توضیح ویدیو را وارد کن.");
+            return;
+        }
+        if (description.length() > 4000) {
+            prompt.setError("توضیح ویدیو حداکثر ۴۰۰۰ نویسه باشد.");
+            return;
+        }
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> startVideoGeneration(prompt, generate, status, play, latestVideoUrl));
+            return;
+        }
+        if (!historyLoaded) {
+            status.setText("ابتدا تاریخچهٔ SYNORA را همگام می‌کنم؛ پس از پایان دوباره تلاش کن.");
+            loadHistory(true, () -> status.setText("تاریخچه همگام شد؛ حالا درخواست را ارسال کن."));
+            return;
+        }
+        generate.setEnabled(false);
+        generate.setText("در حال ارسال درخواست…");
+        status.setText("درخواست به Manus ارسال می‌شود. ممکن است ساخت ویدیو چند دقیقه طول بکشد.");
+        play.setVisibility(View.GONE);
+        latestVideoUrl[0] = null;
+        final String requestKey = UUID.randomUUID().toString();
+        final String taskPrompt = "لطفاً بر اساس توضیح زیر یک ویدیوی واقعی تولید کن. فایل نهایی را به‌صورت پیوست ویدیویی قابل‌پخش (ترجیحاً MP4) به همین تسک اضافه کن؛ فقط متن یا سناریو تحویل نده. اگر امکان تولید ویدیو در دسترس نیست، صریح اعلام کن و لینک ساختگی ارائه نکن.\n\nتوضیح ویدیو: " + description;
+        network.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("message", taskPrompt);
+                body.put("provider_id", "manus");
+                body.put("title", "ویدیو: " + description.substring(0, Math.min(42, description.length())));
+                body.put("idempotency_key", requestKey);
+                JSONObject response = requestJson("/api/tasks", "POST", token, body);
+                String taskId = response.optString("task_id", "");
+                if (!response.optBoolean("ok") || taskId.isEmpty()) throw new Exception(response.optString("error", "شناسهٔ درخواست از Manus دریافت نشد."));
+                mainHandler.post(() -> {
+                    try {
+                        JSONObject chat = new JSONObject();
+                        String chatId = UUID.randomUUID().toString();
+                        chat.put("id", chatId);
+                        chat.put("title", "ویدیو: " + description.substring(0, Math.min(42, description.length())));
+                        chat.put("provider_id", "manus");
+                        chat.put("task_id", taskId);
+                        chat.put("lastAnswer", JSONObject.NULL);
+                        chat.put("pendingRequestKey", requestKey);
+                        chat.put("createdAt", System.currentTimeMillis());
+                        chat.put("updatedAt", System.currentTimeMillis());
+                        JSONArray messages = new JSONArray();
+                        messages.put(new JSONObject().put("role", "user").put("content", taskPrompt).put("at", System.currentTimeMillis()));
+                        chat.put("messages", messages);
+                        historyChats.put(chat);
+                        persistHistory();
+                        status.setText("درخواست ثبت شد؛ Manus در حال ساخت ویدیو است…");
+                        generate.setText("در حال ساخت ویدیو…");
+                        pollVideoTask(taskId, chatId, description, token, generate, status, play, latestVideoUrl);
+                    } catch (Exception e) {
+                        generate.setEnabled(true);
+                        generate.setText("تلاش دوباره");
+                        status.setText("درخواست ثبت شد، اما ذخیره تاریخچه ناموفق بود: " + e.getMessage());
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    generate.setEnabled(true);
+                    generate.setText("ارسال دوباره");
+                    status.setText("ارسال درخواست ناموفق بود: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void pollVideoTask(String taskId, String chatId, String prompt, String token, Button generate, TextView status, Button play, String[] latestVideoUrl) {
+        network.execute(() -> {
+            Exception lastError = null;
+            String lastAnswer = "";
+            for (int attempt = 0; attempt < 72; attempt++) {
+                if (attempt > 0) {
+                    try { Thread.sleep(5000); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                }
+                try {
+                    JSONObject result = requestJson("/api/tasks/" + taskId + "/result", "GET", token, null);
+                    String answer = result.optString("answer", "").trim();
+                    if (!answer.isEmpty()) lastAnswer = answer;
+                    JSONObject media = result.optJSONObject("media");
+                    String videoUrl = media == null ? "" : media.optString("url", "");
+                    if (media != null && "video".equals(media.optString("type", "")) && videoUrl.startsWith("https://")) {
+                        JSONObject savedMedia = new JSONObject(media.toString());
+                        savedMedia.put("prompt", prompt);
+                        final String finalAnswer = lastAnswer.isEmpty() ? "ویدیوی ساخته‌شده با Manus" : lastAnswer;
+                        mainHandler.post(() -> {
+                            JSONObject target = findChat(historyChats, chatId);
+                            if (target != null) {
+                                try {
+                                    JSONArray messages = target.optJSONArray("messages");
+                                    if (messages == null) messages = new JSONArray();
+                                    messages.put(new JSONObject().put("role", "assistant").put("content", finalAnswer).put("media", savedMedia).put("at", System.currentTimeMillis()));
+                                    target.put("messages", messages);
+                                    target.put("lastAnswer", finalAnswer);
+                                    target.put("updatedAt", System.currentTimeMillis());
+                                } catch (Exception ignored) { }
+                            }
+                            persistHistory();
+                            latestVideoUrl[0] = videoUrl;
+                            play.setVisibility(View.VISIBLE);
+                            status.setText("ویدیو آماده شد و در گالری SYNORA ثبت شد.");
+                            generate.setEnabled(true);
+                            generate.setText("ساخت ویدیوی جدید");
+                            Toast.makeText(this, "ویدیو آماده و به گالری اضافه شد.", Toast.LENGTH_LONG).show();
+                        });
+                        return;
+                    }
+                    lastError = null;
+                    if (attempt % 3 == 0) {
+                        final int elapsed = (attempt + 1) * 5;
+                        mainHandler.post(() -> status.setText("Manus هنوز در حال پردازش است… حدود " + elapsed + " ثانیه"));
+                    }
+                } catch (Exception e) { lastError = e; }
+            }
+            final String message = lastError == null
+                ? "Manus هنوز فایل ویدیویی تحویل نداده است. درخواست در تاریخچه باقی مانده؛ بعداً دوباره بررسی کن."
+                : "پیگیری کامل نشد: " + lastError.getMessage() + "؛ درخواست در تاریخچه باقی مانده است.";
+            mainHandler.post(() -> {
+                status.setText(message);
+                generate.setEnabled(true);
+                generate.setText("ارسال درخواست تازه");
+            });
+        });
+    }
+
+    private void openVideoUrl(String url) {
+        if (url == null || !url.startsWith("https://")) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(Uri.parse(url), "video/*");
+            startActivity(Intent.createChooser(intent, "پخش ویدیو"));
+        } catch (Exception e) {
+            Toast.makeText(this, "برنامه‌ای برای پخش ویدیو پیدا نشد.", Toast.LENGTH_LONG).show();
         }
     }
 
