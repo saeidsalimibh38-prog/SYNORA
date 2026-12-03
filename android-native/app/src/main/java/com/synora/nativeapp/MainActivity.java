@@ -961,6 +961,25 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-1, dp(42));
         saveParams.topMargin = dp(8);
         card.addView(save, saveParams);
+        Button edit = button("✎ ویرایش با هوش مصنوعی", true);
+        LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(-1, dp(42));
+        editParams.topMargin = dp(7);
+        card.addView(edit, editParams);
+        edit.setOnClickListener(v -> {
+            EditText instruction = new EditText(this);
+            instruction.setHint("تغییری که می‌خواهی روی همین تصویر انجام شود…");
+            instruction.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+            instruction.setMinLines(2);
+            new AlertDialog.Builder(this).setTitle("ویرایش تصویر").setView(instruction)
+                .setNegativeButton("انصراف", null)
+                .setPositiveButton("شروع ویرایش", (dialog, which) -> {
+                    String prompt = instruction.getText().toString().trim();
+                    if (prompt.isEmpty()) { Toast.makeText(this, "توضیح ویرایش را وارد کن.", Toast.LENGTH_SHORT).show(); return; }
+                    if (imageBytes[0] == null) { Toast.makeText(this, "تصویر هنوز دریافت نشده است.", Toast.LENGTH_SHORT).show(); return; }
+                    edit.setEnabled(false);
+                    editGalleryImage(id, caption, prompt, imageBytes[0], edit);
+                }).show();
+        });
         final byte[][] imageBytes = new byte[1][];
         save.setEnabled(false);
         save.setText("در حال دریافت تصویر…");
@@ -1002,6 +1021,53 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> save.setText("تصویر در دسترس نیست"));
+            }
+        });
+    }
+
+
+    private void editGalleryImage(String imageId, String originalPrompt, String editPrompt, byte[] originalBytes, Button editButton) {
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) { editButton.setEnabled(true); Toast.makeText(this, "توکن در دسترس نیست.", Toast.LENGTH_LONG).show(); return; }
+        if (token == null || token.isEmpty()) { editButton.setEnabled(true); showTokenDialog(null); return; }
+        network.execute(() -> {
+            try {
+                Bitmap original = BitmapFactory.decodeByteArray(originalBytes, 0, originalBytes.length);
+                if (original == null) throw new Exception("خواندن تصویر اصلی ناموفق بود.");
+                int sourceWidth = original.getWidth(), sourceHeight = original.getHeight();
+                float scale = Math.min(1f, 511f / Math.max(sourceWidth, sourceHeight));
+                int width = Math.max(1, Math.round(sourceWidth * scale));
+                int height = Math.max(1, Math.round(sourceHeight * scale));
+                Bitmap small = Bitmap.createScaledBitmap(original, width, height, true);
+                ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+                int quality = 82;
+                do {
+                    compressed.reset();
+                    small.compress(Bitmap.CompressFormat.JPEG, quality, compressed);
+                    quality -= 8;
+                } while (compressed.size() > 650 * 1024 && quality >= 42);
+                if (compressed.size() > 650 * 1024) throw new Exception("آماده‌سازی تصویر برای ویرایش ناموفق بود.");
+                String encoded = android.util.Base64.encodeToString(compressed.toByteArray(), android.util.Base64.NO_WRAP);
+                JSONObject body = new JSONObject();
+                body.put("image_id", imageId);
+                body.put("prompt", editPrompt);
+                body.put("image_base64", encoded);
+                body.put("source_width", sourceWidth);
+                body.put("source_height", sourceHeight);
+                body.put("idempotency_key", UUID.randomUUID().toString());
+                JSONObject response = requestJson("/api/images/edit", "POST", token, body);
+                JSONObject image = response.optJSONObject("image");
+                if (image == null || image.optString("id").isEmpty()) throw new Exception("شناسه تصویر ویرایش‌شده دریافت نشد.");
+                String newId = image.optString("id");
+                mainHandler.post(() -> {
+                    editButton.setEnabled(true);
+                    saveGeneratedImageToHistory(editPrompt, newId);
+                    Toast.makeText(this, "تصویر ویرایش‌شده آماده شد و به گالری اضافه شد.", Toast.LENGTH_LONG).show();
+                    showPage("gallery");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> { editButton.setEnabled(true); Toast.makeText(this, "ویرایش تصویر ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show(); });
             }
         });
     }
