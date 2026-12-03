@@ -331,7 +331,7 @@ async function normalizeHistoryItems(items) {
 async function readRequestBytes(request, maxBytes) {
   const declaredLength = request.headers.get("content-length");
   if (declaredLength !== null) {
-    if (!/^\\d+$/.test(declaredLength.trim())) return { error: "Invalid Content-Length header.", status: 400 };
+    if (!/^\d+$/.test(declaredLength.trim())) return { error: "Invalid Content-Length header.", status: 400 };
     if (Number(declaredLength) > maxBytes) return { error: "Request body exceeds the allowed size.", status: 413 };
   }
   if (!request.body) return { bytes: new Uint8Array(0) };
