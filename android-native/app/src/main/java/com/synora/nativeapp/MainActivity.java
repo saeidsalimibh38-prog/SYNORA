@@ -19,6 +19,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import android.text.InputType;
@@ -45,6 +49,10 @@ public class MainActivity extends Activity {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String selectedProviderId = "manus";
+    private String pendingMessage;
+    private String pendingIdempotencyKey;
+    private String pendingTaskId;
+    private TextView pendingAssistantBubble;
     private String currentPage = "home";
     private LinearLayout root;
 
@@ -241,6 +249,10 @@ public class MainActivity extends Activity {
         addPromptChip(content, "✎  در نوشتن و ویرایش متن کمکم کن");
         addPromptChip(content, "▧  ایده‌ای برای ساخت تصویر دارم");
 
+        LinearLayout messageList = vertical();
+        messageList.setPadding(0, dp(8), 0, dp(8));
+        content.addView(messageList, new LinearLayout.LayoutParams(-1, -2));
+
         LinearLayout composer = vertical();
         composer.setPadding(dp(12), dp(10), dp(12), dp(10));
         composer.setBackground(shape(PANEL, LINE, 18));
@@ -271,17 +283,184 @@ public class MainActivity extends Activity {
         composerParams.topMargin = dp(18);
         content.addView(composer, composerParams);
 
-        attach.setOnClickListener(v -> Toast.makeText(this, "انتخاب فایل در مرحله بعد فعال می‌شود.", Toast.LENGTH_SHORT).show());
+        attach.setOnClickListener(v -> Toast.makeText(this, "پیوست فایل در گام جداگانه اضافه می‌شود.", Toast.LENGTH_SHORT).show());
         send.setOnClickListener(v -> {
-            if (input.getText().toString().trim().isEmpty()) {
-                Toast.makeText(this, "اول پیامت را بنویس.", Toast.LENGTH_SHORT).show();
+            if (pendingTaskId != null) {
+                pollExistingTask(send);
+            } else if (pendingIdempotencyKey != null && pendingMessage != null) {
+                submitPendingTask(send);
             } else {
-                Toast.makeText(this, "اتصال امن به سرویس SYNORA در مرحله بعد پیاده‌سازی می‌شود؛ پیامی ارسال نشد.", Toast.LENGTH_LONG).show();
+                String message = input.getText().toString().trim();
+                if (message.isEmpty()) {
+                    Toast.makeText(this, "اول پیامت را بنویس.", Toast.LENGTH_SHORT).show();
+                } else {
+                    pendingMessage = message;
+                    pendingIdempotencyKey = UUID.randomUUID().toString();
+                    addChatBubble(messageList, message, true);
+                    input.setText("");
+                    pendingAssistantBubble = addChatBubble(messageList, "در حال ارسال درخواست به SYNORA…", false);
+                    submitPendingTask(send);
+                }
             }
         });
-        addInfoPanel(content, "اتصال امن آماده‌سازی شده است. در این مرحله فقط فهرست ارائه‌دهنده‌ها خوانده می‌شود؛ ارسال پیام در گام بعد فعال خواهد شد.");
+        addInfoPanel(content, "پیام‌ها از مسیر امن SYNORA ارسال می‌شوند. کلیدهای ارائه‌دهنده داخل اپ قرار ندارند.");
     }
 
+
+
+    private TextView addChatBubble(LinearLayout list, String message, boolean user) {
+        TextView bubble = text(message, 14, TEXT, false);
+        bubble.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        bubble.setPadding(dp(14), dp(11), dp(14), dp(11));
+        bubble.setBackground(shape(user ? Color.rgb(35, 54, 91) : PANEL, user ? Color.rgb(59, 78, 119) : LINE, 16));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+            user ? (int)(getResources().getDisplayMetrics().widthPixels * .82f) : -1, -2);
+        params.gravity = user ? Gravity.START : Gravity.END;
+        params.bottomMargin = dp(9);
+        list.addView(bubble, params);
+        return bubble;
+    }
+
+    private void submitPendingTask(Button sendButton) {
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            showTokenDialog(() -> submitPendingTask(sendButton));
+            return;
+        }
+        sendButton.setEnabled(false);
+        sendButton.setText("در حال ارسال…");
+        final String message = pendingMessage;
+        final String key = pendingIdempotencyKey;
+        final String provider = selectedProviderId;
+        network.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("message", message);
+                body.put("provider_id", provider);
+                body.put("title", message.length() > 42 ? message.substring(0, 42) : message);
+                body.put("idempotency_key", key);
+                JSONObject created = requestJson("/api/tasks", "POST", token, body);
+                if (!created.optBoolean("ok") || created.optString("task_id").isEmpty()) {
+                    throw new Exception(created.optString("error", "شناسهٔ درخواست از SYNORA دریافت نشد."));
+                }
+                pendingTaskId = created.getString("task_id");
+                mainHandler.post(() -> {
+                    sendButton.setEnabled(true);
+                    sendButton.setText("پیگیری پاسخ");
+                    if (pendingAssistantBubble != null) pendingAssistantBubble.setText("درخواست ثبت شد؛ در انتظار پاسخ…");
+                    pollExistingTask(sendButton);
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    sendButton.setEnabled(true);
+                    sendButton.setText("تلاش دوباره");
+                    if (pendingAssistantBubble != null) pendingAssistantBubble.setText(
+                        "ثبت درخواست تأیید نشد: " + e.getMessage()
+                        + "\nبرای جلوگیری از درخواست تکراری، تلاش بعدی با همان شناسهٔ امن انجام می‌شود.");
+                    Toast.makeText(this, "ارسال کامل نشد؛ می‌توانی با همان شناسه دوباره تلاش کنی.", Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void pollExistingTask(Button sendButton) {
+        if (pendingTaskId == null || pendingTaskId.isEmpty()) return;
+        final String token;
+        try { token = SecureTokenStore.read(this); }
+        catch (Exception e) {
+            Toast.makeText(this, "خواندن توکن امن ناموفق بود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        sendButton.setEnabled(false);
+        sendButton.setText("در حال پیگیری…");
+        final String taskId = pendingTaskId;
+        network.execute(() -> {
+            String lastAnswer = null;
+            int sameAnswerCount = 0;
+            Exception lastError = null;
+            int[] delays = new int[] {0, 1500, 3000, 5000, 8000, 12000, 18000, 25000};
+            for (int delay : delays) {
+                if (delay > 0) {
+                    try { Thread.sleep(delay); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                }
+                try {
+                    JSONObject result = requestJson("/api/tasks/" + taskId + "/result", "GET", token, null);
+                    String answer = result.optString("answer", "").trim();
+                    if (!answer.isEmpty()) {
+                        if (answer.equals(lastAnswer)) sameAnswerCount++;
+                        else { lastAnswer = answer; sameAnswerCount = 1; }
+                        if (sameAnswerCount >= 2) {
+                            final String finalAnswer = answer;
+                            mainHandler.post(() -> {
+                                if (pendingAssistantBubble != null) pendingAssistantBubble.setText(finalAnswer);
+                                pendingTaskId = null;
+                                pendingIdempotencyKey = null;
+                                pendingMessage = null;
+                                sendButton.setEnabled(true);
+                                sendButton.setText("ارسال  ➤");
+                                Toast.makeText(this, "پاسخ SYNORA دریافت شد.", Toast.LENGTH_SHORT).show();
+                            });
+                            return;
+                        }
+                    }
+                    lastError = null;
+                } catch (Exception e) { lastError = e; }
+            }
+            final String answer = lastAnswer;
+            final String error = lastError == null ? null : lastError.getMessage();
+            mainHandler.post(() -> {
+                sendButton.setEnabled(true);
+                sendButton.setText("پیگیری پاسخ");
+                if (pendingAssistantBubble != null) {
+                    pendingAssistantBubble.setText(answer != null
+                        ? answer + "\n\nپاسخ هنوز در حال تکمیل است؛ برای بررسی دوباره «پیگیری پاسخ» را بزن."
+                        : "درخواست ثبت شده، اما پاسخ هنوز آماده نیست."
+                          + (error == null ? "" : "\nجزئیات ارتباط: " + error)
+                          + "\nبرای دریافت نتیجه، «پیگیری پاسخ» را بزن.");
+                }
+            });
+        });
+    }
+
+    private JSONObject requestJson(String path, String method, String token, JSONObject body) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(API_BASE + path).openConnection();
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(90000);
+        connection.setRequestProperty("Accept", "application/json");
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        if (body != null) {
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+        }
+        int status = connection.getResponseCode();
+        java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        if (stream != null) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = stream.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            stream.close();
+        }
+        connection.disconnect();
+        String response = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        JSONObject data;
+        try { data = new JSONObject(response); }
+        catch (Exception e) { throw new Exception("پاسخ سرور قابل‌خواندن نبود (HTTP " + status + ")."); }
+        if (status < 200 || status >= 300) {
+            if (status == 401) throw new Exception("توکن SYNORA معتبر نیست؛ از تنظیمات دوباره واردش کن.");
+            throw new Exception(data.optString("error", "خطای سرور (HTTP " + status + ")."));
+        }
+        return data;
+    }
 
     private void showTokenDialog(Runnable onSaved) {
         EditText tokenInput = new EditText(this);
