@@ -432,10 +432,6 @@ public class MainActivity extends Activity {
             generate.setEnabled(true);
             loadImageQuota(quota);
         });
-        if (historyLoaded) {
-            generate.setEnabled(true);
-            loadImageQuota(quota);
-        }
         generate.setOnClickListener(v -> generateImage(prompt, generate, status, preview, save, latestImage, quota));
     }
 
