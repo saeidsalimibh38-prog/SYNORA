@@ -39,7 +39,7 @@ public final class NativeManagementActivity extends Activity {
     private long historyVersion=-1L;
     private Typeface appTypeface;
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);try{appTypeface=Typeface.createFromAsset(getAssets(),"fonts/MarkaziText.ttf");}catch(Exception ignored){appTypeface=Typeface.create("serif",Typeface.NORMAL);}showHome();}
+    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);try{appTypeface=Typeface.createFromAsset(getAssets(),"fonts/MarkaziText.ttf");}catch(Exception ignored){appTypeface=Typeface.create("serif",Typeface.NORMAL);}showHome();if(getIntent().getBooleanExtra("open_builds",false))showBuilds();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private TextView label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);t.setPadding(dp(5),dp(5),dp(5),dp(5));t.setTypeface(appTypeface!=null?appTypeface:Typeface.create("serif",Typeface.NORMAL),bold?Typeface.BOLD:Typeface.NORMAL);return t;}
     private Button btn(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(14);b.setTextColor(primary?BG:TEXT);if(appTypeface!=null)b.setTypeface(appTypeface);GradientDrawable d=new GradientDrawable();d.setColor(primary?CYAN:0xff132943);d.setCornerRadius(dp(15));if(!primary)d.setStroke(dp(1),LINE);b.setBackground(d);return b;}
