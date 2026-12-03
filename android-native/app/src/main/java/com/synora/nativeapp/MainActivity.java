@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
     private static final int SAVE_IMAGE_REQUEST = 4101;
     private static final int PICK_CHAT_FILE_REQUEST = 4105;
     private JSONArray pendingChatAttachments = new JSONArray();
+    private static final int PICK_VIDEO_IMAGE_REQUEST = 4106;
+    private JSONObject selectedVideoImage;
     private byte[] pendingSaveImage;
     private String pendingSaveFilename = "SYNORA-image.jpg";
 
@@ -617,6 +619,37 @@ public class MainActivity extends Activity {
         prompt.setBackground(shape(PANEL, LINE, 15));
         content.addView(prompt, new LinearLayout.LayoutParams(-1, -2));
 
+        final String[] duration = new String[]{"5"};
+        final String[] aspect = new String[]{"16:9"};
+        LinearLayout options = horizontal();
+        Button durationButton = button("مدت: ۵ ثانیه", false);
+        Button aspectButton = button("نسبت: 16:9", false);
+        options.addView(durationButton, new LinearLayout.LayoutParams(0, dp(44), 1));
+        options.addView(aspectButton, new LinearLayout.LayoutParams(0, dp(44), 1));
+        LinearLayout.LayoutParams optionsParams = new LinearLayout.LayoutParams(-1, -2);
+        optionsParams.topMargin = dp(9);
+        content.addView(options, optionsParams);
+        durationButton.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("مدت هدف ویدیو").setItems(new String[]{"۵ ثانیه","۱۰ ثانیه","۱۵ ثانیه"},(d,w)->{
+            duration[0] = w==0?"5":w==1?"10":"15";
+            durationButton.setText("مدت: "+duration[0]+" ثانیه");
+        }).show());
+        aspectButton.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("نسبت تصویر").setItems(new String[]{"16:9 افقی","9:16 عمودی","1:1 مربع"},(d,w)->{
+            aspect[0] = w==0?"16:9":w==1?"9:16":"1:1";
+            aspectButton.setText("نسبت: "+aspect[0]);
+        }).show());
+        Button chooseImage = button("＋ انتخاب تصویر مرجع برای تبدیل به ویدیو", false);
+        LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(-1, dp(45));
+        chooseParams.topMargin = dp(8);
+        content.addView(chooseImage, chooseParams);
+        TextView imageStatus = text("تصویر مرجع اختیاری است.", 10, MUTED, false);
+        content.addView(imageStatus);
+        chooseImage.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.setType("image/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pick, PICK_VIDEO_IMAGE_REQUEST);
+        });
+
         Button generate = button("ارسال درخواست ساخت ویدیو", true);
         LinearLayout.LayoutParams generateParams = new LinearLayout.LayoutParams(-1, dp(50));
         generateParams.topMargin = dp(12);
@@ -647,10 +680,10 @@ public class MainActivity extends Activity {
                 status.setText("یک درخواست ویدیوی قبلی در تاریخچه وجود دارد؛ می‌توانی پیگیری آن را ادامه بدهی.");
             }
         });
-        generate.setOnClickListener(v -> startVideoGeneration(prompt, generate, status, play, resume, latestVideoUrl));
+        generate.setOnClickListener(v -> startVideoGeneration(prompt, generate, status, play, resume, latestVideoUrl, duration[0], aspect[0]));
     }
 
-    private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl) {
+    private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl, String duration, String aspect) {
         String description = prompt.getText().toString().trim();
         if (description.isEmpty()) {
             prompt.setError("توضیح ویدیو را وارد کن.");
@@ -667,7 +700,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (token == null || token.isEmpty()) {
-            showTokenDialog(() -> startVideoGeneration(prompt, generate, status, play, resume, latestVideoUrl));
+            showTokenDialog(() -> startVideoGeneration(prompt, generate, status, play, resume, latestVideoUrl, duration, aspect));
             return;
         }
         if (!historyLoaded) {
@@ -682,7 +715,8 @@ public class MainActivity extends Activity {
         resume.setVisibility(View.GONE);
         latestVideoUrl[0] = null;
         final String requestKey = UUID.randomUUID().toString();
-        final String taskPrompt = "لطفاً بر اساس توضیح زیر یک ویدیوی واقعی تولید کن. فایل نهایی را به‌صورت پیوست ویدیویی قابل‌پخش (ترجیحاً MP4) به همین تسک اضافه کن؛ فقط متن یا سناریو تحویل نده. اگر امکان تولید ویدیو در دسترس نیست، صریح اعلام کن و لینک ساختگی ارائه نکن.\n\nتوضیح ویدیو: " + description;
+        final boolean hasReferenceImage = selectedVideoImage != null;
+        final String taskPrompt = (hasReferenceImage ? "این درخواست تبدیل تصویر به ویدیو است. از تصویر پیوست‌شده به‌عنوان فریم اول و مرجع اصلی استفاده کن؛ ظاهر سوژه، ترکیب‌بندی و سبک تصویر را حفظ کن و فقط حرکت طبیعی مطابق توضیح اضافه کن. " : "با ابزار تولید ویدئوی در دسترست یک ویدیوی واقعی بساز، نه تصویر ثابت. ") + "خروجی باید فایل ویدیویی واقعی و قابل‌پخش، ترجیحاً MP4 باشد. اگر ابزار ویدیو در دسترس نیست یا نیاز به تأیید هزینه دارد، متوقف شو و اطلاع بده؛ لینک ساختگی نساز.\n\nتوضیح ویدیو: " + description + ". مدت هدف: " + duration + " ثانیه؛ نسبت تصویر: " + aspect + ".";
         network.execute(() -> {
             try {
                 JSONObject body = new JSONObject();
@@ -690,6 +724,9 @@ public class MainActivity extends Activity {
                 body.put("provider_id", "manus");
                 body.put("title", "ویدیو: " + description.substring(0, Math.min(42, description.length())));
                 body.put("idempotency_key", requestKey);
+                JSONArray videoAttachments = new JSONArray();
+                if (selectedVideoImage != null) videoAttachments.put(new JSONObject().put("file_id", selectedVideoImage.optString("file_id")).put("filename", selectedVideoImage.optString("filename")));
+                body.put("attachments", videoAttachments);
                 JSONObject response = requestJson("/api/tasks", "POST", token, body);
                 String taskId = response.optString("task_id", "");
                 if (!response.optBoolean("ok") || taskId.isEmpty()) throw new Exception(response.optString("error", "شناسهٔ درخواست از Manus دریافت نشد."));
@@ -706,7 +743,8 @@ public class MainActivity extends Activity {
                         chat.put("createdAt", System.currentTimeMillis());
                         chat.put("updatedAt", System.currentTimeMillis());
                         JSONArray messages = new JSONArray();
-                        messages.put(new JSONObject().put("role", "user").put("content", taskPrompt).put("at", System.currentTimeMillis()));
+                        messages.put(new JSONObject().put("role", "user").put("content", "توضیح ویدیو: " + description + (hasReferenceImage ? "\\nتصویر مرجع: " + selectedVideoImage.optString("filename") : "")).put("attachments", videoAttachments).put("at", System.currentTimeMillis()));
+                        selectedVideoImage = null;
                         chat.put("messages", messages);
                         historyChats.put(chat);
                         persistHistory();
@@ -1115,6 +1153,37 @@ public class MainActivity extends Activity {
         grid.addView(card, params);
     }
 
+
+    private JSONObject uploadNativeFile(Uri uri, String providerId) throws Exception {
+        String filename = "attachment";
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) filename = cursor.getString(index);
+            }
+        } catch (Exception ignored) { }
+        byte[] bytes;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (in == null) throw new Exception("فایل قابل‌خواندن نیست.");
+            byte[] b = new byte[8192]; int n;
+            while ((n = in.read(b)) != -1) { out.write(b,0,n); if (out.size() > 20*1024*1024) throw new Exception("حجم فایل بیش از ۲۰ مگابایت است."); }
+            bytes = out.toByteArray();
+        }
+        String token = SecureTokenStore.read(this);
+        if (token == null || token.isEmpty()) throw new Exception("ابتدا توکن SYNORA را ذخیره کن.");
+        HttpURLConnection c = (HttpURLConnection) new URL(API_BASE + "/api/files/upload").openConnection();
+        c.setRequestMethod("POST"); c.setDoOutput(true); c.setConnectTimeout(20000); c.setReadTimeout(90000);
+        c.setRequestProperty("Authorization","Bearer "+token); c.setRequestProperty("Content-Type","application/octet-stream");
+        c.setRequestProperty("x-synora-provider",providerId); c.setRequestProperty("x-synora-filename",Uri.encode(filename));
+        try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+        int status=c.getResponseCode();java.io.InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();
+        if(in!=null){byte[] b=new byte[2048];int n;while((n=in.read(b))!=-1)out.write(b,0,n);in.close();}c.disconnect();
+        JSONObject response=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+        if(status<200||status>=300)throw new Exception(response.optString("error","بارگذاری فایل ناموفق بود."));
+        JSONObject file=response.optJSONObject("file");if(file==null||file.optString("file_id").isEmpty())throw new Exception("شناسه فایل دریافت نشد.");
+        return file;
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == SAVE_IMAGE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -1129,6 +1198,18 @@ public class MainActivity extends Activity {
             }
         }
         pendingSaveImage = null;
+        if (requestCode == PICK_VIDEO_IMAGE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri imageUri = data.getData();
+            network.execute(() -> {
+                try {
+                    JSONObject uploaded = uploadNativeFile(imageUri, "manus");
+                    mainHandler.post(() -> {
+                        selectedVideoImage = uploaded;
+                        Toast.makeText(this, "تصویر مرجع بارگذاری شد: " + uploaded.optString("filename"), Toast.LENGTH_LONG).show();
+                    });
+                } catch (Exception e) { mainHandler.post(() -> Toast.makeText(this, "بارگذاری تصویر مرجع ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
+            });
+        }
         if (requestCode == PICK_CHAT_FILE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri fileUri = data.getData();
             network.execute(() -> {
