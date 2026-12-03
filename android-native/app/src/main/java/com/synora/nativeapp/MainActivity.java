@@ -961,6 +961,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-1, dp(42));
         saveParams.topMargin = dp(8);
         card.addView(save, saveParams);
+        final byte[][] imageBytes = new byte[1][];
         Button edit = button("✎ ویرایش با هوش مصنوعی", true);
         LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(-1, dp(42));
         editParams.topMargin = dp(7);
@@ -980,7 +981,6 @@ public class MainActivity extends Activity {
                     editGalleryImage(id, caption, prompt, imageBytes[0], edit);
                 }).show();
         });
-        final byte[][] imageBytes = new byte[1][];
         save.setEnabled(false);
         save.setText("در حال دریافت تصویر…");
         save.setOnClickListener(v -> {
