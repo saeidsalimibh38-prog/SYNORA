@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
-import { handle } from "./worker.js";
+import { handle, recordMonitoringEvent } from "./worker.js";
 import { createIndependentBindings, checkIndependentStorage } from "./independent-adapters.js";
 
 const HOST = process.env.HOST || "0.0.0.0";
@@ -41,7 +41,23 @@ async function handleRequest(req, res) {
   }
   try {
     const request = webRequestFromNode(req);
-    const response = await handle(request, bindings);
+    const startedAt = Date.now();
+    let response;
+    let caughtError = null;
+    try {
+      response = await handle(request, bindings);
+    } catch (error) {
+      caughtError = error;
+      const status = Number.isInteger(error.status) ? error.status : 502;
+      if (!error.monitoringStage) error.monitoringStage = "node_runtime";
+      if (!error.monitoringCode) error.monitoringCode = status >= 500 ? "UNHANDLED_NODE_ERROR" : "REQUEST_ERROR";
+      if (typeof error.retryable !== "boolean") error.retryable = status === 429 || status >= 500;
+      response = new Response(JSON.stringify({ ok: false, error: error.message || "Unexpected server error." }), {
+        status,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
+      });
+    }
+    await recordMonitoringEvent(bindings, request, response, startedAt, caughtError);
     res.statusCode = response.status;
     response.headers.forEach((value, key) => res.setHeader(key, value));
     if (!response.body) return res.end();
