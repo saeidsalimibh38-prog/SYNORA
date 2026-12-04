@@ -3100,8 +3100,16 @@ async function handleTelegramWebhook(request, env, ctx) {
     return json({ ok: true });
   }
   if (/^\/status(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus.");
-    return json({ ok: true });
+    let pollStatus = null;
+    try {
+      const raw = await env.SYNORA_HISTORY.get("telegram:poll:last:v1");
+      pollStatus = raw ? JSON.parse(raw) : null;
+    } catch {}
+    const pollText = pollStatus && Number.isFinite(Number(pollStatus.at))
+      ? "\\nآخرین اجرای پیگیری خودکار: " + new Date(Number(pollStatus.at)).toISOString() + (pollStatus.ok ? " (موفق)" : " (دارای خطا)")
+      : "\\nهنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.";
+    await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus." + pollText);
+    return json({ ok: true, poll_status: pollStatus });
   }
   if (/^\/clear(?:@\w+)?$/i.test(messageText)) {
     await telegramSend(env, chatId, "این نسخه وضعیت مستقل گفت‌وگوی تلگرام ذخیره نمی‌کند؛ تاریخچهٔ اصلی SYNORA دست‌نخورده است.");
@@ -4111,8 +4119,30 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
 
 export default {
   async scheduled(controller, env, ctx) {
-    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(pollPendingTelegramTasks(env));
-    else await pollPendingTelegramTasks(env);
+    const run = async () => {
+      const startedAt = Date.now();
+      try {
+        await pollPendingTelegramTasks(env);
+        if (env.SYNORA_HISTORY) {
+          await env.SYNORA_HISTORY.put("telegram:poll:last:v1", JSON.stringify({
+            at: Date.now(),
+            started_at: startedAt,
+            ok: true
+          }), { expirationTtl: 60 * 60 * 24 * 7 });
+        }
+      } catch (error) {
+        if (env.SYNORA_HISTORY) {
+          await env.SYNORA_HISTORY.put("telegram:poll:last:v1", JSON.stringify({
+            at: Date.now(),
+            started_at: startedAt,
+            ok: false,
+            error: sanitizeDiagnosticText(error?.message || "Scheduled Telegram polling failed.", 180)
+          }), { expirationTtl: 60 * 60 * 24 * 7 }).catch(() => {});
+        }
+      }
+    };
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(run());
+    else await run();
   },
   async fetch(request, env, ctx) {
     const startedAt = Date.now();
