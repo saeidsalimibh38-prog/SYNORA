@@ -79,6 +79,9 @@ jobs:
 
           [ai]
           binding = "AI"
+
+          [triggers]
+          crons = ["* * * * *"]
           EOF
 
       - name: Deploy only the isolated Preview Worker
