@@ -748,57 +748,81 @@ function openRouterModelConfig(env) {
 }
 async function callOpenRouter(env, messages, preferredModel = null) {
   if (!env.OPENROUTER_API_KEY) throw openRouterConfigurationError();
-  if (preferredModel !== null && (typeof preferredModel !== "string" || !/^[A-Za-z0-9._:/-]{2,160}:free$/.test(preferredModel))) {
+  const isAllowedModel = value => value === "openrouter/free" ||
+    (typeof value === "string" && /^[A-Za-z0-9._:/-]{2,160}:free$/.test(value));
+  if (preferredModel !== null && !isAllowedModel(preferredModel)) {
     const error = new Error("Only verified free OpenRouter models can be selected.");
     error.status = 400; error.monitoringStage = "openrouter_model_selection"; error.monitoringCode = "OPENROUTER_MODEL_NOT_FREE"; error.retryable = false; throw error;
   }
-  const model = preferredModel || openRouterModelConfig(env);
-  let response;
+  const primaryModel = preferredModel || openRouterModelConfig(env);
+  if (!isAllowedModel(primaryModel)) {
+    const error = new Error("The configured OpenRouter model is not a verified free model.");
+    error.status = 400; error.monitoringStage = "openrouter_model_selection"; error.monitoringCode = "OPENROUTER_MODEL_NOT_FREE"; error.retryable = false; throw error;
+  }
+  async function requestModel(model) {
+    let response;
+    try {
+      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + env.OPENROUTER_API_KEY,
+          "Content-Type": "application/json",
+          "X-Title": "SYNORA"
+        },
+        body: JSON.stringify({
+          model, messages, max_tokens: 4096,
+          ...(messages.some(item => Array.isArray(item.content) && item.content.some(part => part && part.type === "file"))
+            ? { plugins: [{ id: "file-parser", pdf: { engine: "cloudflare-ai" } }] }
+            : {})
+        }),
+        signal: AbortSignal.timeout(60000)
+      });
+    } catch (cause) {
+      const error = new Error(cause?.name === "TimeoutError" ? "OpenRouter request timed out." : "Could not connect to OpenRouter.");
+      error.status = 502; error.monitoringStage = "openrouter_network";
+      error.monitoringCode = cause?.name === "TimeoutError" ? "OPENROUTER_TIMEOUT" : "OPENROUTER_NETWORK_ERROR";
+      error.retryable = true; error.model = model; throw error;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.error) {
+      const upstreamMessage = typeof data?.error?.message === "string" ? data.error.message.replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 300) : "";
+      const retryAfterHeader = response.headers.get("retry-after") || "";
+      const retryAfterSeconds = /^\\d{1,5}$/.test(retryAfterHeader) ? Math.min(86400, Number(retryAfterHeader)) : null;
+      const rateLimitMessage = response.status === 429
+        ? "محدودیت درخواست OpenRouter (HTTP 429)." + (retryAfterSeconds !== null ? " زمان پیشنهادی برای تلاش دوباره: " + retryAfterSeconds + " ثانیه." : " زمان تلاش مجدد از طرف ارائه‌دهنده اعلام نشده است.") + (upstreamMessage ? " جزئیات ارائه‌دهنده: " + upstreamMessage : "")
+        : "OpenRouter returned an upstream error (HTTP " + response.status + ")." + (upstreamMessage ? " " + upstreamMessage : "");
+      const error = new Error(rateLimitMessage);
+      error.status = response.status === 429 ? 429 : 502;
+      error.monitoringStage = "openrouter_api";
+      error.monitoringCode = response.status === 429 ? "OPENROUTER_RATE_LIMITED" : "OPENROUTER_HTTP_ERROR";
+      error.upstreamStatus = response.status; error.upstreamMessage = upstreamMessage;
+      if (retryAfterSeconds !== null) error.retryAfterSeconds = retryAfterSeconds;
+      error.model = model;
+      error.retryable = response.status === 429 || response.status >= 500;
+      throw error;
+    }
+    const answer = typeof data?.choices?.[0]?.message?.content === "string" ? data.choices[0].message.content.trim() : "";
+    if (!answer) {
+      const error = new Error("OpenRouter returned an empty or invalid response.");
+      error.status = 502; error.monitoringStage = "openrouter_response"; error.monitoringCode = "OPENROUTER_INVALID_RESPONSE"; error.retryable = true; error.model = model; throw error;
+    }
+    return { answer, model: typeof data.model === "string" ? data.model : model, selectedModel: model };
+  }
   try {
-    response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + env.OPENROUTER_API_KEY,
-        "Content-Type": "application/json",
-        "X-Title": "SYNORA"
-      },
-      body: JSON.stringify({
-        model, messages, max_tokens: 4096,
-        ...(messages.some(item => Array.isArray(item.content) && item.content.some(part => part && part.type === "file"))
-          ? { plugins: [{ id: "file-parser", pdf: { engine: "cloudflare-ai" } }] }
-          : {})
-      }),
-      signal: AbortSignal.timeout(60000)
-    });
-  } catch (cause) {
-    const error = new Error(cause?.name === "TimeoutError" ? "OpenRouter request timed out." : "Could not connect to OpenRouter.");
-    error.status = 502; error.monitoringStage = "openrouter_network";
-    error.monitoringCode = cause?.name === "TimeoutError" ? "OPENROUTER_TIMEOUT" : "OPENROUTER_NETWORK_ERROR";
-    error.retryable = true; throw error;
+    return await requestModel(primaryModel);
+  } catch (primaryError) {
+    const fallbackModel = "openrouter/free";
+    if (!primaryError?.retryable || primaryModel === fallbackModel) throw primaryError;
+    try {
+      const fallbackResult = await requestModel(fallbackModel);
+      return { ...fallbackResult, fallbackUsed: true, fallbackFrom: primaryModel };
+    } catch (fallbackError) {
+      fallbackError.fallbackModelsTried = [fallbackModel];
+      fallbackError.primaryModel = primaryModel;
+      fallbackError.primaryUpstreamStatus = Number.isInteger(primaryError.upstreamStatus) ? primaryError.upstreamStatus : null;
+      throw fallbackError;
+    }
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data?.error) {
-    const upstreamMessage = typeof data?.error?.message === "string" ? data.error.message.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 300) : "";
-    const retryAfterHeader = response.headers.get("retry-after") || "";
-    const retryAfterSeconds = /^\d{1,5}$/.test(retryAfterHeader) ? Math.min(86400, Number(retryAfterHeader)) : null;
-    const rateLimitMessage = response.status === 429
-      ? "محدودیت درخواست OpenRouter (HTTP 429)." + (retryAfterSeconds !== null ? " زمان پیشنهادی برای تلاش دوباره: " + retryAfterSeconds + " ثانیه." : " زمان تلاش مجدد از طرف ارائه‌دهنده اعلام نشده است.") + (upstreamMessage ? " جزئیات ارائه‌دهنده: " + upstreamMessage : "")
-      : "OpenRouter returned an upstream error (HTTP " + response.status + ")." + (upstreamMessage ? " " + upstreamMessage : "");
-    const error = new Error(rateLimitMessage);
-    error.status = response.status === 429 ? 429 : 502;
-    error.monitoringStage = "openrouter_api";
-    error.monitoringCode = response.status === 429 ? "OPENROUTER_RATE_LIMITED" : "OPENROUTER_HTTP_ERROR";
-    error.upstreamStatus = response.status; error.upstreamMessage = upstreamMessage;
-    if (retryAfterSeconds !== null) error.retryAfterSeconds = retryAfterSeconds;
-    error.model = model;
-    error.retryable = response.status === 429 || response.status >= 500; throw error;
-  }
-  const answer = typeof data?.choices?.[0]?.message?.content === "string" ? data.choices[0].message.content.trim() : "";
-  if (!answer) {
-    const error = new Error("OpenRouter returned an empty or invalid response.");
-    error.status = 502; error.monitoringStage = "openrouter_response"; error.monitoringCode = "OPENROUTER_INVALID_RESPONSE"; error.retryable = true; throw error;
-  }
-  return { answer, model: typeof data.model === "string" ? data.model : model };
 }
 async function readOpenRouterTask(env, taskId) {
   if (!env.SYNORA_HISTORY) {
@@ -843,7 +867,7 @@ const openRouterProvider = Object.freeze({
     const now = Date.now();
     await env.SYNORA_HISTORY.put(openRouterTaskKey(taskId), JSON.stringify({
       messages: [userRecord, { role: "assistant", content: result.answer }],
-      answer: result.answer, model: result.model, model_id: selectedModel, created_at: now, updated_at: now
+      answer: result.answer, model: result.model, model_id: result.selectedModel || selectedModel, fallback_used: result.fallbackUsed === true, created_at: now, updated_at: now
     }), { expirationTtl: OPENROUTER_TASK_TTL_SECONDS });
     await recordOpenRouterSuccessEvent(env, "openrouter_task_create", result);
     return { task_id: taskId, task_title: requestBody.title || "OpenRouter" };
@@ -858,7 +882,7 @@ const openRouterProvider = Object.freeze({
     const updatedMessages = [...messages, { role: "assistant", content: result.answer }].slice(-80);
     while (updatedMessages.length && updatedMessages[0].role !== "user") updatedMessages.shift();
     await env.SYNORA_HISTORY.put(openRouterTaskKey(taskId), JSON.stringify({
-      ...previous, messages: updatedMessages, answer: result.answer, model: result.model, updated_at: Date.now()
+      ...previous, messages: updatedMessages, answer: result.answer, model: result.model, model_id: result.selectedModel || previous.model_id || null, fallback_used: result.fallbackUsed === true, updated_at: Date.now()
     }), { expirationTtl: OPENROUTER_TASK_TTL_SECONDS });
     await env.SYNORA_HISTORY.delete("task:result:v1:" + taskId);
     await recordOpenRouterSuccessEvent(env, "openrouter_task_continue", result);
