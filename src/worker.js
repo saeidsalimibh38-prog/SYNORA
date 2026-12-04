@@ -4,7 +4,7 @@ import { isRetryableStatus } from "./core/error-policy.js";
 import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
 import { TASK_ID_PATTERN } from "./core/job-model.js";
 import { createExecutionPlan } from "./core/coordinator.js";
-import { createPersistedJob, readPersistedJob, transitionPersistedJob } from "./core/job-lifecycle.js";
+import { createLifecycleRecord, createPersistedJob, readPersistedJob, transitionPersistedJob } from "./core/job-lifecycle.js";
 const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -3604,9 +3604,44 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
     };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.create", provider_id: provider.id, body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
-      const result = await provider.createTask(env, requestBody);
-      await bindTaskProvider(env, result.task_id, provider.id);
-      return json({ ok: true, provider: provider.id, task_id: result.task_id, task_title: result.task_title, task_url: result.task_url }, 201);
+      const jobNamespace = env.SYNORA_IDEMPOTENCY;
+      if (!jobNamespace || typeof jobNamespace.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+      const jobStore = jobNamespace.get(jobNamespace.idFromName("synora-jobs-v1"));
+      const jobId = crypto.randomUUID().replace(/-/g, "").toLowerCase();
+      const createdJob = createLifecycleRecord({ jobId, providerId: provider.id, operation: "task.create" });
+      const stored = await jobStore.fetch("https://jobs.internal/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "job_create", key: "job-store", record: createdJob })
+      });
+      if (!stored.ok) return json({ ok: false, error: "Job could not be registered before execution." }, 503);
+      const running = await jobStore.fetch("https://jobs.internal/transition", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "running" })
+      });
+      if (!running.ok) return json({ ok: false, error: "Job could not enter running state." }, 503);
+      try {
+        const result = await provider.createTask(env, requestBody);
+        await bindTaskProvider(env, result.task_id, provider.id);
+        const completed = await jobStore.fetch("https://jobs.internal/transition", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "succeeded" })
+        });
+        if (!completed.ok) return json({ ok: false, error: "Task was created but its Job status could not be finalized.", task_id: result.task_id, job_id: jobId }, 503);
+        return json({ ok: true, provider: provider.id, task_id: result.task_id, job_id: jobId, task_title: result.task_title, task_url: result.task_url }, 201);
+      } catch (error) {
+        const code = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "TASK_CREATE_FAILED";
+        try {
+          await jobStore.fetch("https://jobs.internal/transition", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "failed", error_code: code })
+          });
+        } catch {}
+        throw error;
+      }
     });
   }
 
