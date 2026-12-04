@@ -224,9 +224,10 @@ public final class ChatGPTPlanRuntime {
                         } else if ("response.completed".equals(type)) {
                             completed = true;
                         } else if ("response.failed".equals(type) || "response.incomplete".equals(type) || "error".equals(type)) {
-                            throw new Exception("ChatGPT درخواست را کامل نکرد: " + event.optJSONObject("response") != null
-                                    ? event.optJSONObject("response").optJSONObject("error").optString("message", type)
-                                    : type);
+                            JSONObject responseObject = event.optJSONObject("response");
+                            JSONObject responseError = responseObject == null ? null : responseObject.optJSONObject("error");
+                            String errorMessage = responseError == null ? event.optString("message", type) : responseError.optString("message", type);
+                            throw new Exception("ChatGPT درخواست را کامل نکرد: " + errorMessage);
                         }
                     }
                 } finally {
@@ -486,7 +487,8 @@ public final class ChatGPTPlanRuntime {
 
     private static String safeError(String value) {
         if (value == null || value.isEmpty()) return "access_denied";
-        return value.replaceAll("[^A-Za-z0-9_.-]", "").substring(0, Math.min(60, value.length()));
+        String cleaned = value.replaceAll("[^A-Za-z0-9_.-]", "");
+        return cleaned.substring(0, Math.min(60, cleaned.length()));
     }
 
     private static String cleanMessage(String value) {
