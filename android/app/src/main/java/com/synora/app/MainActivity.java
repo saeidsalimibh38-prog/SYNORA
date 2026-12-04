@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -48,6 +49,7 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
     private boolean showingWeb = false;
+    private volatile boolean trustedPageLoaded = false;
     private String pendingWebAction = "";
     private static final int FILE_CHOOSER_REQUEST = 4107;
 
@@ -330,6 +332,7 @@ public class MainActivity extends Activity {
 
     private void createWebView() {
         webView = new WebView(this);
+        webView.addJavascriptInterface(new ChatGPTBridge(), "SYNORA_NATIVE");
         webView.setBackgroundColor(BG);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -345,6 +348,9 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
+                Uri pageUri = Uri.parse(url);
+                trustedPageLoaded = "https".equalsIgnoreCase(pageUri.getScheme())
+                        && HOST.equalsIgnoreCase(pageUri.getHost());
                 runPendingWebAction();
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -390,6 +396,64 @@ public class MainActivity extends Activity {
         progress.setMax(100);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(CYAN));
         progress.setVisibility(View.GONE);
+    }
+
+    private final class ChatGPTBridge {
+        @JavascriptInterface
+        public String chatGPTStatus() {
+            return trustedPageLoaded ? chatGPT.statusJson()
+                    : "{\\"available\\":false,\\"connected\\":false,\\"provider_id\\":\\"chatgpt_local\\"}";
+        }
+
+        @JavascriptInterface
+        public void connectChatGPT() {
+            if (!trustedPageLoaded) return;
+            chatGPT.connect(MainActivity.this, new ChatGPTPlanRuntime.Callback() {
+                @Override public void onSuccess(String value) {
+                    dispatchChatGPTAuth(true, value);
+                }
+                @Override public void onError(String message) {
+                    dispatchChatGPTAuth(false, message);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void askChatGPT(String requestId, String messagesJson) {
+            if (!trustedPageLoaded || requestId == null || requestId.length() > 80) return;
+            chatGPT.ask(messagesJson, new ChatGPTPlanRuntime.Callback() {
+                @Override public void onSuccess(String answer) {
+                    dispatchChatGPTResult(requestId, true, answer);
+                }
+                @Override public void onError(String message) {
+                    dispatchChatGPTResult(requestId, false, message);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void disconnectChatGPT() {
+            if (trustedPageLoaded) chatGPT.disconnect();
+        }
+    }
+
+    private void dispatchChatGPTAuth(boolean success, String value) {
+        runOnUiThread(() -> {
+            if (webView == null || !trustedPageLoaded) return;
+            String script = "if(window.SYNORA_ON_CHATGPT_AUTH){window.SYNORA_ON_CHATGPT_AUTH("
+                    + success + "," + org.json.JSONObject.quote(value == null ? "" : value) + ");}";
+            webView.evaluateJavascript(script, null);
+        });
+    }
+
+    private void dispatchChatGPTResult(String requestId, boolean success, String value) {
+        runOnUiThread(() -> {
+            if (webView == null || !trustedPageLoaded) return;
+            String script = "if(window.SYNORA_ON_CHATGPT_RESULT){window.SYNORA_ON_CHATGPT_RESULT("
+                    + org.json.JSONObject.quote(requestId) + "," + success + ","
+                    + org.json.JSONObject.quote(value == null ? "" : value) + ");}";
+            webView.evaluateJavascript(script, null);
+        });
     }
 
     private void showChatGPTTestDialog() {
