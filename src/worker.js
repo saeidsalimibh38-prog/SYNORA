@@ -2154,11 +2154,43 @@ export class IdempotencyStore {
     if (input.action === "job_transition") {
       if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id) || typeof input.next_state !== "string") return json({ ok: false, error: "Invalid job transition input." }, 400);
       try {
-        const record = await transitionPersistedJob(this.ctx.storage, input.job_id, input.next_state, { now: input.now, progress: input.progress, errorCode: input.error_code });
+        const record = await transitionPersistedJob(this.ctx.storage, input.job_id, input.next_state, {
+          now: input.now, progress: input.progress, errorCode: input.error_code,
+          taskId: input.task_id, recoveryStatus: input.recovery_status
+        });
         return record ? json({ ok: true, job: record }) : json({ ok: false, error: "Job not found." }, 404);
       } catch (error) {
         return json({ ok: false, error: error instanceof Error ? error.message : "Invalid job transition." }, 409);
       }
+    }
+    if (input.action === "job_task_read") {
+      if (typeof input.task_id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(input.task_id)) return json({ ok: false, error: "Invalid task ID." }, 400);
+      const index = await this.ctx.storage.get("synora:job-by-task:v1:" + input.task_id);
+      if (!index || typeof index.job_id !== "string") return json({ ok: true, found: false });
+      const job = await readPersistedJob(this.ctx.storage, index.job_id);
+      return job ? json({ ok: true, found: true, job }) : json({ ok: true, found: false });
+    }
+    if (input.action === "job_recover_scan") {
+      const age = Number.isInteger(input.stale_after_ms) ? Math.min(86400000, Math.max(60000, input.stale_after_ms)) : 120000;
+      const now = Date.now();
+      const recovered = [];
+      let cursor;
+      do {
+        const page = await this.ctx.storage.list({ prefix: "synora:job:v1:", limit: 500, ...(cursor ? { cursor } : {}) });
+        for (const [key, record] of page.entries()) {
+          if (!record || record.state !== "running" || !Number.isFinite(record.updated_at) || now - record.updated_at < age) continue;
+          const jobId = key.slice("synora:job:v1:".length);
+          try {
+            const next = await transitionPersistedJob(this.ctx.storage, jobId, "waiting", {
+              now: Math.max(now, record.updated_at),
+              recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
+            });
+            if (next) recovered.push(next);
+          } catch {}
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      return json({ ok: true, scanned_at: now, stale_after_ms: age, recovered_count: recovered.length, recovered });
     }
     if (input.action === "inspect") {
       const existing = await this.ctx.storage.get(storageKey);
@@ -3113,6 +3145,17 @@ async function handle(request, env) {
     return json(data || { ok: false, error: "Job status is temporarily unavailable." }, response.status);
   }
 
+  if (request.method === "POST" && url.pathname === "/api/jobs/recover") {
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+    const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
+    const response = await stub.fetch("https://jobs.internal/recover", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_recover_scan", key: "job-store", stale_after_ms: 120000 })
+    });
+    const data = await response.json().catch(() => null);
+    return json(data || { ok: false, error: "Job recovery scan failed." }, response.status);
+  }
+
   if (request.method === "GET" && url.pathname === "/api/verify") {
     return json({ ok: true, service: "SYNORA", authenticated: true });
   }
@@ -3624,13 +3667,13 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
       try {
         const result = await provider.createTask(env, requestBody);
         await bindTaskProvider(env, result.task_id, provider.id);
-        const completed = await jobStore.fetch("https://jobs.internal/transition", {
+        const waiting = await jobStore.fetch("https://jobs.internal/transition", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "succeeded" })
+          body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "waiting", task_id: result.task_id })
         });
-        if (!completed.ok) return json({ ok: false, error: "Task was created but its Job status could not be finalized.", task_id: result.task_id, job_id: jobId }, 503);
-        return json({ ok: true, provider: provider.id, task_id: result.task_id, job_id: jobId, task_title: result.task_title, task_url: result.task_url }, 201);
+        if (!waiting.ok) return json({ ok: false, error: "Task was created but its Job tracking could not be saved. Do not retry with a new key.", task_id: result.task_id, job_id: jobId }, 503);
+        return json({ ok: true, provider: provider.id, task_id: result.task_id, job_id: jobId, status: "waiting", task_title: result.task_title, task_url: result.task_url }, 201);
       } catch (error) {
         const code = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "TASK_CREATE_FAILED";
         try {
@@ -3703,6 +3746,25 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
       catch { files = []; }
     }
     const assistantMessages = messages.filter(item => item && item.assistant_message);
+    if (answer || media || files.length) {
+      try {
+        const jobNamespace = env.SYNORA_IDEMPOTENCY;
+        if (jobNamespace && typeof jobNamespace.idFromName === "function") {
+          const jobStore = jobNamespace.get(jobNamespace.idFromName("synora-jobs-v1"));
+          const lookup = await jobStore.fetch("https://jobs.internal/task-read", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "job_task_read", key: "job-store", task_id: taskId })
+          });
+          const found = await lookup.json().catch(() => null);
+          if (found && found.found && found.job && found.job.state === "waiting") {
+            await jobStore.fetch("https://jobs.internal/transition", {
+              method: "POST", headers: { "content-type": "application/json" },
+              body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: found.job.job_id, next_state: "succeeded" })
+            });
+          }
+        }
+      } catch {}
+    }
     return json({
       ok: true,
       answer,
