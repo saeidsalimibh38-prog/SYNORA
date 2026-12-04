@@ -3301,7 +3301,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
       const quotaStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
-      const quotaDay = new Date().toISOString().slice(0, 10);
+      quotaDay = new Date().toISOString().slice(0, 10);
       const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -3311,7 +3311,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       if (!quotaResponse.ok || !quota || quota.ok !== true) {
         return json({ ok: false, error: quota?.error || "سهمیهٔ رایگان ساخت تصویر در دسترس نیست.", quota: quota && { limit: quota.limit, used: quota.used, day: quota.day } }, quotaResponse.status || 503);
       }
-      let quotaReserved = true;
+      quotaReserved = true;
       let generated;
       try {
         const imagePrompt = [
