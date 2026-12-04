@@ -56,4 +56,4 @@ Requires the same bearer token as other API routes. The file ID is a 32-characte
 
 ## Important limitations
 
-This first bridge supports task creation, event retrieval, and follow-up messages only. It intentionally does not confirm external actions, execute arbitrary code, or accept file uploads. Deploy behind HTTPS before connecting any external client.
+This bridge supports task creation, event retrieval, follow-up messages, task results, and authenticated downloads of validated Manus attachments. It does not confirm external actions, execute arbitrary code, or extract or execute received ZIP/APK files. Deploy behind HTTPS before connecting any external client.
