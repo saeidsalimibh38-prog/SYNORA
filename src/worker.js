@@ -3134,6 +3134,8 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     const imageDigest = await sha256Hex(imageBase64);
     const idempotencyKey = input.idempotency_key || request.headers.get("idempotency-key");
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "image.edit", imageId, prompt, imageDigest }));
+    let quotaReserved = false;
+    let quotaDay = null;
     return runIdempotent(env, idempotencyKey, fingerprint, async () => {
       let translatedPrompt;
       try {
@@ -3162,7 +3164,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
       const quotaStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
-      const quotaDay = new Date().toISOString().slice(0, 10);
+      quotaDay = new Date().toISOString().slice(0, 10);
       const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -3172,7 +3174,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       if (!quotaResponse.ok || !quota || quota.ok !== true) {
         return json({ ok: false, error: quota?.error || "سهمیهٔ رایگان ویرایش تصویر در دسترس نیست.", quota: quota && { limit: quota.limit, used: quota.used, day: quota.day } }, quotaResponse.status || 503);
       }
-      let quotaReserved = true;
+      quotaReserved = true;
       const outputScale = 1024 / Math.max(sourceWidth, sourceHeight);
       const outputWidth = Math.max(256, Math.min(1920, Math.round(sourceWidth * outputScale)));
       const outputHeight = Math.max(256, Math.min(1920, Math.round(sourceHeight * outputScale)));
@@ -3263,6 +3265,8 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     if (!prompt || prompt.length > 2048) return json({ ok: false, error: "توضیح تصویر باید بین ۱ تا ۲۰۴۸ نویسه باشد." }, 400);
     const idempotencyKey = input.idempotency_key || request.headers.get("idempotency-key");
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "image.generate", prompt }));
+    let quotaReserved = false;
+    let quotaDay = null;
     return runIdempotent(env, idempotencyKey, fingerprint, async () => {
       // FLUX Schnell is substantially more reliable with an explicit English scene prompt.
       // Translate Persian (or any other input language) with the already-configured Gemini
