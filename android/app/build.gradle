@@ -16,8 +16,10 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix '.debug'
-            versionNameSuffix '-debug'
+            // Keep the diagnostic build installable alongside any existing
+            // SYNORA APK whose signing key is not available in this workflow.
+            applicationIdSuffix '.chatgpt'
+            versionNameSuffix '-chatgpt'
         }
         release {
             minifyEnabled false
