@@ -3023,7 +3023,7 @@ async function pollPendingTelegramBridgeTasks(env) {
           }
         }
       }
-      // A delivered conversation stays eligible for new ChatGPT comments, but do not re-send its previous Manus answer.
+      // A delivered conversation stays eligible for new ChatGPT comments, but do not re-send its already-delivered Manus answer.
       if (saved.telegram_delivered === true) continue;
       const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "50" });
       const result = await manusRequest(env, "/v2/task.listMessages?" + query);
