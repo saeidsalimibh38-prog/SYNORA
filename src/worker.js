@@ -2096,6 +2096,9 @@ async function runIdempotent(env, key, fingerprint, operation, options = {}) {
   } catch (error) {
     const errorCode = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "OPERATION_FAILED";
     const errorStatus = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
+    if (typeof options.releaseQuota === "function") {
+      try { await options.releaseQuota(); } catch {}
+    }
     await recordAttemptError(errorCode, errorStatus);
     throw error;
   }
@@ -3159,15 +3162,17 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
       const quotaStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      const quotaDay = new Date().toISOString().slice(0, 10);
       const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: new Date().toISOString().slice(0, 10) })
+        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: quotaDay })
       });
       const quota = await quotaResponse.json().catch(() => null);
       if (!quotaResponse.ok || !quota || quota.ok !== true) {
         return json({ ok: false, error: quota?.error || "سهمیهٔ رایگان ویرایش تصویر در دسترس نیست.", quota: quota && { limit: quota.limit, used: quota.used, day: quota.day } }, quotaResponse.status || 503);
       }
+      let quotaReserved = true;
       const outputScale = 1024 / Math.max(sourceWidth, sourceHeight);
       const outputWidth = Math.max(256, Math.min(1920, Math.round(sourceWidth * outputScale)));
       const outputHeight = Math.max(256, Math.min(1920, Math.round(sourceHeight * outputScale)));
@@ -3236,7 +3241,16 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
         image: { id: editedImageId, mime_type: outputMime, prompt, source_image_id: imageId, created_at: Date.now() },
         quota: { limit: quota.limit, used: quota.used, remaining: quota.remaining, resets_at: "00:00 UTC" }
       }, 201);
-    });
+    }, { operation: "image.edit", stalePendingMs: 300000, releaseQuota: async () => {
+      if (!quotaReserved) return;
+      quotaReserved = false;
+      const releaseStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      await releaseStub.fetch("https://image-quota.internal/release", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "image_quota_release", key: "image-quota", day: quotaDay })
+      });
+    } });
   }
 
   if (request.method === "POST" && url.pathname === "/api/images/generate") {
@@ -3283,15 +3297,17 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
       const quotaStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      const quotaDay = new Date().toISOString().slice(0, 10);
       const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: new Date().toISOString().slice(0, 10) })
+        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: quotaDay })
       });
       const quota = await quotaResponse.json().catch(() => null);
       if (!quotaResponse.ok || !quota || quota.ok !== true) {
         return json({ ok: false, error: quota?.error || "سهمیهٔ رایگان ساخت تصویر در دسترس نیست.", quota: quota && { limit: quota.limit, used: quota.used, day: quota.day } }, quotaResponse.status || 503);
       }
+      let quotaReserved = true;
       let generated;
       try {
         const imagePrompt = [
@@ -3343,7 +3359,16 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       await env.SYNORA_HISTORY.put("image:v1:" + imageId, imageBuffer, { expirationTtl: imageTtl });
       await env.SYNORA_HISTORY.put("image-meta:v1:" + imageId, "image/jpeg", { expirationTtl: imageTtl });
       return json({ ok: true, image: { id: imageId, mime_type: "image/jpeg", prompt, created_at: Date.now() }, quota: { limit: quota.limit, used: quota.used, remaining: quota.remaining, resets_at: "00:00 UTC" } }, 201);
-    });
+    }, { operation: "image.generate", stalePendingMs: 300000, releaseQuota: async () => {
+      if (!quotaReserved) return;
+      quotaReserved = false;
+      const releaseStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      await releaseStub.fetch("https://image-quota.internal/release", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "image_quota_release", key: "image-quota", day: quotaDay })
+      });
+    } });
   }
 
     if (request.method === "POST" && url.pathname === "/api/tasks") {
