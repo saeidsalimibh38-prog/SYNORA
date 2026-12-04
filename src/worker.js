@@ -3009,6 +3009,21 @@ async function telegramSend(env, chatId, text) {
   if (!response.ok || data.ok !== true) throw new Error("Telegram sendMessage failed.");
   return data;
 }
+// Deterministic Telegram routing: no model call, no extra provider usage.
+export function classifyTelegramRequest(prompt, explicitProviderId = null) {
+  const allowed = new Set(["manus", "gemini", "openrouter", "openai"]);
+  if (explicitProviderId && allowed.has(explicitProviderId)) {
+    return { provider_id: explicitProviderId, reason: "انتخاب صریح کاربر" };
+  }
+  const text = String(prompt ?? "").trim();
+  const normalized = text.toLowerCase();
+  const projectWork = /(?:ساخت|بساز|بسازید|ایجاد|پیاده.?سازی|توسعه|کدنویسی|برنامه.?نویسی|دیباگ|رفع\s*باگ|اصلاح\s*کد|گیت.?هاب|مخزن|ریپو|فایل|زیپ|apk|اندروید|اپلیکیشن|اپ\b|وب.?سایت|ربات\s+بساز|اسکریپت|دیپلوی|استقرار|build|create|develop|implement|debug|deploy|github|repository|repo\b|codebase|source\s*code|\bapk\b|\bzip\b|\bfile\b|\bapp\b|\bwebsite\b|automation|workflow)/i.test(normalized);
+  if (projectWork) return { provider_id: "manus", reason: "کار اجرایی، پروژه‌ای یا نیازمند ساخت خروجی" };
+  const multiStep = /(?:مرحله.?به.?مرحله|چند\s*مرحله|از\s*صفر\s*تا|end.?to.?end|step.?by.?step|multi.?step)/i.test(normalized);
+  if (multiStep || text.length > 1800) return { provider_id: "manus", reason: "درخواست چندمرحله‌ای یا طولانی" };
+  return { provider_id: "gemini", reason: "پرسش یا کار متنی کوتاه" };
+}
+
 async function processTelegramMessage(env, chatId, messageText, updateId) {
   const updateKey = "telegram:update:v1:" + String(updateId);
   try {
@@ -3021,18 +3036,19 @@ async function processTelegramMessage(env, chatId, messageText, updateId) {
     }
     const commandMatch = text.match(/^\/(gemini|openrouter|openai|chatgpt)(?:@\w+)?\s+/i);
     const commandName = commandMatch ? commandMatch[1].toLowerCase() : null;
-    // Natural-language provider routing: recognize an explicit provider name at the start
-    // of a message while preserving all existing slash commands and the Manus default.
+    // Explicit provider prefixes/commands always override automatic routing.
     const naturalProviderMatch = commandName ? null : text.match(/^(جمینی|جیمینی|گوگل جمینی|gemini|اوپن\s*روتر|اوپن‌روتر|openrouter|مانوس|manus)\s*[,،:：\-]?\s*/i);
     const naturalProviderName = naturalProviderMatch ? naturalProviderMatch[1].toLowerCase().replace(/\s+/g, "") : null;
     const naturalProviderId = naturalProviderName
       ? (["جمینی", "جیمینی", "گوگلجمینی", "gemini"].includes(naturalProviderName) ? "gemini"
         : (["اوپنروتر", "openrouter"].includes(naturalProviderName) ? "openrouter" : "manus"))
       : null;
-    const providerId = commandName === "chatgpt" ? "openai" : (commandName || naturalProviderId || "manus");
     const prompt = commandMatch
       ? text.replace(/^\/(?:gemini|openrouter|openai|chatgpt)(?:@\w+)?\s*/i, "").trim()
       : (naturalProviderMatch ? text.slice(naturalProviderMatch[0].length).trim() : text);
+    const explicitProviderId = commandName === "chatgpt" ? "openai" : (commandName || naturalProviderId);
+    const routing = classifyTelegramRequest(prompt, explicitProviderId);
+    const providerId = routing.provider_id;
     const provider = resolveProvider(env, providerId);
     const created = await provider.createTask(env, {
       message: { content: prompt },
@@ -3043,7 +3059,7 @@ async function processTelegramMessage(env, chatId, messageText, updateId) {
     if (!created || !created.task_id || !TASK_ID.test(created.task_id)) throw new Error("AI task could not be created.");
     await bindTaskProvider(env, created.task_id, providerId);
     let taskRecord = await saveTelegramTask(env, created.task_id, chatId, providerId);
-    await telegramSend(env, chatId, "درخواست دریافت شد؛ SYNORA در حال پردازش است.\nارائه‌دهنده: " + providerId);
+    await telegramSend(env, chatId, "درخواست دریافت شد؛ SYNORA در حال پردازش است.\nارائه‌دهنده: " + provider.label + "\nدلیل انتخاب مسیر: " + routing.reason);
     const deadline = Date.now() + 20000;
     let completed = false;
     while (Date.now() < deadline) {
@@ -3093,7 +3109,7 @@ async function handleTelegramWebhook(request, env, ctx) {
   const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
   if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — ارسال به Manus (پیش‌فرض)\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
     return json({ ok: true });
   }
   const trackMatch = messageText.match(/^\/(track|check)(?:@\w+)?\s+([A-Za-z0-9]{22})$/i);
@@ -3139,7 +3155,7 @@ async function handleTelegramWebhook(request, env, ctx) {
         " | خطا: " + Number(pollStatus.failed || 0) +
         (pollStatus.last_error ? "\nشرح خطا: " + sanitizeDiagnosticText(pollStatus.last_error, 140) : "")
       : "\nهنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.";
-    await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus." + pollText);
+    await telegramSend(env, chatId, "پل تلگرام متصل است. مسیریابی: هوشمند (Gemini برای کارهای متنی کوتاه؛ Manus برای کارهای اجرایی و پیچیده)." + pollText);
     return json({ ok: true, poll_status: pollStatus });
   }
   if (/^\/clear(?:@\w+)?$/i.test(messageText)) {
