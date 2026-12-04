@@ -1,5 +1,3 @@
-export const RETRYABLE_HTTP_STATUSES = Object.freeze([429, 500, 502, 503, 504]);
-
 export const ERROR_CATEGORIES = Object.freeze({
   configuration: "configuration",
   provider: "provider",
@@ -10,7 +8,8 @@ export const ERROR_CATEGORIES = Object.freeze({
 });
 
 export function isRetryableStatus(status) {
-  return status === 429 || (Number.isInteger(status) && status >= 500 && status <= 599);
+  // Preserve the exact legacy Worker rule: 429 or any integer status >= 500.
+  return status === 429 || (Number.isInteger(status) && status >= 500);
 }
 
 export function classifyError(error = {}) {
