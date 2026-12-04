@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue, buildTelegramBridgeManusPrompt } from "../src/worker.js";
+import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue, buildTelegramBridgeManusPrompt, getTelegramBridgeLifecycle } from "../src/worker.js";
 test("inbox filters to open SYNORA bridge issues", () => {
  const out=formatTelegramBridgeRequests([{number:79,title:"[SYNORA-TELEGRAM] روزکار",state:"open"},{number:4,title:"ordinary",state:"open"},{number:5,title:"[SYNORA-TELEGRAM] closed",state:"closed"},{number:80,title:"[SYNORA-TELEGRAM] PR",state:"open",pull_request:{}}]);
  assert.match(out,/#79/); assert.doesNotMatch(out,/#4|#5|#80/);
@@ -39,4 +39,14 @@ test("bridge prompt requires real downloadable file attachments", () => {
  assert.match(prompt,/ZIP، APK، TXT، JSON و LOG/);
  assert.ok(prompt.startsWith("یک پروژه بساز و ZIP تحویل بده"));
  assert.throws(() => buildTelegramBridgeManusPrompt("  "), /Invalid Telegram bridge prompt/);
+});
+
+test("bridge lifecycle distinguishes verified artifact delivery from text-only completion", () => {
+ const delivered=getTelegramBridgeLifecycle({status:"completed",telegram_delivered:true,artifact_expected:true,artifact_verified:true,telegram_delivered_file_ids:["abc","def"]});
+ assert.equal(delivered.state,"completed"); assert.equal(delivered.delivered_files,2); assert.equal(delivered.artifact_verified,true);
+ const missing=getTelegramBridgeLifecycle({status:"completed_text_only",telegram_delivered:true,artifact_expected:true,artifact_verified:false});
+ assert.equal(missing.state,"completed_text_only");
+ assert.match(missing.label,/فایل مورد انتظار تأیید نشده/);
+ const failed=getTelegramBridgeLifecycle({status:"delivery_failed",telegram_last_error:"Telegram unavailable"});
+ assert.equal(failed.state,"delivery_failed"); assert.equal(failed.last_error,"Telegram unavailable");
 });
