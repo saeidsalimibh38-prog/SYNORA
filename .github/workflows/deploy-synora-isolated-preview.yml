@@ -1,0 +1,125 @@
+name: Deploy SYNORA isolated Preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-isolated-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    if: github.ref == 'refs/heads/feat/phase-2-coordinator-planner'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out Preview branch
+        uses: actions/checkout@v4
+
+      - name: Validate isolated Preview credentials
+        shell: bash
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          PREVIEW_KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+          PREVIEW_MANUS_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in CF_ACCOUNT_ID CF_API_TOKEN PREVIEW_KV_ID PREVIEW_API_TOKEN PREVIEW_MANUS_KEY BRIDGE_SECRET; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Preview deployment is safely blocked. Missing GitHub secrets: ${missing[*]}"
+            exit 1
+          fi
+          echo "All isolated Preview prerequisites are present."
+
+      - name: Create isolated Wrangler configuration
+        shell: bash
+        env:
+          PREVIEW_KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+        run: |
+          set -euo pipefail
+          cat > wrangler.preview.toml <<EOF
+          name = "synora-web-gh-preview"
+          main = "src/worker.js"
+          compatibility_date = "2026-11-27"
+          workers_dev = true
+
+          [[kv_namespaces]]
+          binding = "SYNORA_HISTORY"
+          id = "$PREVIEW_KV_ID"
+
+          [[ratelimits]]
+          name = "SYNORA_RATE_LIMITER"
+          namespace_id = "861203011246"
+
+            [ratelimits.simple]
+            limit = 120
+            period = 60
+
+          [[durable_objects.bindings]]
+          name = "SYNORA_IDEMPOTENCY"
+          class_name = "IdempotencyStore"
+
+          [[migrations]]
+          tag = "v1"
+          new_sqlite_classes = ["IdempotencyStore"]
+
+          [vars]
+          SYNORA_JOB_ALARM_TEST_MODE = "enabled"
+          EOF
+
+      - name: Deploy isolated Preview Worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SYNORA_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+          MANUS_API_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
+          BRIDGE_API_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy --config wrangler.preview.toml 2>&1 | tee /tmp/synora-preview-deploy.log
+          PREVIEW_URL="$(grep -Eo 'https://[^[:space:]]+workers\.dev' /tmp/synora-preview-deploy.log | head -n 1)"
+          if [[ -z "$PREVIEW_URL" ]]; then
+            echo "::error::Could not determine isolated Preview URL from Wrangler output."
+            exit 1
+          fi
+          echo "url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+        id: deploy
+
+      - name: Test Durable Object alarm recovery in Preview
+        shell: bash
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+          SYNORA_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          CREATED="$(curl --fail --silent --show-error \
+            -X POST "$PREVIEW_URL/api/jobs/diagnostics/alarm" \
+            -H "Authorization: Bearer $SYNORA_API_TOKEN" \
+            -H "Content-Type: application/json")"
+          JOB_ID="$(python -c 'import json,sys; print(json.load(sys.stdin)["job_id"])' <<< "$CREATED")"
+          echo "Created isolated synthetic Job: $JOB_ID"
+          echo "Waiting for Durable Object Alarm to run..."
+          for attempt in $(seq 1 15); do
+            sleep 10
+            STATUS="$(curl --fail --silent --show-error \
+              "$PREVIEW_URL/api/jobs/$JOB_ID" \
+              -H "Authorization: Bearer $SYNORA_API_TOKEN")"
+            STATE="$(python -c 'import json,sys; print(json.load(sys.stdin)["job"]["state"])' <<< "$STATUS")"
+            RECOVERY="$(python -c 'import json,sys; print(json.load(sys.stdin)["job"].get("recovery_status",""))' <<< "$STATUS")"
+            if [[ "$STATE" == "waiting" && "$RECOVERY" == "outcome_unknown" ]]; then
+              echo "PASS: Durable Object Alarm recovered the stale Job without calling a provider."
+              exit 0
+            fi
+          done
+          echo "::error::Preview alarm recovery did not reach the expected waiting/outcome_unknown state."
+          exit 1
