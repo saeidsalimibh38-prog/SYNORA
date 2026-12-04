@@ -2011,7 +2011,8 @@ async function handleBridge(request, env, url) {
         !body.startsWith("<!-- SYNORA_MANUS_REQUEST -->")) {
       return json({ ok: false, error: "This issue is not a valid SYNORA bridge request." }, 400);
     }
-    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").replace("<!-- SYNORA_MANUS_PDF_TEST -->", "").replace("<!-- SYNORA_MANUS_ZIP_TEST -->", "").trim();
+    const telegramChatId = extractTelegramBridgeChatId(body);
+    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace(/<!-- SYNORA_TELEGRAM_CHAT:-?\d+ -->/g, "").replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").replace("<!-- SYNORA_MANUS_PDF_TEST -->", "").replace("<!-- SYNORA_MANUS_ZIP_TEST -->", "").trim();
     if (!prompt || prompt.length > 30000) {
       return json({ ok: false, error: "The request must contain 1–30000 characters." }, 400);
     }
@@ -2074,12 +2075,40 @@ async function handleBridge(request, env, url) {
         issue_number: issueNumber,
         title: title.slice(0, 200),
         prompt,
+        ...(telegramChatId ? { chat_id: telegramChatId, telegram_delivered: false } : {}),
         ...(bridgeAttachment ? { attachment: { filename: bridgeAttachment.filename } } : {}),
         created_at: Date.now()
       }), { expirationTtl: 60 * 60 * 24 * 7 });
       if (bridgeAttachment) await env.SYNORA_HISTORY.delete(attachmentKey);
       return json({ ok: true, task_id: created.task_id, duplicate: false, file_attached: Boolean(bridgeAttachment) }, 201);
     });
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/bridge/messages") {
+    const parsed = await readJson(request);
+    if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
+    const input = parsed.value || {};
+    const issueNumber = Number(input.issue_number);
+    const message = typeof input.message === "string" ? input.message.trim() : "";
+    if (!Number.isSafeInteger(issueNumber) || issueNumber < 1 || !message || message.length > 30000) {
+      return json({ ok: false, error: "A valid issue number and message are required." }, 400);
+    }
+    const key = "bridge:issue:v1:" + issueNumber;
+    const raw = await env.SYNORA_HISTORY.get(key);
+    if (!raw) return json({ ok: false, error: "Bridge conversation was not found." }, 404);
+    let saved;
+    try { saved = JSON.parse(raw); } catch { return json({ ok: false, error: "Bridge conversation record is invalid." }, 500); }
+    if (!saved || !TASK_ID.test(saved.task_id || "")) return json({ ok: false, error: "Bridge task record is invalid." }, 500);
+    await manusRequest(env, "/v2/task.sendMessage", {
+      method: "POST",
+      body: JSON.stringify({ task_id: saved.task_id, message: { content: message } })
+    });
+    delete saved.answer;
+    saved.telegram_delivered = false;
+    saved.last_chatgpt_message_at = Date.now();
+    saved.updated_at = Date.now();
+    await env.SYNORA_HISTORY.put(key, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+    return json({ ok: true, issue_number: issueNumber, task_id: saved.task_id, sent_to: "manus" }, 202);
   }
 
   const resultMatch = url.pathname.match(/^\/api\/bridge\/tasks\/(\d+)\/result$/);
@@ -2878,6 +2907,99 @@ document.addEventListener('keydown',function(event){\n  if(event.target!==$('pro
 const TELEGRAM_ALLOWED_CHAT_KEY = "telegram:allowed-chat:v1";
 const TELEGRAM_TASK_PREFIX = "telegram:task:v1:";
 
+const TELEGRAM_BRIDGE_MARKER = "<!-- SYNORA_MANUS_REQUEST -->";
+const TELEGRAM_BRIDGE_CHAT_MARKER = /<!-- SYNORA_TELEGRAM_CHAT:(-?\d+) -->/;
+
+export function buildTelegramBridgeIssueBody(prompt, chatId) {
+  const cleanPrompt = String(prompt ?? "").trim();
+  const cleanChatId = String(chatId ?? "").trim();
+  if (!cleanPrompt || cleanPrompt.length > 30000 || !/^-?\d{1,24}$/.test(cleanChatId)) {
+    throw new Error("Invalid Telegram bridge request.");
+  }
+  return TELEGRAM_BRIDGE_MARKER + "\n<!-- SYNORA_TELEGRAM_CHAT:" + cleanChatId + " -->\n" + cleanPrompt;
+}
+
+export function extractTelegramBridgeChatId(body) {
+  const match = String(body ?? "").match(TELEGRAM_BRIDGE_CHAT_MARKER);
+  return match ? match[1] : null;
+}
+
+async function createTelegramBridgeIssue(env, chatId, prompt) {
+  if (!env.GITHUB_ACTIONS_TOKEN) throw new Error("پل GitHub برای SYNORA تنظیم نشده است؛ توکن با دسترسی Issues لازم است.");
+  const body = buildTelegramBridgeIssueBody(prompt, chatId);
+  const title = "[SYNORA] ChatGPT ↔ Manus | " + String(prompt).replace(/\s+/g, " ").slice(0, 90);
+  const response = await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues", {
+    method: "POST",
+    headers: {
+      "accept": "application/vnd.github+json",
+      "authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN,
+      "content-type": "application/json",
+      "user-agent": "SYNORA-Telegram-Bridge",
+      "x-github-api-version": "2022-11-28"
+    },
+    body: JSON.stringify({ title, body }),
+    signal: AbortSignal.timeout(12000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Number.isSafeInteger(Number(data.number))) {
+    const message = typeof data.message === "string" ? sanitizeDiagnosticText(data.message, 180) : "GitHub issue creation failed.";
+    throw new Error("ثبت پیام در پل GitHub ناموفق بود: " + message);
+  }
+  return { number: Number(data.number), url: String(data.html_url || "") };
+}
+
+async function pollPendingTelegramBridgeTasks(env) {
+  const summary = { found: 0, checked: 0, delivered: 0, failed: 0 };
+  if (!env.SYNORA_HISTORY || !env.TELEGRAM_BOT_TOKEN || !env.MANUS_API_KEY) return summary;
+  const page = await env.SYNORA_HISTORY.list({ prefix: "bridge:issue:v1:", limit: 100 });
+  for (const entry of page.keys || []) {
+    if (summary.checked >= 8) break;
+    let saved;
+    try {
+      const raw = await env.SYNORA_HISTORY.get(entry.name);
+      saved = raw ? JSON.parse(raw) : null;
+    } catch { saved = null; }
+    if (!saved || !saved.chat_id || !TASK_ID.test(saved.task_id || "") || saved.telegram_delivered === true) continue;
+    summary.found++;
+    summary.checked++;
+    const pollKey = "bridge:telegram-poll:v1:" + saved.task_id;
+    if (await env.SYNORA_HISTORY.get(pollKey)) continue;
+    try {
+      const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "50" });
+      const result = await manusRequest(env, "/v2/task.listMessages?" + query);
+      const messages = Array.isArray(result.messages) ? result.messages : [];
+      const finalMessage = findFinalAssistantMessage(messages);
+      const answer = typeof finalMessage?.content === "string" ? finalMessage.content.trim() : "";
+      if (!answer) {
+        await env.SYNORA_HISTORY.put(pollKey, "pending", { expirationTtl: 55 });
+        continue;
+      }
+      let files = [];
+      try { files = await storeManusGenericFileAttachments(env, saved.task_id, finalMessage); } catch {}
+      for (const file of files) {
+        if (Array.isArray(saved.telegram_delivered_file_ids) && saved.telegram_delivered_file_ids.includes(file.id)) continue;
+        await telegramSendDocument(env, saved.chat_id, file);
+        saved.telegram_delivered_file_ids = [...(saved.telegram_delivered_file_ids || []), file.id];
+      }
+      await telegramSend(env, saved.chat_id, "SYNORA | پاسخ Manus\n\n" + answer);
+      saved.answer = answer;
+      saved.telegram_delivered = true;
+      saved.telegram_delivered_at = Date.now();
+      saved.updated_at = Date.now();
+      await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+      await env.SYNORA_HISTORY.delete(pollKey);
+      summary.delivered++;
+    } catch (error) {
+      summary.failed++;
+      saved.telegram_last_error = sanitizeDiagnosticText(error?.message || "Telegram bridge delivery failed.", 180);
+      await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 }).catch(() => {});
+      await env.SYNORA_HISTORY.put(pollKey, "retry", { expirationTtl: 20 }).catch(() => {});
+    }
+  }
+  return summary;
+}
+
+
 async function telegramSendDocument(env, chatId, file) {
   const metaRaw = await env.SYNORA_HISTORY.get("file-meta:v1:" + file.id);
   const bytes = await env.SYNORA_HISTORY.get("file:v1:" + file.id, "arrayBuffer");
@@ -3109,8 +3231,24 @@ async function handleTelegramWebhook(request, env, ctx) {
   const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
   if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus
+/bridge متن درخواست — ارسال به پل ChatGPT ↔ Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
     return json({ ok: true });
+  }
+  const bridgeMatch = messageText.match(/^\/(?:bridge|collab)(?:@\w+)?\s+([\s\S]+)$/i);
+  if (bridgeMatch) {
+    const prompt = bridgeMatch[1].trim();
+    if (!prompt || prompt.length > 30000) {
+      await telegramSend(env, chatId, "متن درخواست پل باید بین ۱ تا ۳۰٬۰۰۰ نویسه باشد.");
+      return json({ ok: true });
+    }
+    try {
+      const issue = await createTelegramBridgeIssue(env, chatId, prompt);
+      await telegramSend(env, chatId, "درخواست در پل ChatGPT ↔ Manus ثبت شد.\nشمارهٔ گفتگو: #" + issue.number + "\nManus پس از دریافت درخواست پاسخ را همین‌جا می‌فرستد.\n" + issue.url);
+    } catch (error) {
+      await telegramSend(env, chatId, sanitizeDiagnosticText(error?.message || "ثبت درخواست در پل ناموفق بود.", 350));
+    }
+    return json({ ok: true, bridge: true });
   }
   const trackMatch = messageText.match(/^\/(track|check)(?:@\w+)?\s+([A-Za-z0-9]{22})$/i);
   if (trackMatch) {
@@ -4170,6 +4308,11 @@ export default {
       const startedAt = Date.now();
       try {
         const summary = await pollPendingTelegramTasks(env);
+        try {
+          summary.bridge = await pollPendingTelegramBridgeTasks(env);
+        } catch (error) {
+          summary.bridge = { failed: 1, error: sanitizeDiagnosticText(error?.message || "Bridge polling failed.", 160) };
+        }
         if (env.SYNORA_HISTORY) {
           await env.SYNORA_HISTORY.put("telegram:poll:last:v1", JSON.stringify({
             at: Date.now(),
