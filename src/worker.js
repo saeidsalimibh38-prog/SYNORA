@@ -2770,7 +2770,7 @@ async function sendManusVideo(){
   if(selectedVideoImageFile){selectedVideoImageFile=null;$('videoImageInput').value='';$('videoImageStatus').textContent='تصویر برای درخواست جاری بارگذاری شد. برای درخواست بعدی دوباره تصویر انتخاب کن.';$('videoImageChoose').textContent='＋ انتخاب تصویر برای تبدیل به ویدئو';}
   if(!chats.some(item=>item.id===chat.id)){chats.unshift(chat);draftChat=null;}
   chat.messages=Array.isArray(chat.messages)?chat.messages:[];const now=Date.now();
-  chat.messages.push({role:'user',content:(hasImage?'تبدیل تصویر به ویدئو: ':'ساخت ویدئو با Manus: ')+prompt+(uploadedAttachments.length?'\n\nتصویر مرجع: '+uploadedAttachments.map(file=>file.filename).join('، '):''),at:now});chat.updatedAt=now;activeId=chat.id;persist();renderAll();
+  chat.messages.push({role:'user',content:(hasImage?'تبدیل تصویر به ویدئو: ':'ساخت ویدئو با Manus: ')+prompt+(uploadedAttachments.length?'\\n\\nتصویر مرجع: '+uploadedAttachments.map(file=>file.filename).join('، '):''),at:now});chat.updatedAt=now;activeId=chat.id;persist();renderAll();
   pending=addMessage('assistant','در حال ارسال درخواست تولید ویدئو به Manus…',true);setStatus('در حال ارسال درخواست به Manus…');
   const reuseManusTask=chat.provider_id==='manus'&&!!chat.task_id;
   const key=crypto.randomUUID();chat.pendingRequest={key,message,model_id:null,provider_id:'manus',operation:reuseManusTask?'message':'create',task_id:reuseManusTask?chat.task_id:null,previousAnswer:chat.lastAnswer||null,createdAt:Date.now(),submitted:false,attachments:uploadedAttachments};chat.pendingRequestKey=key;activeIdempotencyKey=key;persist();
