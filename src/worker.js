@@ -3,6 +3,7 @@ import { PROVIDER_REGISTRY, getProvider } from "./core/capability-registry.js";
 import { isRetryableStatus } from "./core/error-policy.js";
 import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
 import { TASK_ID_PATTERN } from "./core/job-model.js";
+import { createExecutionPlan } from "./core/coordinator.js";
 const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -3541,7 +3542,16 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
       return json({ ok: false, error: "Message is too long." }, 400);
     }
 
-    const providerId = input.provider_id === undefined ? "manus" : input.provider_id;
+    // The coordinator owns the provider decision; runtime configuration remains
+    // validated by resolveProvider so existing error handling is preserved.
+    const plan = createExecutionPlan({
+      operation: "task.create",
+      text: input.message,
+      providerId: input.provider_id === undefined ? "manus" : input.provider_id
+    });
+    const providerId = plan.decision === "ready"
+      ? plan.provider_id
+      : (input.provider_id === undefined ? "manus" : input.provider_id);
     const provider = resolveProvider(env, providerId);
     const attachments = normalizeAttachments(input.attachments);
     if (!attachments) return json({ ok: false, error: "فهرست فایل‌های پیوست معتبر نیست یا بیش از ۴ فایل انتخاب شده است." }, 400);
