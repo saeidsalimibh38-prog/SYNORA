@@ -663,6 +663,7 @@ public class MainActivity extends Activity {
                 saveImageJob(description, idempotencyKey, imageId, "ready");
                 byte[] bytes = requestBytes("/api/images/" + imageId, token);
                 if (bytes.length < 100) throw new Exception("فایل تصویر دریافتی معتبر نیست.");
+                final JSONObject quotaData = response.optJSONObject("quota");
                 mainHandler.post(() -> {
                     latestImage[0] = bytes;
                     Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
@@ -674,7 +675,6 @@ public class MainActivity extends Activity {
                         save.setVisibility(View.VISIBLE);
                         status.setText("تصویر ساخته و به گالری اضافه شد.");
                     }
-                    JSONObject quotaData = response.optJSONObject("quota");
                     if (quotaData != null) quota.setText("سهمیهٔ امروز: " + quotaData.optInt("remaining", 0) + " باقی‌مانده از " + quotaData.optInt("limit", 0));
                     saveGeneratedImageToHistory(description, imageId);
                     prompt.setEnabled(true);
