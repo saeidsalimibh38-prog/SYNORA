@@ -86,6 +86,10 @@ public class MainActivity extends Activity {
     private boolean chatAttachmentUploading = false;
     private static final int PICK_VIDEO_IMAGE_REQUEST = 4106;
     private JSONObject selectedVideoImage;
+    private TextView videoImageStatus;
+    private boolean videoImageUploading = false;
+    private static final String KEY_VIDEO_REQUEST = "video_job_request_key";
+    private static final String KEY_VIDEO_FINGERPRINT = "video_job_fingerprint";
     private byte[] pendingSaveImage;
     private String pendingSaveFilename = "SYNORA-image.jpg";
     private static final String PREFS = "synora_native";
@@ -764,8 +768,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(-1, dp(45));
         chooseParams.topMargin = dp(8);
         content.addView(chooseImage, chooseParams);
-        TextView imageStatus = text("تصویر مرجع اختیاری است.", 10, MUTED, false);
-        content.addView(imageStatus);
+        videoImageStatus = text("تصویر مرجع اختیاری است.", 10, MUTED, false);
+        content.addView(videoImageStatus);
         chooseImage.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("image/*");
@@ -808,6 +812,7 @@ public class MainActivity extends Activity {
 
     private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl, String duration, String aspect) {
         String description = prompt.getText().toString().trim();
+        if (videoImageUploading) { status.setText("ابتدا صبر کن تا بارگذاری تصویر مرجع تمام شود."); return; }
         if (description.isEmpty()) {
             prompt.setError("توضیح ویدیو را وارد کن.");
             return;
@@ -837,8 +842,13 @@ public class MainActivity extends Activity {
         play.setVisibility(View.GONE);
         resume.setVisibility(View.GONE);
         latestVideoUrl[0] = null;
-        final String requestKey = UUID.randomUUID().toString();
         final boolean hasReferenceImage = selectedVideoImage != null;
+        final String requestFingerprint = description + "|" + duration + "|" + aspect + "|" + (hasReferenceImage ? selectedVideoImage.optString("file_id") : "no-reference");
+        android.content.SharedPreferences videoPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String savedFingerprint = videoPrefs.getString(KEY_VIDEO_FINGERPRINT, "");
+        String savedRequestKey = videoPrefs.getString(KEY_VIDEO_REQUEST, "");
+        final String requestKey = requestFingerprint.equals(savedFingerprint) && !savedRequestKey.isEmpty() ? savedRequestKey : UUID.randomUUID().toString();
+        videoPrefs.edit().putString(KEY_VIDEO_FINGERPRINT, requestFingerprint).putString(KEY_VIDEO_REQUEST, requestKey).apply();
         final String taskPrompt = (hasReferenceImage ? "این درخواست تبدیل تصویر به ویدیو است. از تصویر پیوست‌شده به‌عنوان فریم اول و مرجع اصلی استفاده کن؛ ظاهر سوژه، ترکیب‌بندی و سبک تصویر را حفظ کن و فقط حرکت طبیعی مطابق توضیح اضافه کن. " : "با ابزار تولید ویدئوی در دسترست یک ویدیوی واقعی بساز، نه تصویر ثابت. ") + "خروجی باید فایل ویدیویی واقعی و قابل‌پخش، ترجیحاً MP4 باشد. اگر ابزار ویدیو در دسترس نیست یا نیاز به تأیید هزینه دارد، متوقف شو و اطلاع بده؛ لینک ساختگی نساز.\n\nتوضیح ویدیو: " + description + ". مدت هدف: " + duration + " ثانیه؛ نسبت تصویر: " + aspect + ".";
         network.execute(() -> {
             try {
@@ -871,6 +881,7 @@ public class MainActivity extends Activity {
                         chat.put("messages", messages);
                         historyChats.put(chat);
                         persistHistory();
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_VIDEO_FINGERPRINT).remove(KEY_VIDEO_REQUEST).apply();
                         status.setText("درخواست ثبت شد؛ Manus در حال ساخت ویدیو است…");
                         generate.setText("در حال ساخت ویدیو…");
                         pollVideoTask(taskId, chatId, description, token, generate, status, play, resume, latestVideoUrl);
@@ -1329,14 +1340,22 @@ public class MainActivity extends Activity {
         pendingSaveImage = null;
         if (requestCode == PICK_VIDEO_IMAGE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri imageUri = data.getData();
+            videoImageUploading = true;
+            if (videoImageStatus != null) videoImageStatus.setText("در حال بارگذاری تصویر مرجع…");
             network.execute(() -> {
                 try {
                     JSONObject uploaded = uploadNativeFile(imageUri, "manus");
                     mainHandler.post(() -> {
                         selectedVideoImage = uploaded;
-                        Toast.makeText(this, "تصویر مرجع بارگذاری شد: " + uploaded.optString("filename"), Toast.LENGTH_LONG).show();
+                        videoImageUploading = false;
+                        if (videoImageStatus != null) videoImageStatus.setText("پیوست آماده: " + uploaded.optString("filename"));
+                        Toast.makeText(this, "تصویر مرجع بارگذاری و آمادهٔ ارسال شد.", Toast.LENGTH_LONG).show();
                     });
-                } catch (Exception e) { mainHandler.post(() -> Toast.makeText(this, "بارگذاری تصویر مرجع ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
+                } catch (Exception e) { mainHandler.post(() -> {
+                    videoImageUploading = false;
+                    if (videoImageStatus != null) videoImageStatus.setText("بارگذاری ناموفق بود؛ تصویر را دوباره انتخاب کن.");
+                    Toast.makeText(this, "بارگذاری تصویر مرجع ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                }); }
             });
         }
         if (requestCode == PICK_CHAT_FILE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -1918,7 +1937,12 @@ public class MainActivity extends Activity {
         tokenInput.setTextDirection(View.TEXT_DIRECTION_LTR);
         tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenInput.setHint("توکن SYNORA را وارد کن");
+        tokenInput.setTextColor(TEXT);
+        tokenInput.setHintTextColor(MUTED);
+        tokenInput.setTypeface(appTypeface);
+        tokenInput.setMinHeight(dp(52));
         tokenInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        tokenInput.setBackground(shape(PANEL_ALT, LINE, 13));
         AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("اتصال امن به SYNORA")
             .setMessage("توکن را فقط داخل همین اپ وارد کن. آن را در پیام یا چت ارسال نکن.")
@@ -1946,6 +1970,10 @@ public class MainActivity extends Activity {
             }
         }));
         dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(shape(PANEL, LINE, 20));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(CYAN);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MUTED);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(MUTED);
     }
 
     private void loadProviders(Button modelButton) {
