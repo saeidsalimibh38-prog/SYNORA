@@ -2142,10 +2142,16 @@ async function buildGeminiInput(env, message, attachments = []) {
   let totalBytes = 0;
   if (typeof message === "string" && message.trim()) input.push({ type: "text", text: withZipProjectAnalysis(message, attachments) });
   for (const file of attachments) {
+    const extension = file.filename.split(".").pop().toLowerCase();
+    if (file.provider_uri && extension !== "txt" && extension !== "zip") {
+      totalBytes += Number(file.size) || 0;
+      if (totalBytes > MAX_FILE_BYTES) { const error = new Error("مجموع حجم فایل‌های پیوست نباید بیشتر از ۲۰ مگابایت باشد."); error.status = 413; error.monitoringStage = "provider_file"; error.monitoringCode = "GEMINI_TOTAL_FILE_LIMIT"; error.retryable = false; throw error; }
+      input.push({ type: extension === "pdf" ? "document" : "image", uri: file.provider_uri, mime_type: file.mime_type || (extension === "pdf" ? "application/pdf" : "image/jpeg") });
+      continue;
+    }
     const stored = await readProviderFile(env, "gemini", file.file_id);
     totalBytes += Number(stored.metadata.size) || 0;
     if (totalBytes > MAX_FILE_BYTES) { const error = new Error("مجموع حجم فایل‌های پیوست نباید بیشتر از ۲۰ مگابایت باشد."); error.status = 413; error.monitoringStage = "provider_file"; error.monitoringCode = "GEMINI_TOTAL_FILE_LIMIT"; error.retryable = false; throw error; }
-    const extension = file.filename.split(".").pop().toLowerCase();
     if (extension === "txt" || extension === "zip") {
       const text = extension === "zip" && !stored.metadata.extracted_from_zip
         ? await extractZipText(stored.bytes)
@@ -2203,7 +2209,16 @@ function normalizeAttachments(value) {
     const extension = filename.includes(".") ? filename.split(".").pop().toLowerCase() : "";
     if (!filename || !allowed.has(extension) || filename.includes("/") || filename.includes("\\") ||
         [...filename].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return null;
-    result.push({ file_id: item.file_id, filename });
+    const normalized = { file_id: item.file_id, filename };
+    if (typeof item.provider_uri === "string" && item.provider_uri.length <= 2048) {
+      try {
+        const uri = new URL(item.provider_uri);
+        if (uri.protocol === "https:" && uri.hostname === "generativelanguage.googleapis.com" && uri.pathname.startsWith("/v1beta/files/")) normalized.provider_uri = uri.toString();
+      } catch {}
+    }
+    if (typeof item.mime_type === "string" && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(item.mime_type)) normalized.mime_type = item.mime_type;
+    if (Number.isFinite(Number(item.size)) && Number(item.size) > 0) normalized.size = Math.min(Number(item.size), MAX_FILE_BYTES);
+    result.push(normalized);
   }
   return result;
 }
@@ -2747,6 +2762,7 @@ async function handle(request, env) {
       providerMimeType = "text/plain";
       if (providerBytes.byteLength > 3 * 1024 * 1024) return json({ ok: false, error: "متن استخراج‌شده از ZIP بیش از ۳ مگابایت است." }, 413);
     }
+    let providerUri = null;
     try {
       if (providerId === "manus") {
         const created = await manusRequest(env, "/v2/file.upload", { method: "POST", body: JSON.stringify({ filename }) });
@@ -2783,11 +2799,12 @@ async function handle(request, env) {
         const fileData = await uploaded.json().catch(() => ({}));
         const file = fileData.file || fileData;
         if (!uploaded.ok || typeof file?.uri !== "string" || typeof file?.mimeType !== "string") return json({ ok: false, error: "Gemini فایل را نپذیرفت (HTTP " + uploaded.status + ")." }, 502);
+        providerUri = file.uri;
         await env.SYNORA_HISTORY.put(providerFileMetaKey("gemini", fileId), JSON.stringify({ uri: file.uri, mime_type: file.mimeType, filename, size: bytes.byteLength, chunk_count: 0 }), { expirationTtl: PROVIDER_FILE_TTL_SECONDS });
       } else {
         await storeProviderFileBytes(env, providerId, fileId, providerBytes, { mime_type: providerMimeType, filename, ...(extension === "zip" ? { extracted_from_zip: true, original_size: bytes.byteLength } : {}) });
       }
-      return json({ ok: true, file: { file_id: fileId, filename, size: bytes.byteLength, mime_type: mimeType, provider_id: providerId } }, 201);
+      return json({ ok: true, file: { file_id: fileId, filename, size: bytes.byteLength, mime_type: mimeType, provider_id: providerId, ...(providerUri ? { provider_uri: providerUri } : {}) } }, 201);
     } catch (error) {
       if (!error.monitoringStage) error.monitoringStage = providerId + "_file_upload";
       if (!error.monitoringCode) error.monitoringCode = providerId.toUpperCase() + "_FILE_UPLOAD_ERROR";
