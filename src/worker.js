@@ -2329,7 +2329,7 @@ export class IdempotencyStore {
     }
     if (input.action === "job_recover_scan") {
       try {
-        const result = await recoverStaleJobs(this.ctx.storage, { staleAfterMs: 120000 });
+        const result = await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_STALE_AFTER_MS });
         return json({ ok: true, ...result });
       } catch {
         return json({ ok: false, error: "Job recovery scan failed." }, 500);
