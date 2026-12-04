@@ -110,11 +110,7 @@ paths:
         - name: task_id
           in: path
           required: true
-          schema: { type: string, pattern: '^[A-Za-z0-9]{22}  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
- }
+          schema: { type: string, pattern: '^[A-Za-z0-9]{22}$' }
       responses:
         "200":
           description: Assistant text and optional media or generic file attachments
@@ -132,11 +128,7 @@ paths:
                       type: object
                       required: [id, type, filename, mimeType, size, downloadUrl]
                       properties:
-                        id: { type: string, pattern: '^[a-f0-9]{32}  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
- }
+                        id: { type: string, pattern: '^[a-f0-9]{32}$' }
                         type: { type: string, enum: [text, json, zip, apk] }
                         filename: { type: string }
                         mimeType: { type: string }
@@ -151,11 +143,7 @@ paths:
         - name: file_id
           in: path
           required: true
-          schema: { type: string, pattern: '^[a-f0-9]{32}  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
- }
+          schema: { type: string, pattern: '^[a-f0-9]{32}$' }
       responses:
         "200":
           description: File bytes with a safe MIME type and attachment filename
