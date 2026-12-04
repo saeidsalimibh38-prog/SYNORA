@@ -35,10 +35,11 @@ jobs:
           TG_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TG_SETUP_CODE: ${{ secrets.TELEGRAM_SETUP_CODE }}
           TG_PAIRING_CODE: ${{ secrets.TELEGRAM_PAIRING_CODE }}
+          OPENAI_KEY: ${{ secrets.SYNORA_PREVIEW_OPENAI_API_KEY }}
         run: |
           set -euo pipefail
           missing=()
-          for name in CF_ACCOUNT_ID CF_API_TOKEN PREVIEW_KV_ID SYNORA_TOKEN MANUS_KEY BRIDGE_SECRET TG_BOT_TOKEN TG_WEBHOOK_SECRET TG_SETUP_CODE TG_PAIRING_CODE; do
+          for name in CF_ACCOUNT_ID CF_API_TOKEN PREVIEW_KV_ID SYNORA_TOKEN MANUS_KEY BRIDGE_SECRET TG_BOT_TOKEN TG_WEBHOOK_SECRET TG_SETUP_CODE TG_PAIRING_CODE OPENAI_KEY; do
             if [ -z "${!name:-}" ]; then missing+=("$name"); fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -101,6 +102,7 @@ jobs:
           TELEGRAM_PAIRING_CODE: ${{ secrets.TELEGRAM_PAIRING_CODE }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.SYNORA_PREVIEW_OPENAI_API_KEY }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -114,7 +116,8 @@ jobs:
             'TELEGRAM_SETUP_CODE',
             'TELEGRAM_PAIRING_CODE',
             'GEMINI_API_KEY',
-            'OPENROUTER_API_KEY'
+            'OPENROUTER_API_KEY',
+            'OPENAI_API_KEY'
           ];
           const secrets = Object.fromEntries(
             names.filter((name) => process.env[name]).map((name) => [name, process.env[name]])
