@@ -68,6 +68,8 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private JSONArray historyChats = new JSONArray();
     private JSONArray historyTrash = new JSONArray();
+    private String historySearchQuery = "";
+    private int historySortMode = 0;
     private volatile long historyUpdatedAt = -1L;
     private boolean historyLoaded = false;
     private String activeChatId;
@@ -86,6 +88,10 @@ public class MainActivity extends Activity {
     private boolean chatAttachmentUploading = false;
     private static final int PICK_VIDEO_IMAGE_REQUEST = 4106;
     private JSONObject selectedVideoImage;
+    private TextView videoImageStatus;
+    private boolean videoImageUploading = false;
+    private static final String KEY_VIDEO_REQUEST = "video_job_request_key";
+    private static final String KEY_VIDEO_FINGERPRINT = "video_job_fingerprint";
     private byte[] pendingSaveImage;
     private String pendingSaveFilename = "SYNORA-image.jpg";
     private static final String PREFS = "synora_native";
@@ -109,6 +115,19 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(0);
         appTypeface = Ui.regular(this);
         showPage("home");
+    }
+
+    private void recordLocalStatusLog(String message) {
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            JSONArray entries = new JSONArray(prefs.getString("status_log_v1", "[]"));
+            JSONArray next = new JSONArray();
+            String safe = message == null ? "خطای نامشخص" : message.replaceAll("[\\r\\n]+", " ");
+            if (safe.length() > 700) safe = safe.substring(0, 700);
+            next.put(new JSONObject().put("at", System.currentTimeMillis()).put("label", safe));
+            for (int i = 0; i < entries.length() && next.length() < 100; i++) { JSONObject item = entries.optJSONObject(i); if (item != null) next.put(item); }
+            prefs.edit().putString("status_log_v1", next.toString()).apply();
+        } catch (Exception ignored) { }
     }
 
     private void attachDraftPersistence(EditText input) {
@@ -299,45 +318,52 @@ public class MainActivity extends Activity {
         if ("home".equals(page)) {
             addHomeProviderSelector(content);
             addHero(content);
-        } else {
-            addSectionTitle(content, pageTitle(page), "صفحه بومی اندروید");
-            String description;
-            switch (page) {
-                case "chat":
-                    description = "محیط گفتگوی اختصاصی SYNORA در حال آماده‌سازی است. اتصال به Manus، Gemini و OpenRouter در مرحله بعد به APIهای فعلی متصل می‌شود.";
-                    break;
-                case "media":
-                    description = "این بخش برای ساخت تصویر، ویرایش تصویر، انتخاب فایل مرجع و مشاهده گالری تصاویر طراحی می‌شود.";
-                    break;
-                case "video":
-                    description = "این بخش برای ساخت ویدیو با Manus، پیگیری وضعیت درخواست و مشاهده خروجی‌ها طراحی می‌شود.";
-                    break;
-                case "history":
-                    description = "فهرست گفتگوها و بازیابی تاریخچه از سرویس فعلی SYNORA در مرحله اتصال API پیاده‌سازی خواهد شد.";
-                    break;
-                case "tools":
-                    description = "ابزارهای جانبی، مدیریت فایل‌ها، پشتیبان‌گیری و گردش‌کار ساخت APK در این صفحه قرار می‌گیرند.";
-                    break;
-                default:
-                    description = "تنظیمات برنامه، وضعیت اتصال‌ها، انتخاب مدل و تنظیمات تجربه کاربری در این صفحه قرار می‌گیرند.";
-                    break;
-            }
-            addInfoPanel(content, description);
-            if ("settings".equals(page)) {
-                Button tokenButton = button("تنظیم توکن اتصال SYNORA", true);
-                LinearLayout.LayoutParams tokenParams = new LinearLayout.LayoutParams(-1, dp(50));
-                tokenParams.topMargin = dp(12);
-                content.addView(tokenButton, tokenParams);
-                tokenButton.setOnClickListener(v -> showTokenDialog(null));
-                addInfoPanel(content, "توکن فقط روی همین دستگاه و با Android Keystore به‌صورت رمزگذاری‌شده نگهداری می‌شود؛ داخل APK یا کد برنامه قرار نمی‌گیرد.");
-            }
-            addInfoPanel(content, "این نسخه فعلاً اسکلت بومی و ناوبری مستقل دارد. هیچ درخواست واقعی به ارائه‌دهندگان ارسال نمی‌کند و سایت یا Worker فعلی را تغییر نمی‌دهد.");
-            Button home = button("بازگشت به خانه", true);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
-            params.topMargin = dp(14);
-            content.addView(home, params);
-            home.setOnClickListener(v -> showPage("home"));
+            return;
         }
+        if ("settings".equals(page)) {
+            addSettingsScreen(content);
+            return;
+        }
+        addSectionTitle(content, pageTitle(page), "مدیریت ابزارهای SYNORA");
+        addInfoPanel(content, "برای دسترسی به ابزارهای مدیریتی، پشتیبان‌گیری، صندوق درخواست‌ها، گزارش‌ها و ساخت APK از مرکز مدیریت استفاده کن.");
+        Button openManagement = button("بازکردن مرکز مدیریت SYNORA", true);
+        content.addView(openManagement, new LinearLayout.LayoutParams(-1, dp(50)));
+        openManagement.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
+        Button home = button("بازگشت به خانه", false);
+        LinearLayout.LayoutParams homeParams = new LinearLayout.LayoutParams(-1, dp(46));
+        homeParams.topMargin = dp(9);
+        content.addView(home, homeParams);
+        home.setOnClickListener(v -> showPage("home"));
+    }
+
+    private void addSettingsScreen(LinearLayout content) {
+        addSectionTitle(content, "تنظیمات SYNORA", "اتصال امن و مدیریت فضای کاری");
+        addInfoPanel(content, "توکن اتصال فقط روی همین دستگاه و با Android Keystore به‌صورت رمزگذاری‌شده نگهداری می‌شود؛ داخل APK یا کد برنامه قرار نمی‌گیرد.");
+        Button token = button("تنظیم یا تغییر توکن SYNORA", true);
+        LinearLayout.LayoutParams tokenParams = new LinearLayout.LayoutParams(-1, dp(50));
+        tokenParams.bottomMargin = dp(9);
+        content.addView(token, tokenParams);
+        token.setOnClickListener(v -> showTokenDialog(null));
+
+        Button providers = button("انتخاب ارائه‌دهنده و مدل هوش مصنوعی", false);
+        LinearLayout.LayoutParams providerParams = new LinearLayout.LayoutParams(-1, dp(48));
+        providerParams.bottomMargin = dp(9);
+        content.addView(providers, providerParams);
+        providers.setOnClickListener(v -> loadProviders(providers));
+
+        Button management = button("مرکز مدیریت کامل SYNORA", false);
+        LinearLayout.LayoutParams managementParams = new LinearLayout.LayoutParams(-1, dp(48));
+        managementParams.bottomMargin = dp(9);
+        content.addView(management, managementParams);
+        management.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
+
+        Button health = button("سلامت سرویس و آمار مصرف", false);
+        content.addView(health, new LinearLayout.LayoutParams(-1, dp(48)));
+        health.setOnClickListener(v -> {
+            Intent intent = new Intent(this, NativeManagementActivity.class);
+            intent.putExtra("open_monitoring", true);
+            startActivity(intent);
+        });
     }
 
 
@@ -617,10 +643,25 @@ public class MainActivity extends Activity {
         save.setVisibility(View.GONE);
         network.execute(() -> {
             try {
-                JSONObject body = new JSONObject();
-                body.put("prompt", description);
-                body.put("idempotency_key", idempotencyKey);
-                JSONObject response = requestJson("/api/images/generate", "POST", token, body);
+                JSONObject response = null;
+                if ("working".equals(oldState) && idempotencyKey.equals(oldKey)) {
+                    JSONObject check = requestJson("/api/idempotency/status", "POST", token, new JSONObject().put("key", idempotencyKey));
+                    if (check.optBoolean("found")) {
+                        if ("completed".equals(check.optString("state"))) response = check.optJSONObject("response");
+                        else {
+                            JSONObject lastError = check.optJSONObject("last_error");
+                            String code = lastError == null ? "" : lastError.optString("code", "");
+                            boolean safeRetry = "IMAGE_PROMPT_TRANSLATION_FAILED".equals(code) || "IMAGE_EDIT_TRANSLATION_FAILED".equals(code);
+                            if (!safeRetry) throw new Exception("درخواست قبلی هنوز در حال پردازش است یا نتیجه‌اش نامشخص مانده؛ برای جلوگیری از ساخت تکراری، دوباره ارسال نشد. کمی بعد دوباره وضعیت را بررسی کن.");
+                        }
+                    }
+                }
+                if (response == null) {
+                    JSONObject body = new JSONObject();
+                    body.put("prompt", description);
+                    body.put("idempotency_key", idempotencyKey);
+                    response = requestJson("/api/images/generate", "POST", token, body);
+                }
                 JSONObject image = response.optJSONObject("image");
                 String imageId = image == null ? "" : image.optString("id", "");
                 if (!response.optBoolean("ok") || !imageId.matches("[a-f0-9]{32}")) {
@@ -629,6 +670,7 @@ public class MainActivity extends Activity {
                 saveImageJob(description, idempotencyKey, imageId, "ready");
                 byte[] bytes = requestBytes("/api/images/" + imageId, token);
                 if (bytes.length < 100) throw new Exception("فایل تصویر دریافتی معتبر نیست.");
+                final JSONObject quotaData = response.optJSONObject("quota");
                 mainHandler.post(() -> {
                     latestImage[0] = bytes;
                     Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
@@ -640,7 +682,6 @@ public class MainActivity extends Activity {
                         save.setVisibility(View.VISIBLE);
                         status.setText("تصویر ساخته و به گالری اضافه شد.");
                     }
-                    JSONObject quotaData = response.optJSONObject("quota");
                     if (quotaData != null) quota.setText("سهمیهٔ امروز: " + quotaData.optInt("remaining", 0) + " باقی‌مانده از " + quotaData.optInt("limit", 0));
                     saveGeneratedImageToHistory(description, imageId);
                     prompt.setEnabled(true);
@@ -649,6 +690,7 @@ public class MainActivity extends Activity {
                     generate.setText("ساخت تصویر");
                 });
             } catch (Exception e) {
+                recordLocalStatusLog("ساخت تصویر: " + e.getMessage());
                 mainHandler.post(() -> {
                     status.setText("ساخت تصویر انجام نشد: " + e.getMessage());
                     prompt.setEnabled(true);
@@ -764,8 +806,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(-1, dp(45));
         chooseParams.topMargin = dp(8);
         content.addView(chooseImage, chooseParams);
-        TextView imageStatus = text("تصویر مرجع اختیاری است.", 10, MUTED, false);
-        content.addView(imageStatus);
+        videoImageStatus = text("تصویر مرجع اختیاری است.", 10, MUTED, false);
+        content.addView(videoImageStatus);
         chooseImage.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("image/*");
@@ -808,6 +850,7 @@ public class MainActivity extends Activity {
 
     private void startVideoGeneration(EditText prompt, Button generate, TextView status, Button play, Button resume, String[] latestVideoUrl, String duration, String aspect) {
         String description = prompt.getText().toString().trim();
+        if (videoImageUploading) { status.setText("ابتدا صبر کن تا بارگذاری تصویر مرجع تمام شود."); return; }
         if (description.isEmpty()) {
             prompt.setError("توضیح ویدیو را وارد کن.");
             return;
@@ -837,8 +880,13 @@ public class MainActivity extends Activity {
         play.setVisibility(View.GONE);
         resume.setVisibility(View.GONE);
         latestVideoUrl[0] = null;
-        final String requestKey = UUID.randomUUID().toString();
         final boolean hasReferenceImage = selectedVideoImage != null;
+        final String requestFingerprint = description + "|" + duration + "|" + aspect + "|" + (hasReferenceImage ? selectedVideoImage.optString("file_id") : "no-reference");
+        android.content.SharedPreferences videoPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String savedFingerprint = videoPrefs.getString(KEY_VIDEO_FINGERPRINT, "");
+        String savedRequestKey = videoPrefs.getString(KEY_VIDEO_REQUEST, "");
+        final String requestKey = requestFingerprint.equals(savedFingerprint) && !savedRequestKey.isEmpty() ? savedRequestKey : UUID.randomUUID().toString();
+        videoPrefs.edit().putString(KEY_VIDEO_FINGERPRINT, requestFingerprint).putString(KEY_VIDEO_REQUEST, requestKey).apply();
         final String taskPrompt = (hasReferenceImage ? "این درخواست تبدیل تصویر به ویدیو است. از تصویر پیوست‌شده به‌عنوان فریم اول و مرجع اصلی استفاده کن؛ ظاهر سوژه، ترکیب‌بندی و سبک تصویر را حفظ کن و فقط حرکت طبیعی مطابق توضیح اضافه کن. " : "با ابزار تولید ویدئوی در دسترست یک ویدیوی واقعی بساز، نه تصویر ثابت. ") + "خروجی باید فایل ویدیویی واقعی و قابل‌پخش، ترجیحاً MP4 باشد. اگر ابزار ویدیو در دسترس نیست یا نیاز به تأیید هزینه دارد، متوقف شو و اطلاع بده؛ لینک ساختگی نساز.\n\nتوضیح ویدیو: " + description + ". مدت هدف: " + duration + " ثانیه؛ نسبت تصویر: " + aspect + ".";
         network.execute(() -> {
             try {
@@ -871,6 +919,7 @@ public class MainActivity extends Activity {
                         chat.put("messages", messages);
                         historyChats.put(chat);
                         persistHistory();
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_VIDEO_FINGERPRINT).remove(KEY_VIDEO_REQUEST).apply();
                         status.setText("درخواست ثبت شد؛ Manus در حال ساخت ویدیو است…");
                         generate.setText("در حال ساخت ویدیو…");
                         pollVideoTask(taskId, chatId, description, token, generate, status, play, resume, latestVideoUrl);
@@ -881,6 +930,7 @@ public class MainActivity extends Activity {
                     }
                 });
             } catch (Exception e) {
+                recordLocalStatusLog("ساخت ویدیو: " + e.getMessage());
                 mainHandler.post(() -> {
                     generate.setEnabled(true);
                     generate.setText("ارسال دوباره");
@@ -1329,14 +1379,22 @@ public class MainActivity extends Activity {
         pendingSaveImage = null;
         if (requestCode == PICK_VIDEO_IMAGE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri imageUri = data.getData();
+            videoImageUploading = true;
+            if (videoImageStatus != null) videoImageStatus.setText("در حال بارگذاری تصویر مرجع…");
             network.execute(() -> {
                 try {
                     JSONObject uploaded = uploadNativeFile(imageUri, "manus");
                     mainHandler.post(() -> {
                         selectedVideoImage = uploaded;
-                        Toast.makeText(this, "تصویر مرجع بارگذاری شد: " + uploaded.optString("filename"), Toast.LENGTH_LONG).show();
+                        videoImageUploading = false;
+                        if (videoImageStatus != null) videoImageStatus.setText("پیوست آماده: " + uploaded.optString("filename"));
+                        Toast.makeText(this, "تصویر مرجع بارگذاری و آمادهٔ ارسال شد.", Toast.LENGTH_LONG).show();
                     });
-                } catch (Exception e) { mainHandler.post(() -> Toast.makeText(this, "بارگذاری تصویر مرجع ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
+                } catch (Exception e) { mainHandler.post(() -> {
+                    videoImageUploading = false;
+                    if (videoImageStatus != null) videoImageStatus.setText("بارگذاری ناموفق بود؛ تصویر را دوباره انتخاب کن.");
+                    Toast.makeText(this, "بارگذاری تصویر مرجع ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                }); }
             });
         }
         if (requestCode == PICK_CHAT_FILE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -1348,17 +1406,30 @@ public class MainActivity extends Activity {
             network.execute(() -> { try {
                 JSONObject uploaded = uploadNativeFile(fileUri, uploadProvider);
                 JSONObject attachment = new JSONObject().put("file_id", uploaded.optString("file_id")).put("filename", uploaded.optString("filename")).put("provider_id", uploadProvider);
+                String providerUri = uploaded.optString("provider_uri", "");
+                if (!providerUri.isEmpty()) attachment.put("provider_uri", providerUri);
+                String mimeType = uploaded.optString("mime_type", "");
+                if (!mimeType.isEmpty()) attachment.put("mime_type", mimeType);
+                if (uploaded.optLong("size", 0) > 0) attachment.put("size", uploaded.optLong("size"));
                 mainHandler.post(() -> { chatAttachmentUploading = false; pendingChatAttachments.put(attachment); persistPendingChatAttachments(); renderPendingAttachments(); Toast.makeText(this, "فایل بارگذاری شد؛ نام آن پیش از ارسال پیام نمایش داده می‌شود.", Toast.LENGTH_LONG).show(); });
-            } catch (Exception e) { mainHandler.post(() -> { chatAttachmentUploading = false; Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show(); }); } });
+            } catch (Exception e) { recordLocalStatusLog("بارگذاری پیوست: " + e.getMessage()); mainHandler.post(() -> { chatAttachmentUploading = false; Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show(); }); } });
         }
     }
 
     private void addHistoryScreen(LinearLayout content) {
         addSectionTitle(content, "تاریخچه گفتگوها", "گفتگوهای ذخیره‌شده در SYNORA");
+        LinearLayout list = vertical();
         Button newChat = button("گفتگوی جدید", true);
         content.addView(newChat, new LinearLayout.LayoutParams(-1, dp(48)));
         newChat.setOnClickListener(v -> startNewChat());
-        LinearLayout list = vertical();
+        EditText search = new EditText(this);
+        search.setSingleLine(true); search.setTextSize(13); search.setTextColor(TEXT); search.setHintTextColor(MUTED);
+        search.setHint("جست‌وجو در عنوان و متن گفتگوها"); search.setPadding(dp(13),dp(10),dp(13),dp(10)); search.setBackground(shape(PANEL,LINE,12));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1,dp(46)); searchParams.topMargin=dp(12); content.addView(search,searchParams);
+        Button sort = button("مرتب‌سازی: جدیدترین", false);
+        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(-1,dp(42)); sortParams.topMargin=dp(7); content.addView(sort,sortParams);
+        sort.setOnClickListener(v -> { historySortMode=(historySortMode+1)%3; sort.setText(historySortMode==0?"مرتب‌سازی: جدیدترین":historySortMode==1?"مرتب‌سازی: قدیمی‌ترین":"مرتب‌سازی: الفبایی"); renderHistoryItems(list); });
+        search.addTextChangedListener(new TextWatcher(){ @Override public void beforeTextChanged(CharSequence s,int st,int c,int after){} @Override public void onTextChanged(CharSequence s,int st,int before,int count){historySearchQuery=s==null?"":s.toString().trim().toLowerCase(java.util.Locale.ROOT);renderHistoryItems(list);} @Override public void afterTextChanged(Editable e){} });
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2);
         listParams.topMargin = dp(14);
         content.addView(list, listParams);
@@ -1373,9 +1444,22 @@ public class MainActivity extends Activity {
             addInfoPanel(list, "هنوز گفتگویی در تاریخچه ذخیره نشده است. اولین گفتگو را از بخش چت شروع کن.");
             return;
         }
-        for (int i = 0; i < historyChats.length(); i++) {
-            JSONObject chat = historyChats.optJSONObject(i);
-            if (chat == null) continue;
+        java.util.ArrayList<JSONObject> visibleChats = new java.util.ArrayList<>();
+        for (int i=0;i<historyChats.length();i++) {
+            JSONObject item=historyChats.optJSONObject(i); if(item==null) continue;
+            String title=item.optString("title","").toLowerCase(java.util.Locale.ROOT);
+            JSONArray msgs=item.optJSONArray("messages"); boolean matches=historySearchQuery.isEmpty() || title.contains(historySearchQuery);
+            if (!matches && msgs!=null) for(int j=0;j<msgs.length();j++){JSONObject msg=msgs.optJSONObject(j);if(msg!=null&&msg.optString("content","").toLowerCase(java.util.Locale.ROOT).contains(historySearchQuery)){matches=true;break;}}
+            if(matches) visibleChats.add(item);
+        }
+        java.util.Collections.sort(visibleChats,(left,right)->{
+            if(historySortMode==2) return left.optString("title","").compareToIgnoreCase(right.optString("title",""));
+            long l=left.optLong("updatedAt",left.optLong("createdAt",0)), r=right.optLong("updatedAt",right.optLong("createdAt",0));
+            return historySortMode==1?Long.compare(l,r):Long.compare(r,l);
+        });
+        if(visibleChats.isEmpty()){addInfoPanel(list,historySearchQuery.isEmpty()?"گفتگویی برای نمایش وجود ندارد.":"نتیجه‌ای برای این جست‌وجو پیدا نشد.");return;}
+        for (int i = 0; i < visibleChats.size(); i++) {
+            JSONObject chat = visibleChats.get(i);
             String id = chat.optString("id", "");
             String title = chat.optString("title", "گفتگوی تازه");
             JSONArray messages = chat.optJSONArray("messages");
@@ -1778,6 +1862,7 @@ public class MainActivity extends Activity {
                     pollExistingTask(targetChatId, returnedTaskId, sendButton);
                 });
             } catch (Exception e) {
+                recordLocalStatusLog("ارسال درخواست گفتگو: " + e.getMessage());
                 mainHandler.post(() -> {
                     sendButton.setEnabled(true);
                     sendButton.setText("تلاش دوباره");
@@ -1918,7 +2003,12 @@ public class MainActivity extends Activity {
         tokenInput.setTextDirection(View.TEXT_DIRECTION_LTR);
         tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenInput.setHint("توکن SYNORA را وارد کن");
+        tokenInput.setTextColor(TEXT);
+        tokenInput.setHintTextColor(MUTED);
+        tokenInput.setTypeface(appTypeface);
+        tokenInput.setMinHeight(dp(52));
         tokenInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        tokenInput.setBackground(shape(PANEL_ALT, LINE, 13));
         AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("اتصال امن به SYNORA")
             .setMessage("توکن را فقط داخل همین اپ وارد کن. آن را در پیام یا چت ارسال نکن.")
@@ -1946,6 +2036,10 @@ public class MainActivity extends Activity {
             }
         }));
         dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(shape(PANEL, LINE, 20));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(CYAN);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MUTED);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(MUTED);
     }
 
     private void loadProviders(Button modelButton) {
@@ -2258,7 +2352,7 @@ public class MainActivity extends Activity {
         logoBox.addView(heroLogo, new android.widget.FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
         hero.addView(logoBox, new LinearLayout.LayoutParams(dp(210), dp(210)));
 
-        TextView title = text("سلام، رفیق! 👋", 27, TEXT, true);
+        TextView title = text("فضای کاری هوشمند SYNORA", 22, TEXT, true);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.topMargin = dp(10);

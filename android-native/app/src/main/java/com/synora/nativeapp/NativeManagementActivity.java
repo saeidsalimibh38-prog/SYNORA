@@ -84,6 +84,7 @@ public final class NativeManagementActivity extends Activity {
         addButton("تأیید اتصال و توکن SYNORA",()->load("/api/verify"));
         addGroupTitle("وضعیت سیستم","بررسی دسترسی سرویس اصلی");
         addButton("بررسی سلامت Worker",()->loadPublic("/health"));
+        addButton("گزارش‌ها و خطاهای محلی",()->showLocalLogs());
         addButton("بازگشت به SYNORA",()->finish());
         setContentView(root);
     }
@@ -212,6 +213,27 @@ public final class NativeManagementActivity extends Activity {
         renderObject(content,data,0);
         new AlertDialog.Builder(this).setView(scroll).setPositiveButton("بستن",null).show();
     }
+    private void showLocalLogs(){
+        JSONArray loadedEntries;
+        try { loadedEntries = new JSONArray(getSharedPreferences("synora_native", MODE_PRIVATE).getString("status_log_v1", "[]")); }
+        catch (Exception e) { loadedEntries = new JSONArray(); }
+        final JSONArray entries = loadedEntries;
+        LinearLayout content = column();
+        Button clear = btn("پاک‌کردن گزارش‌ها", false);
+        content.addView(clear, new LinearLayout.LayoutParams(-1, dp(44)));
+        clear.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("پاک‌کردن گزارش‌ها").setMessage("گزارش‌های خطای ذخیره‌شده روی همین گوشی پاک شوند؟").setNegativeButton("انصراف",null).setPositiveButton("پاک‌کردن",(d,which)->{getSharedPreferences("synora_native",MODE_PRIVATE).edit().remove("status_log_v1").apply();toast("گزارش‌ها پاک شدند.");showLocalLogs();}).show());
+        if (entries.length()==0) addInfoTo(content,"هنوز گزارشی در این دستگاه ثبت نشده است.");
+        for (int i=0;i<entries.length();i++) {
+            JSONObject item=entries.optJSONObject(i); if(item==null) continue;
+            String time=android.text.format.DateFormat.format("yyyy/MM/dd HH:mm:ss",item.optLong("at")).toString();
+            TextView row=label(time+" | "+item.optString("label"),12,TEXT,false);
+            row.setPadding(dp(12),dp(10),dp(12),dp(10));
+            row.setBackground(roundRect(PANEL,LINE,13));
+            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2); rp.topMargin=dp(7); content.addView(row,rp);
+        }
+        showManagementDialog("گزارش‌ها و خطاهای محلی","گزارش‌ها فقط روی همین دستگاه ذخیره می‌شوند؛ توکن یا کلید محرمانه در آن‌ها ثبت نمی‌شود.",content);
+    }
+
     private void showIdempotencyDialog(){
         EditText key=new EditText(this);key.setSingleLine(true);key.setHint("کلید درخواست ذخیره‌شده");
         new AlertDialog.Builder(this).setTitle("بررسی درخواست قبلی").setMessage("کلید ضدتکرار همان درخواست قبلی را وارد کن؛ این عملیات درخواست تازه‌ای به ارائه‌دهنده نمی‌فرستد.").setView(key)
