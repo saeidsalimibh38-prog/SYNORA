@@ -3326,6 +3326,13 @@ async function resolveTelegramBridgeIssue(env, chatId, action, selector) {
     if (previousAnyState && !previousAnyState.pull_request && String(previousAnyState.title || "").startsWith("[SYNORA-TELEGRAM]")) return { issue: previousAnyState, matches: [] };
   }
   if (eligible.length === 1) return { issue: eligible[0], matches: [] };
+  if (eligible.length > 1) {
+    const newest = Date.parse(eligible[0].updated_at || "");
+    const second = Date.parse(eligible[1].updated_at || "");
+    if (Number.isFinite(newest) && Number.isFinite(second) && newest - second > 10 * 60 * 1000) {
+      return { issue: eligible[0], matches: [] };
+    }
+  }
   return { issue: null, matches: eligible.slice(0, 8) };
 }
 function formatTelegramBridgeIssueChoices(issues, action) {
