@@ -3204,7 +3204,8 @@ async function githubBridgeRequest(env, path) {
   if (!response.ok) throw new Error("خواندن GitHub ناموفق بود (HTTP " + response.status + ").");
   return data;
 }
-// Telegram GitHub inbox: read-only request tracking; no provider calls.\nexport function formatTelegramBridgeRequests(issues) {
+// Telegram GitHub inbox: read-only request tracking; no provider calls.
+export function formatTelegramBridgeRequests(issues) {
   const rows = (Array.isArray(issues) ? issues : []).filter(issue => issue && !issue.pull_request && issue.state === "open" && typeof issue.title === "string" && issue.title.startsWith("[SYNORA-TELEGRAM]")).slice(0, 8)
     .map(issue => "#" + Number(issue.number) + " · باز\n" + issue.title.replace(/^\[SYNORA-TELEGRAM\]\s*/, "").slice(0, 110));
   return rows.length ? "درخواست‌های ثبت‌شده در GitHub:\n\n" + rows.join("\n\n") + "\n\nبرای جزئیات: /status شماره" : "درخواست بازی در پل پیدا نشد.";
