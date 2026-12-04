@@ -2064,7 +2064,7 @@ export class IdempotencyStore {
       });
       for (const [, record] of page.entries()) {
         if (record && ["accepted", "queued", "running"].includes(record.state)) return true;
-        if (record && record.state === "waiting" && record.provider_id === "manus" && typeof record.task_id === "string" && record.task_id) return true;
+        if (this.env.MANUS_API_KEY && record && record.state === "waiting" && record.provider_id === "manus" && typeof record.task_id === "string" && record.task_id) return true;
       }
       cursor = page.list_complete ? undefined : page.cursor;
     } while (cursor);
