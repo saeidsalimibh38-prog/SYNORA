@@ -2105,8 +2105,14 @@ export class IdempotencyStore {
           const current = await txn.get(key);
           if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
           if (status === "stopped" && task.has_running_background_jobs !== true) {
-            const completed = transitionJob(current, "succeeded", { now: Math.max(checkedAt, current.updated_at) });
-            await txn.put(key, { ...completed, provider_status: status, provider_checked_at: checkedAt, next_poll_at: null });
+            // A stopped main agent is only final when no background work remains.
+            // Fetch the latest assistant turn before marking the Job successful.
+            await txn.put(key, {
+              ...current,
+              provider_status: status,
+              provider_checked_at: checkedAt,
+              next_poll_at: checkedAt + JOB_RECOVERY_ALARM_INTERVAL_MS
+            });
             return;
           }
           if (status === "error") {
@@ -2124,6 +2130,45 @@ export class IdempotencyStore {
             next_poll_at: checkedAt + JOB_RECOVERY_ALARM_INTERVAL_MS
           });
         });
+        if (status === "stopped" && task.has_running_background_jobs !== true) {
+          const messageQuery = new URLSearchParams({ task_id: job.task_id, order: "desc", limit: "100" });
+          const messagesResult = await manusRequest(this.env, "/v2/task.listMessages?" + messageQuery);
+          const messages = Array.isArray(messagesResult.messages) ? messagesResult.messages : [];
+          const finalMessage = findFinalAssistantMessage(messages);
+          const answer = finalMessage && typeof finalMessage.content === "string"
+            ? finalMessage.content.trim().slice(0, 100000)
+            : "";
+          const attachments = finalMessage && Array.isArray(finalMessage.attachments)
+            ? finalMessage.attachments.slice(0, 20).map(file => ({
+                ...(typeof file.filename === "string" ? { filename: safeManusFilename(file.filename, "attachment.bin") } : {}),
+                ...(typeof file.type === "string" ? { type: file.type.slice(0, 40) } : {}),
+                ...(typeof file.content_type === "string" ? { content_type: file.content_type.slice(0, 100) } : {}),
+                ...(typeof file.path === "string" ? { path: file.path.slice(0, 500) } : {})
+              }))
+            : [];
+          if (answer || attachments.length) {
+            await this.ctx.storage.transaction(async txn => {
+              const key = "synora:job:v1:" + job.job_id;
+              const current = await txn.get(key);
+              if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
+              const completed = transitionJob(current, "succeeded", {
+                now: Math.max(Date.now(), current.updated_at)
+              });
+              await txn.put(key, {
+                ...completed,
+                provider_status: status,
+                provider_checked_at: Date.now(),
+                result: {
+                  answer,
+                  attachments,
+                  delivery_kind: finalMessage.delivery_kind || null
+                },
+                result_checked_at: Date.now(),
+                next_poll_at: null
+              });
+            });
+          }
+        }
       } catch {
         // Keep the Job waiting; a transient Manus/API failure must never replay task creation.
         try {
