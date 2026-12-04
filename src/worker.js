@@ -1979,6 +1979,17 @@ export class IdempotencyStore {
         return json({ ok: true, limit, used: next, remaining: limit - next, day });
       });
     }
+    if (input.action === "image_quota_release") {
+      const day = typeof input.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : new Date().toISOString().slice(0, 10);
+      const quotaKey = "image-quota:" + day;
+      return this.ctx.storage.transaction(async txn => {
+        const current = await txn.get(quotaKey) || { day, count: 0 };
+        const count = Math.max(0, Number(current.count) || 0);
+        const next = Math.max(0, count - 1);
+        await txn.put(quotaKey, { day, count: next });
+        return json({ ok: true, released: count > next, used: next, remaining: Math.max(0, 5 - next), day });
+      });
+    }
     const storageKey = "request:" + input.key;
     if (input.action === "inspect") {
       const existing = await this.ctx.storage.get(storageKey);
@@ -2030,7 +2041,11 @@ export class IdempotencyStore {
           // Support older records written before retryability was persisted.
           // Network timeouts are deliberately excluded because their outcome is unknown.
           const legacySafeRetry = existing.last_error && legacySafeRetryCodes.has(existing.last_error.code);
-          if (explicitlyRetryable || legacySafeRetry) {
+          const imageOperation = input.operation === "image.generate" || input.operation === "image.edit";
+          const staleWindow = Number(input.stale_pending_ms);
+          const staleImagePending = imageOperation && Number.isFinite(staleWindow) && staleWindow >= 60000 && staleWindow <= 900000
+            && existing.state === "pending" && Date.now() - (Number(existing.created_at) || Date.now()) >= staleWindow;
+          if (explicitlyRetryable || legacySafeRetry || staleImagePending) {
             await txn.put(storageKey, { ...existing, state: "pending", created_at: Date.now(), updated_at: Date.now(), last_error: null });
             return json({ ok: true, owner: true, retried_after_safe_failure: true });
           }
@@ -2056,12 +2071,12 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function runIdempotent(env, key, fingerprint, operation) {
+async function runIdempotent(env, key, fingerprint, operation, options = {}) {
   const namespace = env.SYNORA_IDEMPOTENCY;
   if (!namespace || typeof namespace.idFromName !== "function") return json({ ok: false, error: "Idempotency protection is not configured." }, 503);
   if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{16,200}$/.test(key)) return json({ ok: false, error: "A valid Idempotency-Key is required." }, 400);
   const stub = namespace.get(namespace.idFromName(key));
-  const reservation = await stub.fetch("https://idempotency.internal/reserve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reserve", key, fingerprint }) });
+  const reservation = await stub.fetch("https://idempotency.internal/reserve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reserve", key, fingerprint, operation: options.operation || null, stale_pending_ms: options.stalePendingMs || null }) });
   const state = await reservation.json();
   if (!reservation.ok) return json(state, reservation.status);
   if (state.replayed) return json(state.response, state.status);
