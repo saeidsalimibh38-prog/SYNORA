@@ -511,6 +511,7 @@ function geminiConfigurationError() {
 
 function geminiModelConfig(env) {
   const validModel = value => typeof value === "string" && /^[A-Za-z0-9._-]{2,80}$/.test(value);
+  // Prefer the Gemini Flash Lite model previously verified in SYNORA; allow explicit override via GEMINI_MODEL.
   const primary = validModel(env.GEMINI_MODEL) ? env.GEMINI_MODEL.trim() : "gemini-3.5-flash-lite";
   const configuredFallbacks = typeof env.GEMINI_FALLBACK_MODELS === "string"
     ? env.GEMINI_FALLBACK_MODELS.split(/[;,]/).map(value => value.trim()).filter(model => validModel(model) && model !== "gemini-2.5-flash")
