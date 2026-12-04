@@ -1,5 +1,9 @@
 import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync } from "fflate";
-const TASK_ID = /^[A-Za-z0-9]{22}$/;
+import { PROVIDER_REGISTRY, getProvider } from "./core/capability-registry.js";
+import { isRetryableStatus } from "./core/error-policy.js";
+import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
+import { TASK_ID_PATTERN } from "./core/job-model.js";
+const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -412,28 +416,7 @@ async function recordManusUsage(env, path) {
   }
 }
 
-// Provider registry: keep provider selection server-side and allowlisted.
-const PROVIDER_REGISTRY = Object.freeze({
-  manus: Object.freeze({
-    id: "manus",
-    label: "Manus",
-    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
-  }),
-  gemini: Object.freeze({
-    id: "gemini",
-    label: "Google Gemini",
-    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
-  }),
-  openrouter: Object.freeze({
-    id: "openrouter",
-    label: "OpenRouter · مدل‌های رایگان",
-    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
-  })
-});
-
-function getProvider(providerId = "manus") {
-  return PROVIDER_REGISTRY[providerId] || null;
-}
+// Provider registry is defined in the pure capability core; availability remains runtime-only.
 
 function providerNotAvailable(providerId) {
   const error = new Error("The selected AI provider is not available.");
@@ -2193,20 +2176,8 @@ export class IdempotencyStore {
         if (existing) {
           if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "This idempotency key was already used for a different request." }, 409);
           if (existing.state === "completed") return json({ ok: true, replayed: true, response: existing.response, status: existing.status || 200 });
-          const legacySafeRetryCodes = new Set([
-            "GEMINI_RATE_LIMITED", "GEMINI_HTTP_ERROR",
-            "OPENROUTER_RATE_LIMITED", "OPENROUTER_HTTP_ERROR",
-            "MANUS_RATE_LIMITED", "MANUS_HTTP_ERROR"
-          ]);
-          const explicitlyRetryable = existing.last_error && existing.last_error.retryable === true;
-          // Support older records written before retryability was persisted.
-          // Network timeouts are deliberately excluded because their outcome is unknown.
-          const legacySafeRetry = existing.last_error && legacySafeRetryCodes.has(existing.last_error.code);
-          const imageOperation = input.operation === "image.generate" || input.operation === "image.edit";
-          const staleWindow = Number(input.stale_pending_ms);
-          const staleImagePending = imageOperation && Number.isFinite(staleWindow) && staleWindow >= 60000 && staleWindow <= 900000
-            && existing.state === "pending" && Date.now() - (Number(existing.created_at) || Date.now()) >= staleWindow;
-          if (explicitlyRetryable || legacySafeRetry || staleImagePending) {
+          // Preserve the pre-existing safe retry allowlist; uncertain network outcomes remain non-retryable.
+          if (canRetryReservation(existing, { operation: input.operation, stalePendingMs: input.stale_pending_ms })) {
             await txn.put(storageKey, { ...existing, state: "pending", created_at: Date.now(), updated_at: Date.now(), last_error: null });
             return json({ ok: true, owner: true, retried_after_safe_failure: true });
           }
@@ -2236,7 +2207,7 @@ async function sha256Hex(value) {
 async function runIdempotent(env, key, fingerprint, operation, options = {}) {
   const namespace = env.SYNORA_IDEMPOTENCY;
   if (!namespace || typeof namespace.idFromName !== "function") return json({ ok: false, error: "Idempotency protection is not configured." }, 503);
-  if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{16,200}$/.test(key)) return json({ ok: false, error: "A valid Idempotency-Key is required." }, 400);
+  if (!isValidIdempotencyKey(key)) return json({ ok: false, error: "A valid Idempotency-Key is required." }, 400);
   const stub = namespace.get(namespace.idFromName(key));
   const reservation = await stub.fetch("https://idempotency.internal/reserve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reserve", key, fingerprint, operation: options.operation || null, stale_pending_ms: options.stalePendingMs || null }) });
   const state = await reservation.json();
@@ -3088,7 +3059,7 @@ async function handle(request, env) {
     const parsed = await readJson(request);
     if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
     const key = parsed.value && parsed.value.key;
-    if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{16,200}$/.test(key)) {
+    if (!isValidIdempotencyKey(key)) {
       return json({ ok: false, error: "A valid idempotency key is required." }, 400);
     }
     const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName(key));
@@ -3786,7 +3757,7 @@ export default {
       const status = Number.isInteger(error.status) ? error.status : 502;
       if (!caughtError.monitoringStage) caughtError.monitoringStage = "worker";
       if (!caughtError.monitoringCode) caughtError.monitoringCode = status >= 500 ? "UNHANDLED_WORKER_ERROR" : "REQUEST_ERROR";
-      if (typeof caughtError.retryable !== "boolean") caughtError.retryable = status === 429 || status >= 500;
+      if (typeof caughtError.retryable !== "boolean") caughtError.retryable = isRetryableStatus(status);
       response = json({ ok: false, error: error.message || "Unexpected error." }, status);
     }
     const logging = recordMonitoringEvent(env, request, response, startedAt, caughtError);
