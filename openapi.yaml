@@ -134,6 +134,8 @@ paths:
                         mimeType: { type: string }
                         size: { type: integer, minimum: 0 }
                         downloadUrl: { type: string }
+                        checksum: { type: string, pattern: '^[a-f0-9]{64}$' }
+                        validation: { type: string, enum: [valid_json, invalid_json_downloadable, signature_or_text_validated] }
                   diagnostics: { type: object, additionalProperties: true }
   /api/files/{file_id}:
     get:
