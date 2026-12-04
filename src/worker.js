@@ -428,6 +428,11 @@ const PROVIDER_REGISTRY = Object.freeze({
     id: "openrouter",
     label: "OpenRouter · مدل‌های رایگان",
     capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
+  }),
+  openai: Object.freeze({
+    id: "openai",
+    label: "OpenAI",
+    capabilities: Object.freeze(["task.create", "task.messages", "task.result"])
   })
 });
 
@@ -895,6 +900,52 @@ const openRouterProvider = Object.freeze({
   }
 });
 
+const OPENAI_TASK_TTL_SECONDS = 60 * 60 * 24;
+function openAITaskKey(taskId) { return "openai:task:v1:" + taskId; }
+function openAIConfigurationError() {
+  const error = new Error("OpenAI API key is not configured on the Preview Worker.");
+  error.status = 503; error.monitoringStage = "configuration"; error.monitoringCode = "OPENAI_NOT_CONFIGURED"; error.retryable = false;
+  return error;
+}
+async function callOpenAI(env, prompt) {
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + env.OPENAI_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: env.OPENAI_MODEL || "gpt-4.1-mini", instructions: SYNORA_SYSTEM_PROMPT, input: String(prompt || "").slice(0, 30000), max_output_tokens: 1200, store: false }),
+    signal: AbortSignal.timeout(60000)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = payload?.error?.message || ("OpenAI API request failed (HTTP " + response.status + ").");
+    const error = new Error(sanitizeDiagnosticText(message, 300));
+    error.status = response.status; error.monitoringStage = "openai_api"; error.monitoringCode = "OPENAI_API_ERROR";
+    error.retryable = response.status === 429 || response.status >= 500;
+    throw error;
+  }
+  let answer = typeof payload.output_text === "string" ? payload.output_text : "";
+  if (!answer && Array.isArray(payload.output)) answer = payload.output.flatMap(item => Array.isArray(item.content) ? item.content : []).filter(item => item && (item.type === "output_text" || item.type === "text") && typeof item.text === "string").map(item => item.text).join("\n");
+  if (!answer.trim()) throw new Error("OpenAI returned an empty response.");
+  return { answer: answer.trim(), model: payload.model || env.OPENAI_MODEL || "gpt-4.1-mini" };
+}
+const openAIProvider = Object.freeze({
+  ...PROVIDER_REGISTRY.openai,
+  isConfigured(env) { return Boolean(env.OPENAI_API_KEY); },
+  async createTask(env, requestBody) {
+    const result = await callOpenAI(env, requestBody?.message?.content || "");
+    const taskId = crypto.randomUUID().replace(/-/g, "").slice(0, 22);
+    await env.SYNORA_HISTORY.put(openAITaskKey(taskId), JSON.stringify({ answer: result.answer, model: result.model, created_at: Date.now() }), { expirationTtl: OPENAI_TASK_TTL_SECONDS });
+    return { task_id: taskId, task_title: requestBody.title || "OpenAI" };
+  },
+  async sendMessage() { throw new Error("OpenAI continuation is not enabled in this Preview build."); },
+  async listMessages(env, query) {
+    const taskId = new URLSearchParams(String(query)).get("task_id");
+    const raw = await env.SYNORA_HISTORY.get(openAITaskKey(taskId));
+    if (!raw) throw new Error("OpenAI task was not found.");
+    const record = JSON.parse(raw);
+    return { messages: [{ assistant_message: { delivery_kind: "final", content: { text: record.answer } } }], has_more: false };
+  }
+});
+
 function resolveProvider(env, providerId = "manus") {
   const definition = getProvider(providerId);
   if (!definition) throw providerNotAvailable(providerId);
@@ -916,6 +967,10 @@ function resolveProvider(env, providerId = "manus") {
   if (providerId === "openrouter") {
     if (!openRouterProvider.isConfigured(env)) throw openRouterConfigurationError();
     return openRouterProvider;
+  }
+  if (providerId === "openai") {
+    if (!openAIProvider.isConfigured(env)) throw openAIConfigurationError();
+    return openAIProvider;
   }
   throw providerNotAvailable(providerId);
 }
@@ -2847,8 +2902,10 @@ async function processTelegramMessage(env, chatId, messageText, updateId) {
       await telegramSend(env, chatId, "پیامت خالی است. درخواستت را بعد از /ask بنویس.");
       return;
     }
-    const providerId = /^\/(gemini|openrouter)(?:@\w+)?\s+/i.test(text) ? text.match(/^\/(gemini|openrouter)/i)[1].toLowerCase() : "manus";
-    const prompt = providerId === "manus" ? text : text.replace(/^\/(?:gemini|openrouter)(?:@\w+)?\s*/i, "").trim();
+    const commandMatch = text.match(/^\/(gemini|openrouter|openai|chatgpt)(?:@\w+)?\s+/i);
+    const commandName = commandMatch ? commandMatch[1].toLowerCase() : null;
+    const providerId = commandName === "chatgpt" ? "openai" : (commandName || "manus");
+    const prompt = providerId === "manus" ? text : text.replace(/^\/(?:gemini|openrouter|openai|chatgpt)(?:@\w+)?\s*/i, "").trim();
     const provider = resolveProvider(env, providerId);
     const created = await provider.createTask(env, {
       message: { content: prompt },
@@ -2908,7 +2965,7 @@ async function handleTelegramWebhook(request, env, ctx) {
   const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
   if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — ارسال به Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter رایگان");
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — ارسال به Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter رایگان\n/openai متن درخواست — ارسال به OpenAI");
     return json({ ok: true });
   }
   if (/^\/status(?:@\w+)?$/i.test(messageText)) {
@@ -3182,7 +3239,8 @@ async function handle(request, env, ctx) {
       const configured = provider.id === "manus"
         ? manusProvider.isConfigured(env)
         : provider.id === "gemini" ? geminiProvider.isConfigured(env)
-        : provider.id === "openrouter" ? openRouterProvider.isConfigured(env) : false;
+        : provider.id === "openrouter" ? openRouterProvider.isConfigured(env)
+        : provider.id === "openai" ? openAIProvider.isConfigured(env) : false;
       return {
         id: provider.id,
         label: provider.label,
