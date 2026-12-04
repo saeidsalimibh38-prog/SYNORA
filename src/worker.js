@@ -2019,6 +2019,11 @@ export class IdempotencyStore {
         if (existing) {
           if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "This idempotency key was already used for a different request." }, 409);
           if (existing.state === "completed") return json({ ok: true, replayed: true, response: existing.response, status: existing.status || 200 });
+          const safeRetryCodes = new Set(["IMAGE_PROMPT_TRANSLATION_FAILED", "IMAGE_EDIT_TRANSLATION_FAILED"]);
+          if (existing.last_error && safeRetryCodes.has(existing.last_error.code)) {
+            await txn.put(storageKey, { ...existing, state: "pending", created_at: Date.now(), updated_at: Date.now(), last_error: null });
+            return json({ ok: true, owner: true, retried_after_safe_failure: true });
+          }
           return json({ ok: false, error: "This request is already being processed or its outcome is uncertain. It was not sent again." }, 409);
         }
         await txn.put(storageKey, { fingerprint: input.fingerprint, state: "pending", created_at: Date.now() });
