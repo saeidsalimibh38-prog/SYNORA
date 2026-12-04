@@ -2925,6 +2925,13 @@ export function extractTelegramBridgeChatId(body) {
   return match ? match[1] : null;
 }
 
+export function buildTelegramBridgeManusPrompt(prompt) {
+  const cleanPrompt = String(prompt ?? "").trim();
+  if (!cleanPrompt || cleanPrompt.length > 30000) throw new Error("Invalid Telegram bridge prompt.");
+  return cleanPrompt + "\n\n" +
+    "الزام تحویل فایل برای SYNORA: اگر این درخواست شامل ساخت فایل، پروژه یا خروجی قابل دانلود است، فایل نهایی را به‌صورت پیوست واقعی (attachment) در پاسخ نهایی همین وظیفه ضمیمه کن تا SYNORA بتواند آن را به تلگرام منتقل کند. فقط مسیر محلی مانند /home/ubuntu/... یا متنِ لینک دانلود ننویس؛ فایل باید در فهرست attachments پاسخ Manus با URL دانلود معتبر موجود باشد. برای ZIP، APK، TXT، JSON و LOG فایل واقعی را ضمیمه کن. اگر امکان ضمیمه‌کردن فایل وجود ندارد، صریحاً اعلام کن و ادعا نکن فایل تحویل شده است.";
+}
+
 async function createTelegramBridgeIssue(env, chatId, prompt) {
   if (!env.GITHUB_ACTIONS_TOKEN) throw new Error("پل GitHub برای SYNORA تنظیم نشده است؛ توکن با دسترسی Issues لازم است.");
   const body = buildTelegramBridgeIssueBody(prompt, chatId);
@@ -2950,7 +2957,7 @@ async function createTelegramBridgeIssue(env, chatId, prompt) {
   const created = await manusRequest(env, "/v2/task.create", {
     method: "POST",
     body: JSON.stringify({
-      message: { content: String(prompt).trim() },
+      message: { content: buildTelegramBridgeManusPrompt(prompt) },
       title: title.slice(0, 200),
       share_visibility: "private"
     })
