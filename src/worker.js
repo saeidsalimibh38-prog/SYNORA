@@ -3100,7 +3100,7 @@ async function handle(request, env) {
     return json(data);
   }
 
-  const jobMatch = url.pathname.match(/^\\/api\\/jobs\\/([A-Za-z0-9._:-]{8,100})$/);
+  const jobMatch = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9._:-]{8,100})$/);
   if (request.method === "GET" && jobMatch) {
     if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
     const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
