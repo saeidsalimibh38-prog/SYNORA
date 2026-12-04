@@ -3150,29 +3150,28 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     let quotaReserved = false;
     let quotaDay = null;
     return runIdempotent(env, idempotencyKey, fingerprint, async () => {
-      let translatedPrompt;
-      try {
-        const translation = await callGemini(env, [{
-          type: "text",
-          text: [
-            "You are a precise image-edit instruction translator.",
-            "Translate the user's requested image edit into concise natural English for an image editing model.",
-            "Preserve the exact requested changes. Do not invent unrelated objects, people, settings, or style changes.",
-            "Do not describe a new image from scratch. This instruction will be applied to the supplied reference image.",
-            "Return only the English edit instruction, without explanation or quotation marks.",
-            "USER EDIT REQUEST:",
-            prompt
-          ].join("\n")
-        }]);
-        translatedPrompt = typeof translation?.answer === "string" ? translation.answer.trim() : "";
-        if (!translatedPrompt || translatedPrompt.length > 3000) throw new Error("Gemini returned an empty or oversized translation.");
-      } catch {
-        const error = new Error("ترجمهٔ دستور ویرایش با Gemini ناموفق بود؛ مدل تصویر اجرا نشد و سهمیه مصرف نشد.");
-        error.status = 503;
-        error.monitoringStage = "image_edit_prompt_translation";
-        error.monitoringCode = "IMAGE_EDIT_TRANSLATION_FAILED";
-        error.retryable = true;
-        throw error;
+      // Keep image editing usable during Gemini outages as well. Translation is
+      // best-effort; the original instruction is passed through on failure.
+      let translatedPrompt = prompt;
+      if (env.GEMINI_API_KEY) {
+        try {
+          const translation = await callGemini(env, [{
+            type: "text",
+            text: [
+              "You are a precise image-edit instruction translator.",
+              "Translate the user's requested image edit into concise natural English for an image editing model.",
+              "Preserve the exact requested changes. Do not invent unrelated objects, people, settings, or style changes.",
+              "Do not describe a new image from scratch. This instruction will be applied to the supplied reference image.",
+              "Return only the English edit instruction, without explanation or quotation marks.",
+              "USER EDIT REQUEST:",
+              prompt
+            ].join("\\n")
+          }], null, null, 12000);
+          const candidate = typeof translation?.answer === "string" ? translation.answer.trim() : "";
+          if (candidate && candidate.length <= 3000) translatedPrompt = candidate;
+        } catch {
+          // Keep the original instruction and continue with the free image model.
+        }
       }
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
