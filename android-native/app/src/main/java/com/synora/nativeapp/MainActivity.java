@@ -115,6 +115,19 @@ public class MainActivity extends Activity {
         showPage("home");
     }
 
+    private void recordLocalStatusLog(String message) {
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            JSONArray entries = new JSONArray(prefs.getString("status_log_v1", "[]"));
+            JSONArray next = new JSONArray();
+            String safe = message == null ? "خطای نامشخص" : message.replaceAll("[\\r\\n]+", " ");
+            if (safe.length() > 700) safe = safe.substring(0, 700);
+            next.put(new JSONObject().put("at", System.currentTimeMillis()).put("label", safe));
+            for (int i = 0; i < entries.length() && next.length() < 100; i++) { JSONObject item = entries.optJSONObject(i); if (item != null) next.put(item); }
+            prefs.edit().putString("status_log_v1", next.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
     private void attachDraftPersistence(EditText input) {
         input.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CHAT_DRAFT, ""));
         input.addTextChangedListener(new TextWatcher() {
@@ -653,6 +666,7 @@ public class MainActivity extends Activity {
                     generate.setText("ساخت تصویر");
                 });
             } catch (Exception e) {
+                recordLocalStatusLog("ساخت تصویر: " + e.getMessage());
                 mainHandler.post(() -> {
                     status.setText("ساخت تصویر انجام نشد: " + e.getMessage());
                     prompt.setEnabled(true);
@@ -892,6 +906,7 @@ public class MainActivity extends Activity {
                     }
                 });
             } catch (Exception e) {
+                recordLocalStatusLog("ساخت ویدیو: " + e.getMessage());
                 mainHandler.post(() -> {
                     generate.setEnabled(true);
                     generate.setText("ارسال دوباره");
@@ -1367,8 +1382,13 @@ public class MainActivity extends Activity {
             network.execute(() -> { try {
                 JSONObject uploaded = uploadNativeFile(fileUri, uploadProvider);
                 JSONObject attachment = new JSONObject().put("file_id", uploaded.optString("file_id")).put("filename", uploaded.optString("filename")).put("provider_id", uploadProvider);
+                String providerUri = uploaded.optString("provider_uri", "");
+                if (!providerUri.isEmpty()) attachment.put("provider_uri", providerUri);
+                String mimeType = uploaded.optString("mime_type", "");
+                if (!mimeType.isEmpty()) attachment.put("mime_type", mimeType);
+                if (uploaded.optLong("size", 0) > 0) attachment.put("size", uploaded.optLong("size"));
                 mainHandler.post(() -> { chatAttachmentUploading = false; pendingChatAttachments.put(attachment); persistPendingChatAttachments(); renderPendingAttachments(); Toast.makeText(this, "فایل بارگذاری شد؛ نام آن پیش از ارسال پیام نمایش داده می‌شود.", Toast.LENGTH_LONG).show(); });
-            } catch (Exception e) { mainHandler.post(() -> { chatAttachmentUploading = false; Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show(); }); } });
+            } catch (Exception e) { recordLocalStatusLog("بارگذاری پیوست: " + e.getMessage()); mainHandler.post(() -> { chatAttachmentUploading = false; Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show(); }); } });
         }
     }
 
@@ -1797,6 +1817,7 @@ public class MainActivity extends Activity {
                     pollExistingTask(targetChatId, returnedTaskId, sendButton);
                 });
             } catch (Exception e) {
+                recordLocalStatusLog("ارسال درخواست گفتگو: " + e.getMessage());
                 mainHandler.post(() -> {
                     sendButton.setEnabled(true);
                     sendButton.setText("تلاش دوباره");
