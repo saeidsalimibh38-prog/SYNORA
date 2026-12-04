@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatTelegramBridgeRequests, formatTelegramBridgeIssue } from "../src/worker.js";
+import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue } from "../src/worker.js";
 test("inbox filters to open SYNORA bridge issues", () => {
  const out=formatTelegramBridgeRequests([{number:79,title:"[SYNORA-TELEGRAM] روزکار",state:"open"},{number:4,title:"ordinary",state:"open"},{number:5,title:"[SYNORA-TELEGRAM] closed",state:"closed"},{number:80,title:"[SYNORA-TELEGRAM] PR",state:"open",pull_request:{}}]);
  assert.match(out,/#79/); assert.doesNotMatch(out,/#4|#5|#80/);
@@ -12,4 +12,15 @@ test("inbox is capped at eight", () => {
 test("issue status shows latest comment", () => {
  const out=formatTelegramBridgeIssue({number:79,title:"[SYNORA-TELEGRAM] روزکار",state:"open",html_url:"https://github.com/example/79"},[{body:"old"},{body:"<!-- marker -->\nپاسخ جدید Manus"}]);
  assert.match(out,/#79/); assert.match(out,/تعداد پیام‌ها: 2/); assert.match(out,/پاسخ جدید Manus/);
+});
+
+test("issue matcher finds a request by its title words", () => {
+ const issues=[{number:79,title:"[SYNORA-TELEGRAM] پروژه روزکار",body:"ساخت برنامه مدیریت کارها"},{number:78,title:"[SYNORA-TELEGRAM] اتصال پل",body:"تست اتصال"}];
+ const result=matchTelegramBridgeIssue(issues,"روزکار");
+ assert.equal(result.issue.number,79);
+});
+test("issue matcher reports ambiguous equal matches", () => {
+ const issues=[{number:79,title:"[SYNORA-TELEGRAM] پروژه روزکار"},{number:80,title:"[SYNORA-TELEGRAM] پروژه روزکار"}];
+ const result=matchTelegramBridgeIssue(issues,"روزکار");
+ assert.equal(result.issue,null); assert.equal(result.matches.length,2);
 });
