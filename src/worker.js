@@ -3118,6 +3118,7 @@ async function handleTelegramWebhook(request, env, ctx) {
       const raw = await env.SYNORA_HISTORY.get("telegram:poll:last:v1");
       pollStatus = raw ? JSON.parse(raw) : null;
     } catch {}
+    // Keep diagnostic line breaks as real newlines in Telegram output.
     const pollText = pollStatus && Number.isFinite(Number(pollStatus.at))
       ? "\nآخرین اجرای پیگیری خودکار: " + new Date(Number(pollStatus.at)).toISOString() +
         (pollStatus.ok ? " (زمان‌بند فعال)" : " (دارای خطا)") +
