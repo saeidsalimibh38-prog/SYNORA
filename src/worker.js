@@ -4,7 +4,7 @@ import { isRetryableStatus } from "./core/error-policy.js";
 import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
 import { TASK_ID_PATTERN } from "./core/job-model.js";
 import { createExecutionPlan } from "./core/coordinator.js";
-import { createLifecycleRecord, createPersistedJob, readPersistedJob, recoverStaleJobs, transitionPersistedJob } from "./core/job-lifecycle.js";
+import { createLifecycleRecord, createPersistedJob, readPersistedJob, recoverStaleJobs, transitionJob, transitionPersistedJob } from "./core/job-lifecycle.js";
 const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
