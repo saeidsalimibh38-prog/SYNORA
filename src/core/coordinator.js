@@ -1,4 +1,5 @@
 import { getProvider, providerSupports } from "./capability-registry.js";
+import { createLifecycleRecord, transitionJob } from "./job-lifecycle.js";
 
 const OPERATION_CAPABILITIES = Object.freeze({
   "task.create": "task.create",
@@ -81,6 +82,30 @@ export function createExecutionPlan(input = {}) {
     input_text: text,
     ...(typeof input.taskId === "string" ? { task_id: input.taskId } : {}),
     execution: "not_started"
+  });
+}
+
+export function createCoordinatedJob(plan, { jobId, now = Date.now() } = {}) {
+  if (!plan || plan.decision !== "ready") {
+    throw new TypeError("A ready coordinator plan is required to create a job.");
+  }
+  const lifecycle = createLifecycleRecord({
+    jobId,
+    providerId: plan.provider_id,
+    operation: plan.operation,
+    now
+  });
+  return Object.freeze({
+    plan,
+    lifecycle
+  });
+}
+
+export function advanceCoordinatedJob(job, nextState, options = {}) {
+  if (!job || !job.lifecycle) throw new TypeError("A coordinated job is required.");
+  return Object.freeze({
+    ...job,
+    lifecycle: transitionJob(job.lifecycle, nextState, options)
   });
 }
 
