@@ -1411,6 +1411,7 @@ public class MainActivity extends Activity {
 
     private void addHistoryScreen(LinearLayout content) {
         addSectionTitle(content, "تاریخچه گفتگوها", "گفتگوهای ذخیره‌شده در SYNORA");
+        LinearLayout list = vertical();
         Button newChat = button("گفتگوی جدید", true);
         content.addView(newChat, new LinearLayout.LayoutParams(-1, dp(48)));
         newChat.setOnClickListener(v -> startNewChat());
@@ -1422,7 +1423,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(-1,dp(42)); sortParams.topMargin=dp(7); content.addView(sort,sortParams);
         sort.setOnClickListener(v -> { historySortMode=(historySortMode+1)%3; sort.setText(historySortMode==0?"مرتب‌سازی: جدیدترین":historySortMode==1?"مرتب‌سازی: قدیمی‌ترین":"مرتب‌سازی: الفبایی"); renderHistoryItems(list); });
         search.addTextChangedListener(new TextWatcher(){ @Override public void beforeTextChanged(CharSequence s,int st,int c,int after){} @Override public void onTextChanged(CharSequence s,int st,int before,int count){historySearchQuery=s==null?"":s.toString().trim().toLowerCase(java.util.Locale.ROOT);renderHistoryItems(list);} @Override public void afterTextChanged(Editable e){} });
-        LinearLayout list = vertical();
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2);
         listParams.topMargin = dp(14);
         content.addView(list, listParams);
