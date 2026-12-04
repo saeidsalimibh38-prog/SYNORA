@@ -2041,8 +2041,48 @@ async function handleBridge(request, env, url) {
     return json({ ok: false, error: "Bridge route not found." }, 404);
 }
 
+const JOB_RECOVERY_ALARM_INTERVAL_MS = 120000;
+
 export class IdempotencyStore {
   constructor(ctx) { this.ctx = ctx; }
+
+  async ensureRecoveryAlarm() {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null) {
+      await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS);
+    }
+  }
+
+  async hasActiveRecoveryJobs() {
+    let cursor;
+    do {
+      const page = await this.ctx.storage.list({
+        prefix: "synora:job:v1:",
+        limit: 500,
+        ...(cursor ? { cursor } : {})
+      });
+      for (const [, record] of page.entries()) {
+        if (record && ["accepted", "queued", "running"].includes(record.state)) return true;
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return false;
+  }
+
+  async alarm() {
+    try {
+      await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_ALARM_INTERVAL_MS });
+      if (await this.hasActiveRecoveryJobs()) {
+        await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS);
+      } else {
+        await this.ctx.storage.deleteAlarm();
+      }
+    } catch {
+      // A transient storage failure must not permanently disable automatic recovery.
+      try { await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS); } catch {}
+    }
+  }
+
   async fetch(request) {
     if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
     const input = await request.json().catch(() => null);
@@ -2141,7 +2181,8 @@ export class IdempotencyStore {
       if (!input.record || typeof input.record.job_id !== "string") return json({ ok: false, error: "A valid job record is required." }, 400);
       try {
         const result = await createPersistedJob(this.ctx.storage, input.record);
-        return json({ ok: true, created: result.created, job: result.record }, result.created ? 201 : 200);
+        await this.ensureRecoveryAlarm();
+        return json({ ok: true, created: result.created, job: result.record, recovery_alarm: true }, result.created ? 201 : 200);
       } catch {
         return json({ ok: false, error: "Job could not be stored." }, 500);
       }
@@ -2154,11 +2195,12 @@ export class IdempotencyStore {
     if (input.action === "job_transition") {
       if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id) || typeof input.next_state !== "string") return json({ ok: false, error: "Invalid job transition input." }, 400);
       try {
+        if (input.next_state === "running") await this.ensureRecoveryAlarm();
         const record = await transitionPersistedJob(this.ctx.storage, input.job_id, input.next_state, {
           now: input.now, progress: input.progress, errorCode: input.error_code,
           taskId: input.task_id, recoveryStatus: input.recovery_status
         });
-        return record ? json({ ok: true, job: record }) : json({ ok: false, error: "Job not found." }, 404);
+        return record ? json({ ok: true, job: record, recovery_alarm: input.next_state === "running" ? true : undefined }) : json({ ok: false, error: "Job not found." }, 404);
       } catch (error) {
         return json({ ok: false, error: error instanceof Error ? error.message : "Invalid job transition." }, 409);
       }
