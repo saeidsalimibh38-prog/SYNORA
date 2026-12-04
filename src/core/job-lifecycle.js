@@ -80,3 +80,38 @@ export function transitionJob(record, nextState, { now = Date.now(), progress, e
 
   return Object.freeze(next);
 }
+
+
+export const JOB_STORAGE_PREFIX = "synora:job:v1:";
+
+export async function createPersistedJob(storage, record) {
+  if (!storage || typeof storage.transaction !== "function") throw new TypeError("Transactional storage is required.");
+  if (!record || typeof record.job_id !== "string" || !record.job_id.trim()) throw new TypeError("A valid job record is required.");
+  return storage.transaction(async txn => {
+    const key = JOB_STORAGE_PREFIX + record.job_id;
+    const existing = await txn.get(key);
+    if (existing) return Object.freeze({ created: false, record: existing });
+    await txn.put(key, record);
+    return Object.freeze({ created: true, record });
+  });
+}
+
+export async function readPersistedJob(storage, jobId) {
+  if (!storage || typeof storage.get !== "function") throw new TypeError("Storage is required.");
+  if (typeof jobId !== "string" || !jobId.trim()) throw new TypeError("A valid jobId is required.");
+  const record = await storage.get(JOB_STORAGE_PREFIX + jobId);
+  return record || null;
+}
+
+export async function transitionPersistedJob(storage, jobId, nextState, options = {}) {
+  if (!storage || typeof storage.transaction !== "function") throw new TypeError("Transactional storage is required.");
+  if (typeof jobId !== "string" || !jobId.trim()) throw new TypeError("A valid jobId is required.");
+  return storage.transaction(async txn => {
+    const key = JOB_STORAGE_PREFIX + jobId;
+    const current = await txn.get(key);
+    if (!current) return null;
+    const next = transitionJob(current, nextState, options);
+    await txn.put(key, next);
+    return next;
+  });
+}
