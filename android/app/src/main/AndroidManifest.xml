@@ -8,7 +8,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:label="SYNORA"
+        android:label="SYNORA آزمایشی v4"
         android:icon="@drawable/ic_synora"
         android:roundIcon="@drawable/ic_synora"
         android:theme="@style/AppTheme"
