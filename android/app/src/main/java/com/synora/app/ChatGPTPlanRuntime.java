@@ -59,7 +59,6 @@ public final class ChatGPTPlanRuntime {
     private static final String AUTH_BASE = "https://auth.openai.com";
     private static final String RESOURCE = "https://api.openai.com/v1";
     private static final String RESPONSE_URL = RESOURCE + "/responses";
-    private static final String MODEL = "gpt-6.2-sol";
     private static final String PREFS = "synora_chatgpt_local_v1";
     private static final String CREDENTIALS = "encrypted_credentials";
     private static final String HOST_ID = "ext_agent_host_id";
@@ -190,8 +189,9 @@ public final class ChatGPTPlanRuntime {
                     message.put("content", text);
                     boundedInput.put(message);
                 }
+                String model = discoverAvailableModel(accessToken);
                 JSONObject body = new JSONObject();
-                body.put("model", MODEL);
+                body.put("model", model);
                 body.put("instructions", "You are the ChatGPT model provider inside SYNORA. Answer in Persian unless the user asks for another language. Be accurate and clear. Do not claim to be the ChatGPT app itself. You are one provider in a multi-provider workspace.");
                 body.put("input", boundedInput);
                 body.put("store", false);
@@ -255,6 +255,42 @@ public final class ChatGPTPlanRuntime {
 
     public void disconnect() {
         appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(CREDENTIALS).apply();
+    }
+
+    private String discoverAvailableModel(String accessToken) throws Exception {
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(RESOURCE + "/models").openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(30000);
+        connection.setRequestProperty("Authorization", "Bearer " + accessToken);
+        connection.setRequestProperty("Accept", "application/json");
+        int status = connection.getResponseCode();
+        InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+        String response = readAll(stream);
+        connection.disconnect();
+        if (status < 200 || status >= 300) {
+            String detail = "فهرست مدل‌های مجاز ChatGPT دریافت نشد (HTTP " + status + ").";
+            try {
+                JSONObject errorJson = new JSONObject(response);
+                JSONObject apiError = errorJson.optJSONObject("error");
+                if (apiError != null) detail = apiError.optString("message", detail);
+                else detail = errorJson.optString("detail", detail);
+            } catch (Exception ignored) { }
+            throw new Exception(detail);
+        }
+        JSONObject catalog = new JSONObject(response);
+        JSONArray models = catalog.optJSONArray("models");
+        if (models == null) throw new Exception("ساختار فهرست مدل‌های ChatGPT قابل شناسایی نیست.");
+        for (int i = 0; i < models.length(); i++) {
+            JSONObject item = models.optJSONObject(i);
+            if (item == null || !"list".equals(item.optString("visibility"))) continue;
+            String slug = item.optString("slug", "").trim();
+            String displayName = item.optString("display_name", "").trim();
+            if (!slug.isEmpty() && !displayName.isEmpty() && slug.length() <= 200 && displayName.length() <= 200) {
+                return slug;
+            }
+        }
+        throw new Exception("برای این حساب ChatGPT هیچ مدل قابل استفاده‌ای در فهرست رسمی برنگشت.");
     }
 
     private String getFreshAccessToken(JSONObject credentials) throws Exception {
