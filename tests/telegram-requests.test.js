@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue } from "../src/worker.js";
+import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue, buildTelegramBridgeManusPrompt } from "../src/worker.js";
 test("inbox filters to open SYNORA bridge issues", () => {
  const out=formatTelegramBridgeRequests([{number:79,title:"[SYNORA-TELEGRAM] روزکار",state:"open"},{number:4,title:"ordinary",state:"open"},{number:5,title:"[SYNORA-TELEGRAM] closed",state:"closed"},{number:80,title:"[SYNORA-TELEGRAM] PR",state:"open",pull_request:{}}]);
  assert.match(out,/#79/); assert.doesNotMatch(out,/#4|#5|#80/);
@@ -29,4 +29,13 @@ test("issue matcher can find project names mentioned only in Manus comments", ()
  const issues=[{number:79,title:"[SYNORA-TELEGRAM] یک برنامه مدیریت کارهای روزانه",body:"ساخت برنامه با رابط فارسی\\nپروژه روزکار ساخته و بررسی شد."}];
  const result=matchTelegramBridgeIssue(issues,"روزکار");
  assert.equal(result.issue.number,79);
+});
+
+test("bridge prompt requires real downloadable file attachments", () => {
+ const prompt=buildTelegramBridgeManusPrompt("یک پروژه بساز و ZIP تحویل بده");
+ assert.match(prompt,/پیوست واقعی/);
+ assert.match(prompt,/attachments/);
+ assert.match(prompt,/فقط مسیر محلی/);
+ assert.match(prompt,/ZIP، APK، TXT، JSON و LOG/);
+ assert.ok(prompt.startsWith("یک پروژه بساز و ZIP تحویل بده"));
 });
