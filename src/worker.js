@@ -2025,8 +2025,16 @@ export class IdempotencyStore {
           // operation explicitly classified the failure as retryable. This is
           // provider-agnostic, so Manus, Gemini and OpenRouter share the same
           // recovery behavior without weakening protection for uncertain outcomes.
-          const legacySafeRetryCodes = new Set(["IMAGE_PROMPT_TRANSLATION_FAILED", "IMAGE_EDIT_TRANSLATION_FAILED"]);
+          const legacySafeRetryCodes = new Set([
+            "IMAGE_PROMPT_TRANSLATION_FAILED", "IMAGE_EDIT_TRANSLATION_FAILED",
+            "GEMINI_RATE_LIMITED", "GEMINI_HTTP_ERROR",
+            "OPENROUTER_RATE_LIMITED", "OPENROUTER_HTTP_ERROR",
+            "MANUS_RATE_LIMITED", "MANUS_HTTP_ERROR"
+          ]);
           const explicitlyRetryable = existing.last_error && existing.last_error.retryable === true;
+          // Recover compatible failures written by older Worker versions, before
+          // the retryable flag was persisted. Do not auto-retry network timeouts:
+          // their upstream outcome may be unknown.
           const legacySafeRetry = existing.last_error && legacySafeRetryCodes.has(existing.last_error.code);
           if (explicitlyRetryable || legacySafeRetry) {
             await txn.put(storageKey, { ...existing, state: "pending", created_at: Date.now(), updated_at: Date.now(), last_error: null });
