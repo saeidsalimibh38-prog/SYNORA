@@ -2982,7 +2982,7 @@ async function pollPendingTelegramBridgeTasks(env) {
       const raw = await env.SYNORA_HISTORY.get(entry.name);
       saved = raw ? JSON.parse(raw) : null;
     } catch { saved = null; }
-    if (!saved || !saved.chat_id || !TASK_ID.test(saved.task_id || "") || saved.telegram_delivered === true) continue;
+    if (!saved || !saved.chat_id || !TASK_ID.test(saved.task_id || "")) continue;
     summary.found++;
     summary.checked++;
     const pollKey = "bridge:telegram-poll:v1:" + saved.task_id;
@@ -3023,6 +3023,8 @@ async function pollPendingTelegramBridgeTasks(env) {
           }
         }
       }
+      // A delivered conversation stays eligible for new ChatGPT comments, but do not re-send its previous Manus answer.
+      if (saved.telegram_delivered === true) continue;
       const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "50" });
       const result = await manusRequest(env, "/v2/task.listMessages?" + query);
       const messages = Array.isArray(result.messages) ? result.messages : [];
