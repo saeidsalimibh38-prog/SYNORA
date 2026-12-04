@@ -121,6 +121,8 @@ test("stores Manus LOG bytes with metadata and reuses the cached attachment", as
     assert.equal(first[0].filename, "build.log");
     assert.equal(first[0].type, "text");
     assert.equal(first[0].size, body.byteLength);
+    assert.match(first[0].checksum, /^[a-f0-9]{64}$/);
+    assert.equal(first[0].validation, "signature_or_text_validated");
     assert.match(first[0].id, /^[a-f0-9]{32}$/);
     const meta = JSON.parse(await kv.get("file-meta:v1:" + first[0].id));
     assert.equal(meta.task_id, "AbCdEf0123456789AbCdEf");
