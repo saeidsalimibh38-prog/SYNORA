@@ -140,12 +140,19 @@ export async function recoverStaleJobs(storage, { now = Date.now(), staleAfterMs
   do {
     const page = await storage.list({ prefix: JOB_STORAGE_PREFIX, limit, ...(cursor ? { cursor } : {}) });
     for (const [key, record] of page.entries()) {
-      if (!record || record.state !== "running" || !Number.isFinite(record.updated_at) || now - record.updated_at < staleAfterMs) continue;
+      if (!record || !["accepted", "queued", "running"].includes(record.state) ||
+          !Number.isFinite(record.updated_at) || now - record.updated_at < staleAfterMs) continue;
       const jobId = key.slice(JOB_STORAGE_PREFIX.length);
-      const next = await transitionPersistedJob(storage, jobId, "waiting", {
-        now: Math.max(now, record.updated_at),
-        recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
-      });
+      const next = record.state === "running"
+        ? await transitionPersistedJob(storage, jobId, "waiting", {
+            now: Math.max(now, record.updated_at),
+            recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
+          })
+        : await transitionPersistedJob(storage, jobId, "failed", {
+            now: Math.max(now, record.updated_at),
+            errorCode: "JOB_INTERRUPTED_BEFORE_DISPATCH",
+            recoveryStatus: "not_dispatched"
+          });
       if (next) recovered.push(next);
     }
     cursor = page.list_complete ? undefined : page.cursor;
