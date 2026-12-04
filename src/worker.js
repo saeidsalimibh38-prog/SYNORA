@@ -3012,6 +3012,7 @@ async function pollPendingTelegramBridgeTasks(env) {
               method: "POST",
               body: JSON.stringify({ task_id: saved.task_id, message: { content: message } })
             });
+            await telegramSend(env, saved.chat_id, "ChatGPT → Manus\n\n" + message);
             saved.last_chatgpt_comment_id = Number(nextComment.id);
             saved.telegram_delivered = false;
             delete saved.answer;
