@@ -36,7 +36,7 @@ jobs:
           TG_SETUP_CODE: ${{ secrets.TELEGRAM_SETUP_CODE }}
           TG_PAIRING_CODE: ${{ secrets.TELEGRAM_PAIRING_CODE }}
           OPENAI_KEY: ${{ secrets.SYNORA_PREVIEW_OPENAI_API_KEY }}
-          GH_BRIDGE_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+          GH_BRIDGE_TOKEN: ${{ secrets.SYNORA_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           missing=()
@@ -113,10 +113,10 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.SYNORA_PREVIEW_OPENAI_API_KEY }}
-          GITHUB_ACTIONS_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+          SYNORA_GITHUB_TOKEN: ${{ secrets.SYNORA_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -n "${GITHUB_ACTIONS_TOKEN:-}" ]; then echo "GitHub issue bridge token: configured"; else echo "GitHub issue bridge token: NOT CONFIGURED"; fi
+          if [ -n "${SYNORA_GITHUB_TOKEN:-}" ]; then echo "GitHub issue bridge token: configured"; else echo "GitHub issue bridge token: NOT CONFIGURED"; fi
           node --input-type=module <<'NODE'
           import { writeFileSync } from 'node:fs';
           const names = [
@@ -129,12 +129,14 @@ jobs:
             'TELEGRAM_PAIRING_CODE',
             'GEMINI_API_KEY',
             'OPENROUTER_API_KEY',
-            'OPENAI_API_KEY',
-            'GITHUB_ACTIONS_TOKEN'
+            'OPENAI_API_KEY'
           ];
           const secrets = Object.fromEntries(
             names.filter((name) => process.env[name]).map((name) => [name, process.env[name]])
           );
+          if (process.env.SYNORA_GITHUB_TOKEN) {
+            secrets.GITHUB_ACTIONS_TOKEN = process.env.SYNORA_GITHUB_TOKEN;
+          }
           writeFileSync('preview-secrets.json', JSON.stringify(secrets), { mode: 0o600 });
           NODE
           npx wrangler secret bulk preview-secrets.json --config wrangler.telegram-preview.toml
