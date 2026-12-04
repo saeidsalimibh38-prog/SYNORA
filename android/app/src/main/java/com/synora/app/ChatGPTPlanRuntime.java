@@ -209,6 +209,17 @@ public final class ChatGPTPlanRuntime {
                 connection.getOutputStream().write(payload);
                 int status = connection.getResponseCode();
                 InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+                if (status < 200 || status >= 300) {
+                    String errorBody = readAll(stream);
+                    connection.disconnect();
+                    String detail = "پاسخ ChatGPT با کد HTTP " + status + " دریافت شد.";
+                    try {
+                        JSONObject errorJson = new JSONObject(errorBody);
+                        JSONObject apiError = errorJson.optJSONObject("error");
+                        if (apiError != null) detail = apiError.optString("message", detail);
+                    } catch (Exception ignored) { }
+                    throw new Exception(detail);
+                }
                 StringBuilder answer = new StringBuilder();
                 boolean completed = false;
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
@@ -233,8 +244,8 @@ public final class ChatGPTPlanRuntime {
                 } finally {
                     connection.disconnect();
                 }
-                if (status < 200 || status >= 300) throw new Exception("پاسخ ChatGPT با کد HTTP " + status + " دریافت شد.");
                 if (!completed) throw new Exception("جریان پاسخ پیش از تکمیل متوقف شد؛ برای جلوگیری از درخواست تکراری، ارسال خودکار انجام نشد.");
+                if (answer.length() == 0) throw new Exception("پاسخ متنی از ChatGPT دریافت نشد.");
                 callback.onSuccess(answer.toString());
             } catch (Exception e) {
                 callback.onError(cleanMessage(e.getMessage()));
@@ -493,6 +504,7 @@ public final class ChatGPTPlanRuntime {
 
     private static String cleanMessage(String value) {
         if (value == null || value.isEmpty()) return "اتصال به ChatGPT ناموفق بود.";
-        return value.replaceAll("[\\r\\n\\t]", " ").substring(0, Math.min(500, value.length()));
+        String cleaned = value.replaceAll("[\\r\\n\\t]", " ");
+        return cleaned.substring(0, Math.min(500, cleaned.length()));
     }
 }
