@@ -2041,7 +2041,8 @@ async function handleBridge(request, env, url) {
     return json({ ok: false, error: "Bridge route not found." }, 404);
 }
 
-const JOB_RECOVERY_ALARM_INTERVAL_MS = 120000;
+const JOB_RECOVERY_ALARM_INTERVAL_MS = 60000;
+const JOB_RECOVERY_STALE_AFTER_MS = 300000;
 
 export class IdempotencyStore {
   constructor(ctx) { this.ctx = ctx; }
@@ -2071,7 +2072,7 @@ export class IdempotencyStore {
 
   async alarm() {
     try {
-      await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_ALARM_INTERVAL_MS });
+      await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_STALE_AFTER_MS });
       if (await this.hasActiveRecoveryJobs()) {
         await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS);
       } else {
