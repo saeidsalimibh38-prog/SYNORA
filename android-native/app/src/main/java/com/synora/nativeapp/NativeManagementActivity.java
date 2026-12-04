@@ -214,9 +214,10 @@ public final class NativeManagementActivity extends Activity {
         new AlertDialog.Builder(this).setView(scroll).setPositiveButton("بستن",null).show();
     }
     private void showLocalLogs(){
-        final JSONArray entries;
-        try { entries = new JSONArray(getSharedPreferences("synora_native", MODE_PRIVATE).getString("status_log_v1", "[]")); }
-        catch (Exception e) { entries = new JSONArray(); }
+        JSONArray loadedEntries;
+        try { loadedEntries = new JSONArray(getSharedPreferences("synora_native", MODE_PRIVATE).getString("status_log_v1", "[]")); }
+        catch (Exception e) { loadedEntries = new JSONArray(); }
+        final JSONArray entries = loadedEntries;
         LinearLayout content = column();
         Button clear = btn("پاک‌کردن گزارش‌ها", false);
         content.addView(clear, new LinearLayout.LayoutParams(-1, dp(44)));
