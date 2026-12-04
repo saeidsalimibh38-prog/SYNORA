@@ -117,7 +117,7 @@ export async function transitionPersistedJob(storage, jobId, nextState, options 
       next.recovery_status = "tracked";
     }
     if (typeof options.recoveryStatus === "string") {
-      if (!["tracked", "outcome_unknown"].includes(options.recoveryStatus)) throw new TypeError("Invalid recoveryStatus.");
+      if (!["tracked", "outcome_unknown", "not_dispatched"].includes(options.recoveryStatus)) throw new TypeError("Invalid recoveryStatus.");
       next.recovery_status = options.recoveryStatus;
     }
     await txn.put(key, next);
