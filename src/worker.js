@@ -1994,6 +1994,7 @@ export class IdempotencyStore {
         last_error: existing.last_error && typeof existing.last_error.code === "string" ? {
           code: existing.last_error.code.slice(0, 80),
           status: Number.isInteger(existing.last_error.status) ? existing.last_error.status : null,
+          retryable: existing.last_error.retryable === true,
           at: Number(existing.last_error.at) || null
         } : null
       });
@@ -2002,13 +2003,14 @@ export class IdempotencyStore {
       if (typeof input.fingerprint !== "string" || !input.fingerprint) return json({ ok: false, error: "A request fingerprint is required." }, 400);
       const errorCode = typeof input.error_code === "string" && /^[A-Z0-9_]{1,80}$/.test(input.error_code) ? input.error_code : "OPERATION_FAILED";
       const errorStatus = Number.isInteger(input.error_status) && input.error_status >= 400 && input.error_status <= 599 ? input.error_status : null;
+      const retryable = input.retryable === true;
       return this.ctx.storage.transaction(async txn => {
         const existing = await txn.get(storageKey);
         if (!existing) return json({ ok: false, error: "Idempotency reservation not found." }, 404);
         if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "Request fingerprint mismatch." }, 409);
         if (existing.state === "completed") return json({ ok: true, ignored: true });
         const now = Date.now();
-        await txn.put(storageKey, { ...existing, last_error: { code: errorCode, status: errorStatus, at: now }, updated_at: now });
+        await txn.put(storageKey, { ...existing, last_error: { code: errorCode, status: errorStatus, retryable, at: now }, updated_at: now });
         return json({ ok: true, recorded: true });
       });
     }
@@ -2019,8 +2021,14 @@ export class IdempotencyStore {
         if (existing) {
           if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "This idempotency key was already used for a different request." }, 409);
           if (existing.state === "completed") return json({ ok: true, replayed: true, response: existing.response, status: existing.status || 200 });
-          const safeRetryCodes = new Set(["IMAGE_PROMPT_TRANSLATION_FAILED", "IMAGE_EDIT_TRANSLATION_FAILED"]);
-          if (existing.last_error && safeRetryCodes.has(existing.last_error.code)) {
+          // A failed attempt may be retried with the same key only when the
+          // operation explicitly classified the failure as retryable. This is
+          // provider-agnostic, so Manus, Gemini and OpenRouter share the same
+          // recovery behavior without weakening protection for uncertain outcomes.
+          const legacySafeRetryCodes = new Set(["IMAGE_PROMPT_TRANSLATION_FAILED", "IMAGE_EDIT_TRANSLATION_FAILED"]);
+          const explicitlyRetryable = existing.last_error && existing.last_error.retryable === true;
+          const legacySafeRetry = existing.last_error && legacySafeRetryCodes.has(existing.last_error.code);
+          if (explicitlyRetryable || legacySafeRetry) {
             await txn.put(storageKey, { ...existing, state: "pending", created_at: Date.now(), updated_at: Date.now(), last_error: null });
             return json({ ok: true, owner: true, retried_after_safe_failure: true });
           }
@@ -2061,7 +2069,7 @@ async function runIdempotent(env, key, fingerprint, operation) {
       await stub.fetch("https://idempotency.internal/note-error", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "note_error", key, fingerprint, error_code: errorCode, error_status: errorStatus })
+        body: JSON.stringify({ action: "note_error", key, fingerprint, error_code: errorCode, error_status: errorStatus, retryable: error && error.retryable === true })
       });
     } catch {}
   };
