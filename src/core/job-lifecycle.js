@@ -135,16 +135,20 @@ export async function recoverStaleJobs(storage, { now = Date.now(), staleAfterMs
     throw new TypeError("Invalid recovery time settings.");
   }
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError("limit must be between 1 and 1000.");
-  const page = await storage.list({ prefix: JOB_STORAGE_PREFIX, limit });
   const recovered = [];
-  for (const [key, record] of page.entries()) {
-    if (!record || record.state !== "running" || !Number.isFinite(record.updated_at) || now - record.updated_at < staleAfterMs) continue;
-    const jobId = key.slice(JOB_STORAGE_PREFIX.length);
-    const next = await transitionPersistedJob(storage, jobId, "waiting", {
-      now: Math.max(now, record.updated_at),
-      recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
-    });
-    if (next) recovered.push(next);
-  }
+  let cursor;
+  do {
+    const page = await storage.list({ prefix: JOB_STORAGE_PREFIX, limit, ...(cursor ? { cursor } : {}) });
+    for (const [key, record] of page.entries()) {
+      if (!record || record.state !== "running" || !Number.isFinite(record.updated_at) || now - record.updated_at < staleAfterMs) continue;
+      const jobId = key.slice(JOB_STORAGE_PREFIX.length);
+      const next = await transitionPersistedJob(storage, jobId, "waiting", {
+        now: Math.max(now, record.updated_at),
+        recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
+      });
+      if (next) recovered.push(next);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
   return Object.freeze({ scanned_at: now, recovered_count: recovered.length, recovered: Object.freeze(recovered) });
 }
