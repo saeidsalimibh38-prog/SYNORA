@@ -636,10 +636,25 @@ public class MainActivity extends Activity {
         save.setVisibility(View.GONE);
         network.execute(() -> {
             try {
-                JSONObject body = new JSONObject();
-                body.put("prompt", description);
-                body.put("idempotency_key", idempotencyKey);
-                JSONObject response = requestJson("/api/images/generate", "POST", token, body);
+                JSONObject response = null;
+                if ("working".equals(oldState) && idempotencyKey.equals(oldKey)) {
+                    JSONObject check = requestJson("/api/idempotency/status", "POST", token, new JSONObject().put("key", idempotencyKey));
+                    if (check.optBoolean("found")) {
+                        if ("completed".equals(check.optString("state"))) response = check.optJSONObject("response");
+                        else {
+                            JSONObject lastError = check.optJSONObject("last_error");
+                            String code = lastError == null ? "" : lastError.optString("code", "");
+                            boolean safeRetry = "IMAGE_PROMPT_TRANSLATION_FAILED".equals(code) || "IMAGE_EDIT_TRANSLATION_FAILED".equals(code);
+                            if (!safeRetry) throw new Exception("درخواست قبلی هنوز در حال پردازش است یا نتیجه‌اش نامشخص مانده؛ برای جلوگیری از ساخت تکراری، دوباره ارسال نشد. کمی بعد دوباره وضعیت را بررسی کن.");
+                        }
+                    }
+                }
+                if (response == null) {
+                    JSONObject body = new JSONObject();
+                    body.put("prompt", description);
+                    body.put("idempotency_key", idempotencyKey);
+                    response = requestJson("/api/images/generate", "POST", token, body);
+                }
                 JSONObject image = response.optJSONObject("image");
                 String imageId = image == null ? "" : image.optString("id", "");
                 if (!response.optBoolean("ok") || !imageId.matches("[a-f0-9]{32}")) {
