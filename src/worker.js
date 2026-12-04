@@ -2045,7 +2045,7 @@ const JOB_RECOVERY_ALARM_INTERVAL_MS = 60000;
 const JOB_RECOVERY_STALE_AFTER_MS = 300000;
 
 export class IdempotencyStore {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx, env) { this.ctx = ctx; this.env = env || {}; }
 
   async ensureRecoveryAlarm() {
     const current = await this.ctx.storage.getAlarm();
@@ -2064,15 +2064,84 @@ export class IdempotencyStore {
       });
       for (const [, record] of page.entries()) {
         if (record && ["accepted", "queued", "running"].includes(record.state)) return true;
+        if (record && record.state === "waiting" && record.provider_id === "manus" && typeof record.task_id === "string" && record.task_id) return true;
       }
       cursor = page.list_complete ? undefined : page.cursor;
     } while (cursor);
     return false;
   }
 
+  async pollTrackedWaitingJobs() {
+    if (!this.env.MANUS_API_KEY) return;
+    const now = Date.now();
+    const due = [];
+    let cursor;
+    do {
+      const page = await this.ctx.storage.list({
+        prefix: "synora:job:v1:",
+        limit: 500,
+        ...(cursor ? { cursor } : {})
+      });
+      for (const [, record] of page.entries()) {
+        if (!record || record.state !== "waiting" || record.provider_id !== "manus" ||
+            typeof record.task_id !== "string" || !record.task_id ||
+            (Number(record.next_poll_at) > now)) continue;
+        due.push(record);
+        if (due.length >= 10) break;
+      }
+      if (due.length >= 10) break;
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+
+    for (const job of due) {
+      try {
+        const query = new URLSearchParams({ task_id: job.task_id });
+        const detail = await manusRequest(this.env, "/v2/task.detail?" + query);
+        const task = detail && detail.task;
+        const status = task && typeof task.status === "string" ? task.status : null;
+        const checkedAt = Date.now();
+        await this.ctx.storage.transaction(async txn => {
+          const key = "synora:job:v1:" + job.job_id;
+          const current = await txn.get(key);
+          if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
+          if (status === "stopped" && task.has_running_background_jobs !== true) {
+            const completed = transitionJob(current, "succeeded", { now: Math.max(checkedAt, current.updated_at) });
+            await txn.put(key, { ...completed, provider_status: status, provider_checked_at: checkedAt, next_poll_at: null });
+            return;
+          }
+          if (status === "error") {
+            const failed = transitionJob(current, "failed", {
+              now: Math.max(checkedAt, current.updated_at),
+              errorCode: "MANUS_TASK_FAILED"
+            });
+            await txn.put(key, { ...failed, provider_status: status, provider_checked_at: checkedAt, next_poll_at: null });
+            return;
+          }
+          await txn.put(key, {
+            ...current,
+            ...(status ? { provider_status: status } : {}),
+            provider_checked_at: checkedAt,
+            next_poll_at: checkedAt + JOB_RECOVERY_ALARM_INTERVAL_MS
+          });
+        });
+      } catch {
+        // Keep the Job waiting; a transient Manus/API failure must never replay task creation.
+        try {
+          await this.ctx.storage.transaction(async txn => {
+            const key = "synora:job:v1:" + job.job_id;
+            const current = await txn.get(key);
+            if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
+            await txn.put(key, { ...current, next_poll_at: Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS });
+          });
+        } catch {}
+      }
+    }
+  }
+
   async alarm() {
     try {
       await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_STALE_AFTER_MS });
+      await this.pollTrackedWaitingJobs();
       if (await this.hasActiveRecoveryJobs()) {
         await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS);
       } else {
@@ -2196,7 +2265,7 @@ export class IdempotencyStore {
     if (input.action === "job_transition") {
       if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id) || typeof input.next_state !== "string") return json({ ok: false, error: "Invalid job transition input." }, 400);
       try {
-        if (input.next_state === "running") await this.ensureRecoveryAlarm();
+        if (input.next_state === "running" || (input.next_state === "waiting" && typeof input.task_id === "string")) await this.ensureRecoveryAlarm();
         const record = await transitionPersistedJob(this.ctx.storage, input.job_id, input.next_state, {
           now: input.now, progress: input.progress, errorCode: input.error_code,
           taskId: input.task_id, recoveryStatus: input.recovery_status
@@ -3816,25 +3885,8 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
       catch { files = []; }
     }
     const assistantMessages = messages.filter(item => item && item.assistant_message);
-    if (answer || media || files.length) {
-      try {
-        const jobNamespace = env.SYNORA_IDEMPOTENCY;
-        if (jobNamespace && typeof jobNamespace.idFromName === "function") {
-          const jobStore = jobNamespace.get(jobNamespace.idFromName("synora-jobs-v1"));
-          const lookup = await jobStore.fetch("https://jobs.internal/task-read", {
-            method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "job_task_read", key: "job-store", task_id: taskId })
-          });
-          const found = await lookup.json().catch(() => null);
-          if (found && found.found && found.job && found.job.state === "waiting") {
-            await jobStore.fetch("https://jobs.internal/transition", {
-              method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: found.job.job_id, next_state: "succeeded" })
-            });
-          }
-        }
-      } catch {}
-    }
+    // Job completion is reconciled from task.detail by the Durable Object Alarm.
+    // Finding an assistant message or attachment alone is not proof the Manus task has stopped.
     return json({
       ok: true,
       answer,
