@@ -5,7 +5,8 @@ import {
   safeManusFilename,
   inspectZipCentralDirectory,
   hasZipSignature,
-  contentDispositionAttachment
+  contentDispositionAttachment,
+  storeManusGenericFileAttachments
 } from "../src/worker.js";
 
 function makeZip(entryName, content = "ok") {
@@ -81,4 +82,77 @@ test("builds safe RFC 5987 download disposition for Persian filenames", () => {
   assert.match(header, /^attachment; filename=/);
   assert.match(header, /filename\*=UTF-8''/);
   assert.match(header, /%DA%AF/);
+});
+
+
+class MemoryKV {
+  constructor() { this.values = new Map(); }
+  async get(key, type) {
+    const value = this.values.get(key);
+    if (value === undefined) return null;
+    if (type === "arrayBuffer" && value instanceof ArrayBuffer) return value.slice(0);
+    return value;
+  }
+  async put(key, value) {
+    if (value instanceof ArrayBuffer) this.values.set(key, value.slice(0));
+    else this.values.set(key, value);
+  }
+}
+
+test("stores Manus LOG bytes with metadata and reuses the cached attachment", async () => {
+  const kv = new MemoryKV();
+  const originalFetch = globalThis.fetch;
+  const body = new TextEncoder().encode("Gradle build completed");
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount++;
+    return new Response(body, { status: 200, headers: { "content-type": "text/plain" } });
+  };
+  try {
+    const finalMessage = { attachments: [{
+      file_uid: "file-123", version_uid: "v1", filename: "build.log",
+      content_type: "text/plain", url: "https://cdn.manuscdn.com/reports/build.log",
+      _source_event_id: "assistant-event-1"
+    }] };
+    const first = await storeManusGenericFileAttachments({ SYNORA_HISTORY: kv }, "AbCdEf0123456789AbCdEf", finalMessage);
+    assert.equal(first.length, 1);
+    assert.equal(first[0].filename, "build.log");
+    assert.equal(first[0].type, "text");
+    assert.equal(first[0].size, body.byteLength);
+    assert.match(first[0].id, /^[a-f0-9]{32}$/);
+    const meta = JSON.parse(await kv.get("file-meta:v1:" + first[0].id));
+    assert.equal(meta.task_id, "AbCdEf0123456789AbCdEf");
+    assert.equal(meta.filename, "build.log");
+    assert.match(meta.checksum, /^[a-f0-9]{64}$/);
+    const stored = await kv.get("file:v1:" + first[0].id, "arrayBuffer");
+    assert.deepEqual(new Uint8Array(stored), body);
+
+    const second = await storeManusGenericFileAttachments({ SYNORA_HISTORY: kv }, "AbCdEf0123456789AbCdEf", finalMessage);
+    assert.deepEqual(second, first);
+    assert.equal(fetchCount, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("keeps invalid JSON downloadable and rejects non-Manus attachment hosts", async () => {
+  const kv = new MemoryKV();
+  const originalFetch = globalThis.fetch;
+  const body = new TextEncoder().encode("{not-json");
+  globalThis.fetch = async () => new Response(body, { status: 200 });
+  try {
+    const invalidJson = await storeManusGenericFileAttachments({ SYNORA_HISTORY: kv }, "AbCdEf0123456789AbCdEf", {
+      attachments: [{ file_uid: "json-1", version_uid: "v1", filename: "report.json", url: "https://cdn.manuscdn.com/report.json" }]
+    });
+    assert.equal(invalidJson.length, 1);
+    const meta = JSON.parse(await kv.get("file-meta:v1:" + invalidJson[0].id));
+    assert.equal(meta.validation, "invalid_json_downloadable");
+
+    const rejected = await storeManusGenericFileAttachments({ SYNORA_HISTORY: kv }, "AbCdEf0123456789AbCdEf", {
+      attachments: [{ file_uid: "bad-1", version_uid: "v1", filename: "report.log", url: "https://example.com/report.log" }]
+    });
+    assert.deepEqual(rejected, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
