@@ -125,3 +125,26 @@ export async function transitionPersistedJob(storage, jobId, nextState, options 
     return Object.freeze(next);
   });
 }
+
+
+export async function recoverStaleJobs(storage, { now = Date.now(), staleAfterMs = 120000, limit = 500 } = {}) {
+  if (!storage || typeof storage.list !== "function" || typeof storage.transaction !== "function") {
+    throw new TypeError("Listable transactional storage is required.");
+  }
+  if (!Number.isFinite(now) || !Number.isInteger(staleAfterMs) || staleAfterMs < 60000 || staleAfterMs > 86400000) {
+    throw new TypeError("Invalid recovery time settings.");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError("limit must be between 1 and 1000.");
+  const page = await storage.list({ prefix: JOB_STORAGE_PREFIX, limit });
+  const recovered = [];
+  for (const [key, record] of page.entries()) {
+    if (!record || record.state !== "running" || !Number.isFinite(record.updated_at) || now - record.updated_at < staleAfterMs) continue;
+    const jobId = key.slice(JOB_STORAGE_PREFIX.length);
+    const next = await transitionPersistedJob(storage, jobId, "waiting", {
+      now: Math.max(now, record.updated_at),
+      recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
+    });
+    if (next) recovered.push(next);
+  }
+  return Object.freeze({ scanned_at: now, recovered_count: recovered.length, recovered: Object.freeze(recovered) });
+}
