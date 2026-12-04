@@ -1,6 +1,13 @@
 name: Deploy SYNORA isolated Preview
 
 on:
+  push:
+    branches:
+      - feat/phase-2-coordinator-planner
+    paths:
+      - 'src/worker.js'
+      - 'src/core/job-lifecycle.js'
+      - '.github/workflows/deploy-synora-isolated-preview.yml'
   workflow_dispatch:
 
 permissions:
