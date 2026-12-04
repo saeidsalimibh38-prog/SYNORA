@@ -130,5 +130,5 @@ test("recovers stale running jobs into waiting without replaying provider execut
   assert.equal(byId["recover-002"].state, "waiting");
   assert.equal(byId["recover-002"].recovery_status, "outcome_unknown");
   assert.equal((await readPersistedJob(storage, "recover-002")).state, "waiting");
-  assert.throws(() => recoverStaleJobs(storage, { now: 200000, staleAfterMs: 1000 }), /recovery time/);
+  await assert.rejects(() => recoverStaleJobs(storage, { now: 200000, staleAfterMs: 1000 }), /recovery time/);
 });
