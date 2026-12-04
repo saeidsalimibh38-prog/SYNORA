@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue, buildTelegramBridgeManusPrompt, getTelegramBridgeLifecycle } from "../src/worker.js";
+import { formatTelegramBridgeRequests, formatTelegramBridgeIssue, matchTelegramBridgeIssue, buildTelegramBridgeManusPrompt, getTelegramBridgeLifecycle, classifyTelegramRequest } from "../src/worker.js";
 test("inbox filters to open SYNORA bridge issues", () => {
  const out=formatTelegramBridgeRequests([{number:79,title:"[SYNORA-TELEGRAM] روزکار",state:"open"},{number:4,title:"ordinary",state:"open"},{number:5,title:"[SYNORA-TELEGRAM] closed",state:"closed"},{number:80,title:"[SYNORA-TELEGRAM] PR",state:"open",pull_request:{}}]);
  assert.match(out,/#79/); assert.doesNotMatch(out,/#4|#5|#80/);
@@ -53,4 +53,14 @@ test("bridge lifecycle distinguishes verified artifact delivery from text-only c
  assert.match(missing.label,/فایل مورد انتظار تأیید نشده/);
  const failed=getTelegramBridgeLifecycle({status:"delivery_failed",telegram_last_error:"Telegram unavailable"});
  assert.equal(failed.state,"delivery_failed"); assert.equal(failed.last_error,"Telegram unavailable");
+});
+
+test("ordinary Telegram image-generation requests route directly to Manus", () => {
+ const result=classifyTelegramRequest("یک تصویر واقع‌گرایانه از گربه خاکستری در برف بساز");
+ assert.equal(result.provider_id,"manus");
+ assert.match(result.reason,/کار اجرایی/);
+});
+test("ordinary short text questions keep automatic Gemini routing", () => {
+ const result=classifyTelegramRequest("سلام، حالت چطوره؟");
+ assert.equal(result.provider_id,"gemini");
 });
