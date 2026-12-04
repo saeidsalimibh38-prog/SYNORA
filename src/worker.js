@@ -1287,7 +1287,7 @@ export function hasZipSignature(bytes) {
   return inspectZipCentralDirectory(bytes) !== null;
 }
 
-async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
+export async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
   if (!env.SYNORA_HISTORY || !finalMessage || !Array.isArray(finalMessage.attachments)) return [];
   const candidates = finalMessage.attachments.map(file => ({ file, info: classifyManusGenericAttachment(file) }))
     .filter(item => item.info && typeof item.file.url === "string" && isAllowedManusAttachmentUrl(item.file.url)).slice(0, 4);
@@ -1296,7 +1296,7 @@ async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
   for (const { file, info } of candidates) {
     const filename = safeManusFilename(file.filename || info.filename, info.filename);
     const identity = file.file_uid && file.version_uid ? "manus:" + file.file_uid + ":" + file.version_uid :
-      "manus-file-task:" + taskId + ":" + filename + ":" + normalizeManusAttachmentPath(file.path || "");
+      "manus-file-task:" + taskId + ":" + String(file._source_event_id || "") + ":" + filename + ":" + normalizeManusAttachmentPath(file.path || "") + ":" + String(file.attachment_id || file.id || "");
     const identityHash = await sha256Hex(identity);
     const id = identityHash.slice(0, 32);
     const cacheKey = "manus:file:v1:" + identityHash;
