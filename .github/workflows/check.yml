@@ -7,6 +7,7 @@ on:
       - synora-image-integration-20261202
       - synora-web-worker
       - fix/manus-generic-file-attachments
+      - telegram-production-repair-preview
   pull_request:
     branches:
       - cloudflare-workers
