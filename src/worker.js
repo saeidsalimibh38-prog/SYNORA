@@ -1,4 +1,5 @@
 import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync } from "fflate";
+// WEB_APP is embedded in an outer string: preserve escaped newlines in inner script literals.
 const TASK_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
