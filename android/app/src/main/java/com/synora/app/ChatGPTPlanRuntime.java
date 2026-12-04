@@ -347,7 +347,6 @@ public final class ChatGPTPlanRuntime {
         try (OutputStream out = connection.getOutputStream()) {
             out.write(form.toString().getBytes(StandardCharsets.UTF_8));
         }
-        connection.setRequestProperty("Accept", "application/json");
         int status = connection.getResponseCode();
         String requestId = connection.getHeaderField("openai-request-id");
         if (requestId == null || requestId.isEmpty()) requestId = connection.getHeaderField("x-request-id");
