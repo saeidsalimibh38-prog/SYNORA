@@ -3119,14 +3119,14 @@ async function handleTelegramWebhook(request, env, ctx) {
       pollStatus = raw ? JSON.parse(raw) : null;
     } catch {}
     const pollText = pollStatus && Number.isFinite(Number(pollStatus.at))
-      ? "\\nآخرین اجرای پیگیری خودکار: " + new Date(Number(pollStatus.at)).toISOString() +
+      ? "\nآخرین اجرای پیگیری خودکار: " + new Date(Number(pollStatus.at)).toISOString() +
         (pollStatus.ok ? " (زمان‌بند فعال)" : " (دارای خطا)") +
         "\nکارهای پیدا‌شده: " + Number(pollStatus.found || 0) +
         " | بررسی‌شده: " + Number(pollStatus.checked || 0) +
         " | تحویل‌شده: " + Number(pollStatus.completed || 0) +
         " | خطا: " + Number(pollStatus.failed || 0) +
         (pollStatus.last_error ? "\nشرح خطا: " + sanitizeDiagnosticText(pollStatus.last_error, 140) : "")
-      : "\\nهنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.";
+      : "\nهنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.";
     await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus." + pollText);
     return json({ ok: true, poll_status: pollStatus });
   }
