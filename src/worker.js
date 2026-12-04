@@ -3073,7 +3073,9 @@ async function pollPendingTelegramBridgeTasks(env) {
       for (const file of files) {
         if (Array.isArray(saved.telegram_delivered_file_ids) && saved.telegram_delivered_file_ids.includes(file.id)) continue;
         await telegramSendDocument(env, saved.chat_id, file);
-        saved.telegram_delivered_file_ids = [...(saved.telegram_delivered_file_ids || []), file.id];
+        saved.telegram_delivered_file_ids = [...new Set([...(saved.telegram_delivered_file_ids || []), file.id])];
+        saved.updated_at = Date.now();
+        await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
       }
       await telegramSend(env, saved.chat_id, "SYNORA | پاسخ Manus\n\n" + answer);
       if (env.GITHUB_ACTIONS_TOKEN && Number.isSafeInteger(Number(saved.issue_number))) {
