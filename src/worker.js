@@ -3194,6 +3194,43 @@ function telegramEqual(a, b) {
   for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return mismatch === 0;
 }
+async function githubBridgeRequest(env, path) {
+  if (!env.GITHUB_ACTIONS_TOKEN) throw new Error("اتصال خواندن درخواست‌های GitHub تنظیم نشده است.");
+  const response = await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA" + path, {
+    headers: { "accept": "application/vnd.github+json", "authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "user-agent": "SYNORA-Telegram-Bridge", "x-github-api-version": "2022-11-28" },
+    signal: AbortSignal.timeout(10000)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error("خواندن GitHub ناموفق بود (HTTP " + response.status + ").");
+  return data;
+}
+export function formatTelegramBridgeRequests(issues) {
+  const rows = (Array.isArray(issues) ? issues : []).filter(issue => issue && !issue.pull_request && issue.state === "open" && typeof issue.title === "string" && issue.title.startsWith("[SYNORA-TELEGRAM]")).slice(0, 8)
+    .map(issue => "#" + Number(issue.number) + " · باز\n" + issue.title.replace(/^\[SYNORA-TELEGRAM\]\s*/, "").slice(0, 110));
+  return rows.length ? "درخواست‌های ثبت‌شده در GitHub:\n\n" + rows.join("\n\n") + "\n\nبرای جزئیات: /status شماره" : "درخواست بازی در پل پیدا نشد.";
+}
+export function formatTelegramBridgeIssue(issue, comments) {
+  if (!issue || !Number.isSafeInteger(Number(issue.number))) return "درخواست پیدا نشد.";
+  const list = Array.isArray(comments) ? comments : [];
+  const latest = list[list.length - 1];
+  const body = typeof latest?.body === "string" ? latest.body.replace(/<!--[^>]*-->/g, "").trim() : "";
+  return "وضعیت درخواست #" + Number(issue.number) + ": " + (issue.state === "closed" ? "بسته‌شده" : "باز / در حال پیگیری") +
+    "\n" + String(issue.title || "").slice(0, 180) + "\nتعداد پیام‌ها: " + list.length +
+    "\nآخرین پیام: " + (body ? body.replace(/\s+/g, " ").slice(0, 650) : "هنوز پاسخی ثبت نشده است.") + "\n" + String(issue.html_url || "");
+}
+async function sendTelegramBridgeRequests(env, chatId) {
+  const issues = await githubBridgeRequest(env, "/issues?state=open&per_page=50&sort=updated&direction=desc");
+  await telegramSend(env, chatId, formatTelegramBridgeRequests(issues));
+}
+async function sendTelegramBridgeIssueStatus(env, chatId, issueNumber) {
+  if (!/^\d{1,8}$/.test(String(issueNumber))) throw new Error("شماره درخواست معتبر نیست.");
+  const issue = await githubBridgeRequest(env, "/issues/" + Number(issueNumber));
+  if (!issue || issue.pull_request || !String(issue.title || "").startsWith("[SYNORA-TELEGRAM]")) {
+    await telegramSend(env, chatId, "این شماره، درخواست متعلق به پل SYNORA نیست."); return;
+  }
+  const comments = await githubBridgeRequest(env, "/issues/" + Number(issueNumber) + "/comments?per_page=100");
+  await telegramSend(env, chatId, formatTelegramBridgeIssue(issue, comments));
+}
 async function telegramSend(env, chatId, text) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram bot is not configured.");
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
@@ -3306,7 +3343,7 @@ async function handleTelegramWebhook(request, env, ctx) {
   const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
   if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus\n/bridge متن درخواست — ارسال به پل ChatGPT ↔ Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus\n/bridge متن درخواست — ارسال به پل ChatGPT ↔ Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/requests — فهرست درخواست‌های باز GitHub\n/status شماره — وضعیت یک درخواست؛ /status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
     return json({ ok: true });
   }
   const bridgeMatch = messageText.match(/^\/(?:bridge|collab)(?:@\w+)?\s+([\s\S]+)$/i);
@@ -3352,6 +3389,17 @@ async function handleTelegramWebhook(request, env, ctx) {
     return json({ ok: true });
   }
   if (/^\/status(?:@\w+)?$/i.test(messageText)) {
+  if (/^\\/requests(?:@\\w+)?$/i.test(messageText)) {
+    try { await sendTelegramBridgeRequests(env, chatId); }
+    catch (error) { await telegramSend(env, chatId, "دریافت فهرست درخواست‌ها ناموفق بود: " + sanitizeDiagnosticText(error?.message || "خطای GitHub", 180)); }
+    return json({ ok: true, requests: true });
+  }
+  const issueStatusMatch = messageText.match(/^\\/status(?:@\\w+)?\\s+(\\d{1,8})$/i);
+  if (issueStatusMatch) {
+    try { await sendTelegramBridgeIssueStatus(env, chatId, issueStatusMatch[1]); }
+    catch (error) { await telegramSend(env, chatId, "بررسی درخواست ناموفق بود: " + sanitizeDiagnosticText(error?.message || "خطای GitHub", 180)); }
+    return json({ ok: true, issue_status: Number(issueStatusMatch[1]) });
+  }
     let pollStatus = null;
     try {
       const raw = await env.SYNORA_HISTORY.get("telegram:poll:last:v1");
