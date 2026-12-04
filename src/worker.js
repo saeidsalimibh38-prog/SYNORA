@@ -2956,7 +2956,11 @@ async function checkTelegramTask(env, record) {
 }
 
 async function pollPendingTelegramTasks(env) {
-  if (!env.SYNORA_HISTORY || !env.TELEGRAM_BOT_TOKEN) return;
+  const summary = { found: 0, checked: 0, completed: 0, failed: 0, last_error: null };
+  if (!env.SYNORA_HISTORY || !env.TELEGRAM_BOT_TOKEN) {
+    summary.last_error = "Telegram polling is not fully configured.";
+    return summary;
+  }
   const page = await env.SYNORA_HISTORY.list({ prefix: TELEGRAM_TASK_PREFIX, limit: 100 });
   const pending = [];
   for (const item of page.keys || []) {
@@ -2965,16 +2969,25 @@ async function pollPendingTelegramTasks(env) {
       const raw = await env.SYNORA_HISTORY.get(item.name);
       const record = raw ? JSON.parse(raw) : null;
       if (record && record.status === "pending" && TASK_ID.test(record.task_id || "") && record.chat_id) pending.push(record);
-    } catch {}
+    } catch (error) {
+      summary.failed++;
+      summary.last_error = sanitizeDiagnosticText(error?.message || "Could not read a pending Telegram task.", 180);
+    }
   }
+  summary.found = pending.length;
   for (const record of pending) {
-    try { await checkTelegramTask(env, record); }
-    catch (error) {
+    summary.checked++;
+    try {
+      if (await checkTelegramTask(env, record)) summary.completed++;
+    } catch (error) {
+      summary.failed++;
       record.last_error_at = Date.now();
       record.last_error = sanitizeDiagnosticText(error?.message || "Telegram task polling failed.", 180);
+      summary.last_error = record.last_error;
       await env.SYNORA_HISTORY.put(TELEGRAM_TASK_PREFIX + record.task_id, JSON.stringify(record), { expirationTtl: 60 * 60 * 24 * 30 }).catch(() => {});
     }
   }
+  return summary;
 }
 
 function telegramEqual(a, b) {
@@ -3106,7 +3119,13 @@ async function handleTelegramWebhook(request, env, ctx) {
       pollStatus = raw ? JSON.parse(raw) : null;
     } catch {}
     const pollText = pollStatus && Number.isFinite(Number(pollStatus.at))
-      ? "\nآخرین اجرای پیگیری خودکار: " + new Date(Number(pollStatus.at)).toISOString() + (pollStatus.ok ? " (موفق)" : " (دارای خطا)")
+      ? "\nآخرین اجرای پیگیری خودکار: " + new Date(Number(pollStatus.at)).toISOString() +
+        (pollStatus.ok ? " (زمان‌بند فعال)" : " (دارای خطا)") +
+        "\nکارهای پیدا‌شده: " + Number(pollStatus.found || 0) +
+        " | بررسی‌شده: " + Number(pollStatus.checked || 0) +
+        " | تحویل‌شده: " + Number(pollStatus.completed || 0) +
+        " | خطا: " + Number(pollStatus.failed || 0) +
+        (pollStatus.last_error ? "\nشرح خطا: " + sanitizeDiagnosticText(pollStatus.last_error, 140) : "")
       : "\nهنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.";
     await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus." + pollText);
     return json({ ok: true, poll_status: pollStatus });
@@ -4122,12 +4141,13 @@ export default {
     const run = async () => {
       const startedAt = Date.now();
       try {
-        await pollPendingTelegramTasks(env);
+        const summary = await pollPendingTelegramTasks(env);
         if (env.SYNORA_HISTORY) {
           await env.SYNORA_HISTORY.put("telegram:poll:last:v1", JSON.stringify({
             at: Date.now(),
             started_at: startedAt,
-            ok: true
+            ok: summary.failed === 0,
+            ...summary
           }), { expirationTtl: 60 * 60 * 24 * 7 });
         }
       } catch (error) {
