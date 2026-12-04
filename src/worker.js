@@ -3650,27 +3650,41 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
         body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "running" })
       });
       if (!running.ok) return json({ ok: false, error: "Job could not enter running state." }, 503);
+      let result;
       try {
-        const result = await provider.createTask(env, requestBody);
-        await bindTaskProvider(env, result.task_id, provider.id);
-        const waiting = await jobStore.fetch("https://jobs.internal/transition", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "waiting", task_id: result.task_id })
-        });
-        if (!waiting.ok) return json({ ok: false, error: "Task was created but its Job tracking could not be saved. Do not retry with a new key.", task_id: result.task_id, job_id: jobId }, 503);
-        return json({ ok: true, provider: provider.id, task_id: result.task_id, job_id: jobId, status: "waiting", task_title: result.task_title, task_url: result.task_url }, 201);
+        result = await provider.createTask(env, requestBody);
       } catch (error) {
         const code = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "TASK_CREATE_FAILED";
         try {
+          const uncertain = error && error.retryable === true;
           await jobStore.fetch("https://jobs.internal/transition", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "failed", error_code: code })
+            body: JSON.stringify({
+              action: "job_transition", key: "job-store", job_id: jobId,
+              next_state: uncertain ? "waiting" : "failed",
+              recovery_status: uncertain ? "outcome_unknown" : undefined,
+              error_code: uncertain ? undefined : code
+            })
           });
         } catch {}
         throw error;
       }
+
+      // The provider accepted the task. Save its ID before returning control so
+      // recovery can track it without ever submitting the same work again.
+      const waiting = await jobStore.fetch("https://jobs.internal/transition", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "waiting", task_id: result.task_id })
+      });
+      if (!waiting.ok) return json({ ok: false, error: "Task was created but its Job tracking could not be saved. Do not retry with a new key.", task_id: result.task_id, job_id: jobId }, 503);
+      try {
+        await bindTaskProvider(env, result.task_id, provider.id);
+      } catch {
+        return json({ ok: false, error: "Task was created and its Job is saved, but provider lookup metadata could not be saved. Do not retry with a new key.", task_id: result.task_id, job_id: jobId }, 503);
+      }
+      return json({ ok: true, provider: provider.id, task_id: result.task_id, job_id: jobId, status: "waiting", task_title: result.task_title, task_url: result.task_url }, 201);
     });
   }
 
