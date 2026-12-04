@@ -3259,7 +3259,9 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     }, { operation: "image.edit", stalePendingMs: 300000, releaseQuota: async () => {
       if (!quotaReserved) return;
       quotaReserved = false;
-      const releaseStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      const releaseNamespace = env.SYNORA_IDEMPOTENCY;
+      if (!releaseNamespace || typeof releaseNamespace.idFromName !== "function") return;
+      const releaseStub = releaseNamespace.get(releaseNamespace.idFromName("synora-image-quota-v1"));
       await releaseStub.fetch("https://image-quota.internal/release", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -3379,7 +3381,9 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
     }, { operation: "image.generate", stalePendingMs: 300000, releaseQuota: async () => {
       if (!quotaReserved) return;
       quotaReserved = false;
-      const releaseStub = quotaNamespace.get(quotaNamespace.idFromName("synora-image-quota-v1"));
+      const releaseNamespace = env.SYNORA_IDEMPOTENCY;
+      if (!releaseNamespace || typeof releaseNamespace.idFromName !== "function") return;
+      const releaseStub = releaseNamespace.get(releaseNamespace.idFromName("synora-image-quota-v1"));
       await releaseStub.fetch("https://image-quota.internal/release", {
         method: "POST",
         headers: { "content-type": "application/json" },
