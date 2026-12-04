@@ -116,6 +116,7 @@ jobs:
           GITHUB_ACTIONS_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -n "${GITHUB_ACTIONS_TOKEN:-}" ]; then echo "GitHub issue bridge token: configured"; else echo "GitHub issue bridge token: NOT CONFIGURED"; fi
           node --input-type=module <<'NODE'
           import { writeFileSync } from 'node:fs';
           const names = [
