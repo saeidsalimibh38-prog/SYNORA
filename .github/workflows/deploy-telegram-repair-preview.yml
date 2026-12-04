@@ -81,6 +81,22 @@ jobs:
           binding = "SYNORA_HISTORY"
           id = "${PREVIEW_KV_ID}"
 
+          [[ratelimits]]
+          name = "SYNORA_RATE_LIMITER"
+          namespace_id = "861203011246"
+
+            [ratelimits.simple]
+            limit = 120
+            period = 60
+
+          [[durable_objects.bindings]]
+          name = "SYNORA_IDEMPOTENCY"
+          class_name = "IdempotencyStore"
+
+          [[migrations]]
+          tag = "v1"
+          new_sqlite_classes = ["IdempotencyStore"]
+
           [version_metadata]
           binding = "CF_VERSION_METADATA"
 
@@ -141,6 +157,35 @@ jobs:
           NODE
           npx wrangler secret bulk preview-secrets.json --config wrangler.telegram-preview.toml
           rm -f preview-secrets.json
+
+      - name: Smoke-test authenticated Preview API and required bindings
+        env:
+          SYNORA_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const base = 'https://synora-web-gh-preview.saeidsalimissb76.workers.dev';
+          const headers = { authorization: `Bearer ${process.env.SYNORA_API_TOKEN}` };
+          async function get(path) {
+            const response = await fetch(base + path, { headers, signal: AbortSignal.timeout(15000) });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.ok !== true) throw new Error(`${path} returned HTTP ${response.status}: ${data.error || 'invalid response'}`);
+            return data;
+          }
+          await get('/api/verify');
+          const providers = await get('/api/providers');
+          if (!providers.providers?.some((provider) => provider.id === 'manus' && provider.configured && provider.available)) {
+            throw new Error('Manus provider is not configured in Preview.');
+          }
+          const monitoring = await get('/api/monitoring');
+          const required = monitoring.components || {};
+          for (const name of ['history_storage', 'idempotency_store', 'rate_limiter', 'manus_credentials']) {
+            if (required[name] !== true) throw new Error(`Preview binding/credential missing: ${name}`);
+          }
+          console.log('Preview API authentication: OK');
+          console.log('Manus provider configuration: OK');
+          console.log('KV, Durable Object, rate limiter, and Manus credential: OK');
+          NODE
 
       - name: Confirm isolated deployment target
         run: |
