@@ -2197,7 +2197,8 @@ export class IdempotencyStore {
 }
 
 async function sha256Hex(value) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const input = value instanceof Uint8Array ? value : new TextEncoder().encode(String(value));
+  const digest = await crypto.subtle.digest("SHA-256", input);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -3222,7 +3223,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
 
 
 
-const genericFileReadMatch = url.pathname.match(/^\\/api\\/files\\/([a-f0-9]{32})$/);
+const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/);
   if (request.method === "GET" && genericFileReadMatch) {
     if (!env.SYNORA_HISTORY) return json({ ok: false, error: "ذخیره‌سازی فایل در دسترس نیست." }, 503);
     const id = genericFileReadMatch[1];
