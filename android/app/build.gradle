@@ -10,16 +10,16 @@ android {
         applicationId 'com.synora.app'
         minSdk 23
         targetSdk 34
-        versionCode 2
-        versionName '1.0.1'
+        versionCode 3
+        versionName '1.0.2'
     }
 
     buildTypes {
         debug {
             // Use a fresh package id for this diagnostic build so it can
             // install beside both the production app and earlier test APKs.
-            applicationIdSuffix '.chatgpt.v2'
-            versionNameSuffix '-chatgpt-v2'
+            applicationIdSuffix '.chatgpt.v3'
+            versionNameSuffix '-chatgpt-v3'
         }
         release {
             minifyEnabled false
