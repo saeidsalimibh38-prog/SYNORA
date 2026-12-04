@@ -3511,7 +3511,7 @@ async function telegramSend(env, chatId, text) {
   return data;
 }
 // Deterministic Telegram routing: no model call, no extra provider usage.
-export function classifyTelegramRequest(prompt, explicitProviderId = null) {
+export export function classifyTelegramRequest(prompt, explicitProviderId = null) {
   const allowed = new Set(["manus", "gemini", "openrouter", "openai"]);
   if (explicitProviderId && allowed.has(explicitProviderId)) {
     return { provider_id: explicitProviderId, reason: "انتخاب صریح کاربر" };
