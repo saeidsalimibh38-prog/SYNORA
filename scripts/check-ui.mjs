@@ -41,7 +41,11 @@ try {
       console.log(`PASS: WEB_APP script ${index + 1} (${match[1].length} characters)`);
     } catch (error) {
       failed = true;
+      const stack = String(error.stack || "");
+      const frame = stack.split("\\n").find((line) => line.includes("WEB_APP script"));
       console.error(`FAIL: WEB_APP script ${index + 1}: ${error.message}`);
+      if (frame) console.error(frame);
+      console.error(`Script prefix: ${match[1].slice(0, 700).replace(/\\n/g, "[NL]")}`);
     }
   });
 
