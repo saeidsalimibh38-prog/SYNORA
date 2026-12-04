@@ -132,3 +132,59 @@ test("recovers stale running jobs into waiting without replaying provider execut
   assert.equal((await readPersistedJob(storage, "recover-002")).state, "waiting");
   await assert.rejects(() => recoverStaleJobs(storage, { now: 200000, staleAfterMs: 1000 }), /recovery time/);
 });
+
+
+test("Durable Object schedules alarms and automatically recovers stale running jobs", async () => {
+  const { IdempotencyStore } = await import("../src/worker.js");
+  class AlarmStorage extends MemoryStorage {
+    constructor() { super(); this.alarmAt = null; }
+    async getAlarm() { return this.alarmAt; }
+    async setAlarm(timestamp) { this.alarmAt = timestamp; }
+    async deleteAlarm() { this.alarmAt = null; }
+  }
+  const storage = new AlarmStorage();
+  const store = new IdempotencyStore({ storage });
+  const accepted = createLifecycleRecord({ jobId: "alarm-job-0001", now: Date.now() - 300000 });
+  const created = await store.fetch(new Request("https://do.internal/job-create", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "job_create", key: "job-store", record: accepted })
+  }));
+  assert.equal(created.status, 201);
+  assert.ok(storage.alarmAt > Date.now());
+
+  const staleRunning = {
+    ...createLifecycleRecord({ jobId: "alarm-job-0002", now: Date.now() - 300000 }),
+    state: "running",
+    started_at: Date.now() - 300000,
+    updated_at: Date.now() - 300000
+  };
+  storage.values.set("synora:job:v1:alarm-job-0002", staleRunning);
+  await store.alarm();
+  const recovered = await readPersistedJob(storage, "alarm-job-0002");
+  assert.equal(recovered.state, "waiting");
+  assert.equal(recovered.recovery_status, "outcome_unknown");
+  assert.equal(storage.alarmAt, null);
+  const interruptedBeforeDispatch = await readPersistedJob(storage, "alarm-job-0001");
+  assert.equal(interruptedBeforeDispatch.state, "failed");
+  assert.equal(interruptedBeforeDispatch.error_code, "JOB_INTERRUPTED_BEFORE_DISPATCH");
+});
+
+test("Durable Object keeps an alarm scheduled while a running job is still fresh", async () => {
+  const { IdempotencyStore } = await import("../src/worker.js");
+  class AlarmStorage extends MemoryStorage {
+    constructor() { super(); this.alarmAt = null; }
+    async getAlarm() { return this.alarmAt; }
+    async setAlarm(timestamp) { this.alarmAt = timestamp; }
+    async deleteAlarm() { this.alarmAt = null; }
+  }
+  const storage = new AlarmStorage();
+  const store = new IdempotencyStore({ storage });
+  const now = Date.now();
+  storage.values.set("synora:job:v1:alarm-job-0003", {
+    ...createLifecycleRecord({ jobId: "alarm-job-0003", now }),
+    state: "running", started_at: now, updated_at: now
+  });
+  await store.alarm();
+  assert.equal((await readPersistedJob(storage, "alarm-job-0003")).state, "running");
+  assert.ok(storage.alarmAt > Date.now());
+});
