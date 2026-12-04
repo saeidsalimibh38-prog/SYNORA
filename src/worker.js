@@ -1235,7 +1235,7 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
 }
 
 
-function classifyManusGenericAttachment(file) {
+export function classifyManusGenericAttachment(file) {
   if (!file || typeof file !== "object" || isManusImageAttachment(file) || isManusVideoAttachment(file)) return null;
   const filename = Array.from(String(file.filename || "").split(String.fromCharCode(92)).join("/").split("/").pop() || "").filter(char => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; }).join("").trim().slice(0, 180);
   const extension = filename.includes(".") ? filename.split(".").pop().toLowerCase() : "";
@@ -1249,16 +1249,42 @@ function classifyManusGenericAttachment(file) {
   return null;
 }
 
-function safeManusFilename(value, fallback) {
+export function safeManusFilename(value, fallback) {
   let name = String(value || "").split(String.fromCharCode(92)).join("/").split("/").pop() || fallback;
   name = Array.from(name).filter(char => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; }).join("").replace(/[<>:"|?*]/g, "_").trim().slice(0, 180);
   if (!name || name === "." || name === "..") return fallback;
   return name;
 }
 
-function hasZipSignature(bytes) {
-  return bytes instanceof Uint8Array && bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
-    ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06) || (bytes[2] === 0x07 && bytes[3] === 0x08));
+export function inspectZipCentralDirectory(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 22) return null;
+  const u16 = offset => bytes[offset] | (bytes[offset + 1] << 8);
+  const u32 = offset => (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
+  const first = Math.max(0, bytes.length - 22 - 65535);
+  let end = -1;
+  for (let offset = bytes.length - 22; offset >= first; offset--) {
+    if (u32(offset) === 0x06054b50 && offset + 22 + u16(offset + 20) === bytes.length) { end = offset; break; }
+  }
+  if (end < 0 || u16(end + 4) !== 0 || u16(end + 6) !== 0 || u16(end + 8) !== u16(end + 10)) return null;
+  const entries = u16(end + 10), directorySize = u32(end + 12), directoryOffset = u32(end + 16);
+  if (entries > 10000 || directoryOffset + directorySize !== end) return null;
+  const names = [];
+  let cursor = directoryOffset;
+  for (let index = 0; index < entries; index++) {
+    if (cursor + 46 > end || u32(cursor) !== 0x02014b50) return null;
+    const nameLength = u16(cursor + 28), extraLength = u16(cursor + 30), commentLength = u16(cursor + 32);
+    const next = cursor + 46 + nameLength + extraLength + commentLength;
+    if (next > end) return null;
+    try { names.push(new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength))); }
+    catch { return null; }
+    cursor = next;
+  }
+  if (cursor !== directoryOffset + directorySize) return null;
+  return names;
+}
+
+export function hasZipSignature(bytes) {
+  return inspectZipCentralDirectory(bytes) !== null;
 }
 
 async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
@@ -1317,7 +1343,10 @@ async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
     if (failed || !size) continue;
     const bytes = new Uint8Array(size); let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    if ((info.kind === "zip" || info.kind === "apk") && !hasZipSignature(bytes)) continue;
+    if (info.kind === "zip" || info.kind === "apk") {
+      const zipEntries = inspectZipCentralDirectory(bytes);
+      if (!zipEntries || (info.kind === "apk" && !zipEntries.includes("AndroidManifest.xml"))) continue;
+    }
     if (info.kind === "text" || info.kind === "json") {
       if (bytes.includes(0)) continue;
       try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { continue; }
@@ -1339,7 +1368,7 @@ async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
   return output;
 }
 
-function contentDispositionAttachment(filename) {
+export function contentDispositionAttachment(filename) {
   const original = String(filename || "download.bin");
   const fallback = original.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "download.bin";
   const encoded = encodeURIComponent(original).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
