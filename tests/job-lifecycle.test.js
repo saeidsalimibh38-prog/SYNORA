@@ -4,8 +4,11 @@ import {
   LIFECYCLE_STATES,
   canTransitionJob,
   createLifecycleRecord,
+  createPersistedJob,
+  readPersistedJob,
   isTerminalJobState,
   transitionJob,
+  transitionPersistedJob,
   recoverStaleJobs
 } from "../src/core/job-lifecycle.js";
 
