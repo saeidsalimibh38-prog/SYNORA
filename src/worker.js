@@ -2929,7 +2929,7 @@ export function buildTelegramBridgeManusPrompt(prompt) {
   const cleanPrompt = String(prompt ?? "").trim();
   if (!cleanPrompt || cleanPrompt.length > 30000) throw new Error("Invalid Telegram bridge prompt.");
   return cleanPrompt + "\n\n" +
-    "الزام تحویل فایل برای SYNORA: اگر این درخواست شامل ساخت فایل، پروژه یا خروجی قابل دانلود است، فایل نهایی را به‌صورت پیوست واقعی (attachment) در پاسخ نهایی همین وظیفه ضمیمه کن تا SYNORA بتواند آن را به تلگرام منتقل کند. فقط مسیر محلی مانند /home/ubuntu/... یا متنِ لینک دانلود ننویس؛ فایل باید در فهرست attachments پاسخ Manus با URL دانلود معتبر موجود باشد. برای ZIP، APK، TXT، JSON و LOG فایل واقعی را ضمیمه کن. اگر امکان ضمیمه‌کردن فایل وجود ندارد، صریحاً اعلام کن و ادعا نکن فایل تحویل شده است.";
+    "الزام تحویل فایل برای SYNORA: اگر این درخواست شامل ساخت فایل، پروژه یا خروجی قابل دانلود است، فایل نهایی را به‌صورت پیوست واقعی (attachment) در پاسخ نهایی همین وظیفه ضمیمه کن تا SYNORA بتواند آن را به تلگرام منتقل کند. فقط مسیر محلی مانند /home/ubuntu/... یا متنِ لینک دانلود ننویس؛ فایل باید در فهرست attachments پاسخ Manus با URL دانلود معتبر موجود باشد. برای ZIP، APK، TXT، JSON، LOG و تصویرهای PNG/JPG/WebP فایل واقعی را ضمیمه کن. برای تصویر تولیدشده، خود تصویر را در attachments همین وظیفه بارگذاری کن؛ لینک محلی، مسیر /home/ubuntu یا متن Markdown به‌تنهایی پیوست محسوب نمی‌شود. اگر امکان ضمیمه‌کردن فایل وجود ندارد، صریحاً اعلام کن و ادعا نکن فایل تحویل شده است.";
 }
 
 export function getTelegramBridgeLifecycle(record) {
@@ -2938,7 +2938,7 @@ export function getTelegramBridgeLifecycle(record) {
     : item.telegram_delivered === true ? (item.artifact_expected && !item.artifact_verified ? "completed_text_only" : "completed")
     : item.status === "delivering" ? "delivering" : "waiting_for_agent";
   const labels = { waiting_for_agent: "در انتظار پاسخ عامل", delivering: "در حال تحویل نتیجه", completed: "تکمیل‌شده و تحویل‌شده", completed_text_only: "پاسخ رسیده؛ فایل مورد انتظار تأیید نشده", delivery_failed: "خطا در تحویل؛ نیازمند پیگیری" };
-  return { state, label: labels[state], artifact_expected: item.artifact_expected === true, artifact_verified: item.artifact_verified === true, delivered_files: Array.isArray(item.telegram_delivered_file_ids) ? item.telegram_delivered_file_ids.length : 0, last_error: typeof item.telegram_last_error === "string" ? item.telegram_last_error.slice(0, 180) : null };
+  return { state, label: labels[state], artifact_expected: item.artifact_expected === true, artifact_verified: item.artifact_verified === true, delivered_files: (Array.isArray(item.telegram_delivered_file_ids) ? item.telegram_delivered_file_ids.length : 0) + (Array.isArray(item.telegram_delivered_image_ids) ? item.telegram_delivered_image_ids.length : 0), last_error: typeof item.telegram_last_error === "string" ? item.telegram_last_error.slice(0, 180) : null };
 }
 
 async function createTelegramBridgeIssue(env, chatId, prompt) {
@@ -3068,6 +3068,22 @@ async function pollPendingTelegramBridgeTasks(env) {
       saved.status = "delivering";
       saved.delivery_started_at = Date.now();
       await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+      let imageMedia = null;
+      try {
+        const storedImage = await storeManusImageAttachment(env, saved.task_id, finalMessage);
+        imageMedia = storedImage.media;
+        if (!imageMedia && storedImage.diagnostics?.code !== "NO_IMAGE_ATTACHMENT" && storedImage.diagnostics?.code !== "NO_MESSAGE_ATTACHMENTS") {
+          saved.telegram_last_error = "Image attachment: " + String(storedImage.diagnostics?.code || "IMAGE_PROCESSING_FAILED");
+        }
+      } catch (error) {
+        saved.telegram_last_error = sanitizeDiagnosticText(error?.message || "Image attachment validation failed.", 180);
+      }
+      if (imageMedia && !(Array.isArray(saved.telegram_delivered_image_ids) && saved.telegram_delivered_image_ids.includes(imageMedia.id))) {
+        await telegramSendManusImage(env, saved.chat_id, imageMedia.id);
+        saved.telegram_delivered_image_ids = [...new Set([...(saved.telegram_delivered_image_ids || []), imageMedia.id])];
+        saved.updated_at = Date.now();
+        await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+      }
       let files = [];
       try { files = await storeManusGenericFileAttachments(env, saved.task_id, finalMessage); } catch (error) { saved.telegram_last_error = sanitizeDiagnosticText(error?.message || "Attachment validation failed.", 180); }
       for (const file of files) {
@@ -3097,8 +3113,8 @@ async function pollPendingTelegramBridgeTasks(env) {
       saved.answer = answer;
       saved.telegram_delivered = true;
       saved.telegram_delivered_at = Date.now();
-      saved.artifact_verified = files.length > 0;
-      saved.artifact_count = files.length;
+      saved.artifact_verified = files.length > 0 || Boolean(imageMedia);
+      saved.artifact_count = files.length + (imageMedia ? 1 : 0);
       saved.status = saved.artifact_expected && !saved.artifact_verified ? "completed_text_only" : "completed";
       delete saved.telegram_last_error;
       saved.completion_pending = Boolean(env.GITHUB_ACTIONS_TOKEN && Number.isSafeInteger(Number(saved.issue_number)));
@@ -3164,6 +3180,24 @@ async function telegramSendDocument(env, chatId, file) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok !== true) throw new Error("Telegram sendDocument failed.");
+  return data;
+}
+
+async function telegramSendManusImage(env, chatId, imageId) {
+  if (!/^[a-f0-9]{32}$/.test(String(imageId || ""))) throw new Error("Stored Manus image ID is invalid.");
+  const [rawBytes, rawMime] = await Promise.all([
+    env.SYNORA_HISTORY.get("image:v1:" + imageId, "arrayBuffer"),
+    env.SYNORA_HISTORY.get("image-meta:v1:" + imageId)
+  ]);
+  if (!rawBytes || !["image/jpeg", "image/png", "image/gif", "image/webp"].includes(rawMime)) throw new Error("Stored Manus image is unavailable or has an unsupported format.");
+  if (rawBytes.byteLength < 12 || rawBytes.byteLength > 8 * 1024 * 1024) throw new Error("Stored Manus image size is outside Telegram photo limits.");
+  const extension = ({ "image/jpeg":"jpg", "image/png":"png", "image/gif":"gif", "image/webp":"webp" })[rawMime];
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  form.set("photo", new Blob([rawBytes], { type: rawMime }), "SYNORA-Manus-image." + extension);
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendPhoto", { method: "POST", body: form, signal: AbortSignal.timeout(20000) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok !== true) throw new Error("Telegram sendPhoto failed.");
   return data;
 }
 
