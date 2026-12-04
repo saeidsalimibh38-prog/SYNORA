@@ -69,6 +69,7 @@ test("idempotency policy preserves fingerprint serialization and safe retry deci
   assert.equal(canRetryReservation({ state: "pending", last_error: { retryable: true } }), true);
   assert.equal(canRetryReservation({ state: "pending", last_error: { code: "MANUS_HTTP_ERROR" } }), true);
   assert.equal(canRetryReservation({ state: "pending", last_error: { code: "NETWORK_TIMEOUT" } }), false);
+  assert.equal(canRetryReservation({ state: "pending", last_error: { code: "IDEMPOTENCY_OUTCOME_UNCERTAIN", retryable: false } }), false);
   assert.equal(canRetryReservation({ state: "completed", last_error: { retryable: true } }), false);
   assert.equal(canRetryReservation({ state: "pending", created_at: 1000 }, { operation: "image.generate", stalePendingMs: 60000, now: 61000 }), true);
 });
