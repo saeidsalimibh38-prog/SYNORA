@@ -3,6 +3,7 @@ package com.synora.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.net.Uri;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -89,6 +90,7 @@ public final class ChatGPTPlanRuntime {
     }
 
     public void connect(Activity activity, Callback callback) {
+        AuthCallbackService.start(activity);
         EXECUTOR.execute(() -> {
             try {
                 String hostId = getOrCreateHostId();
@@ -102,7 +104,8 @@ public final class ChatGPTPlanRuntime {
                 String challenge = base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
 
                 try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-                    listener.setSoTimeout(180000);
+                    listener.setReuseAddress(true);
+                    listener.setSoTimeout(300000);
                     String redirectUri = "http://127.0.0.1:" + listener.getLocalPort() + "/auth/callback";
                     String requestedClientId = savedClientId.isEmpty() ? "dynamic_agent_client" : savedClientId;
                     String authUrl = buildAuthorizationUrl(requestedClientId, hostId, redirectUri, state, nonce, challenge, savedIdToken);
@@ -161,6 +164,8 @@ public final class ChatGPTPlanRuntime {
                 }
             } catch (Exception e) {
                 activity.runOnUiThread(() -> callback.onError(cleanMessage(e.getMessage())));
+            } finally {
+                AuthCallbackService.stop(activity);
             }
         });
     }
