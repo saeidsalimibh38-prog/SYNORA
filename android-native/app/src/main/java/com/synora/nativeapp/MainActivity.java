@@ -403,6 +403,7 @@ public class MainActivity extends Activity {
         attach.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("*/*");
+            pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick, PICK_CHAT_FILE_REQUEST);
         });
@@ -463,6 +464,15 @@ public class MainActivity extends Activity {
         prompt.setBackground(shape(PANEL, LINE, 15));
         String savedImagePrompt = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_IMAGE_PROMPT, "");
         if (!savedImagePrompt.isEmpty()) prompt.setText(savedImagePrompt);
+        prompt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+                prefs.edit().putString(KEY_IMAGE_PROMPT, value == null ? "" : value.toString()).apply();
+                if (!"working".equals(prefs.getString(KEY_IMAGE_STATE, ""))) prefs.edit().remove(KEY_IMAGE_ID).remove(KEY_IMAGE_REQUEST).putString(KEY_IMAGE_STATE, "draft").apply();
+            }
+            @Override public void afterTextChanged(Editable value) { }
+        });
         content.addView(prompt, new LinearLayout.LayoutParams(-1, -2));
 
         Button generate = button("ساخت تصویر", true);
@@ -564,6 +574,7 @@ public class MainActivity extends Activity {
         String oldState = prefs.getString(KEY_IMAGE_STATE, "");
         String idempotencyKey = description.equals(oldPrompt) && "working".equals(oldState) && !oldKey.isEmpty() ? oldKey : UUID.randomUUID().toString();
         saveImageJob(description, idempotencyKey, "", "working");
+        prompt.setEnabled(false);
         generate.setEnabled(false);
         generate.setText("در حال ساخت تصویر…");
         status.setText("درخواست به SYNORA ارسال شد؛ ممکن است کمی زمان ببرد.");
@@ -597,6 +608,7 @@ public class MainActivity extends Activity {
                     JSONObject quotaData = response.optJSONObject("quota");
                     if (quotaData != null) quota.setText("سهمیهٔ امروز: " + quotaData.optInt("remaining", 0) + " باقی‌مانده از " + quotaData.optInt("limit", 0));
                     saveGeneratedImageToHistory(description, imageId);
+                    prompt.setEnabled(true);
                     Toast.makeText(this, "تصویر ساخته شد و در گالری قرار گرفت.", Toast.LENGTH_LONG).show();
                     generate.setEnabled(true);
                     generate.setText("ساخت تصویر");
@@ -604,6 +616,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     status.setText("ساخت تصویر انجام نشد: " + e.getMessage());
+                    prompt.setEnabled(true);
                     generate.setEnabled(true);
                     generate.setText("تلاش دوباره");
                     Toast.makeText(this, "ساخت تصویر ناموفق بود؛ سهمیه در صورت خطای قبل از تولید مصرف نمی‌شود.", Toast.LENGTH_LONG).show();
@@ -1237,6 +1250,12 @@ public class MainActivity extends Activity {
                 if (index >= 0) filename = cursor.getString(index);
             }
         } catch (Exception ignored) { }
+        if (filename == null || filename.trim().isEmpty() || "attachment".equals(filename)) {
+            String mime = getContentResolver().getType(uri);
+            String extension = "application/pdf".equals(mime) ? "pdf" : "text/plain".equals(mime) ? "txt" : "image/png".equals(mime) ? "png" : "image/jpeg".equals(mime) ? "jpg" : "image/webp".equals(mime) ? "webp" : "application/zip".equals(mime) ? "zip" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document".equals(mime) ? "docx" : "";
+            if (extension.isEmpty()) throw new Exception("نوع فایل پشتیبانی نمی‌شود؛ PDF، DOCX، TXT، ZIP، PNG، JPG یا WEBP انتخاب کن.");
+            filename = "attachment." + extension;
+        }
         byte[] bytes;
         try (java.io.InputStream in = getContentResolver().openInputStream(uri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             if (in == null) throw new Exception("فایل قابل‌خواندن نیست.");
@@ -2321,6 +2340,7 @@ public class MainActivity extends Activity {
         attach.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("*/*");
+            pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick, PICK_CHAT_FILE_REQUEST);
         });
