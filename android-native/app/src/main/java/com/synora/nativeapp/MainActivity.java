@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
     private static final int SAVE_IMAGE_REQUEST = 4101;
     private static final int PICK_CHAT_FILE_REQUEST = 4105;
     private JSONArray pendingChatAttachments = new JSONArray();
+    private LinearLayout pendingAttachmentStrip;
+    private boolean chatAttachmentUploading = false;
     private static final int PICK_VIDEO_IMAGE_REQUEST = 4106;
     private JSONObject selectedVideoImage;
     private byte[] pendingSaveImage;
@@ -120,6 +122,36 @@ public class MainActivity extends Activity {
     private void persistPendingChatAttachments() { getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_PENDING_ATTACHMENTS, pendingChatAttachments.toString()).apply(); }
     private void saveImageJob(String prompt, String key, String imageId, String state) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_IMAGE_PROMPT, prompt == null ? "" : prompt).putString(KEY_IMAGE_REQUEST, key == null ? "" : key).putString(KEY_IMAGE_ID, imageId == null ? "" : imageId).putString(KEY_IMAGE_STATE, state == null ? "" : state).apply();
+    }
+    private void renderPendingAttachments() {
+        if (pendingAttachmentStrip == null) return;
+        pendingAttachmentStrip.removeAllViews();
+        if (pendingChatAttachments == null || pendingChatAttachments.length() == 0) { pendingAttachmentStrip.setVisibility(View.GONE); return; }
+        pendingAttachmentStrip.setVisibility(View.VISIBLE);
+        TextView heading = text("پیوست‌های آمادهٔ ارسال", 10, MUTED, true);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2); hp.bottomMargin = dp(5); pendingAttachmentStrip.addView(heading, hp);
+        for (int i = 0; i < pendingChatAttachments.length(); i++) {
+            final int index = i;
+            JSONObject item = pendingChatAttachments.optJSONObject(i);
+            if (item == null) continue;
+            LinearLayout chip = horizontal(); chip.setGravity(Gravity.CENTER_VERTICAL); chip.setPadding(dp(10), dp(6), dp(8), dp(6)); chip.setBackground(shape(0xFF18254B, 0xFF40558D, 12));
+            TextView filename = text("📎  " + item.optString("filename", "فایل پیوست"), 11, TEXT, false);
+            filename.setSingleLine(true); filename.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            chip.addView(filename, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView remove = text("×", 19, 0xFFFF9A9A, true); remove.setGravity(Gravity.CENTER); remove.setPadding(dp(9), 0, dp(9), 0); remove.setContentDescription("حذف پیوست");
+            chip.addView(remove, new LinearLayout.LayoutParams(dp(34), dp(30)));
+            remove.setOnClickListener(v -> { JSONArray updated = new JSONArray(); for (int k = 0; k < pendingChatAttachments.length(); k++) if (k != index) updated.put(pendingChatAttachments.opt(k)); pendingChatAttachments = updated; persistPendingChatAttachments(); renderPendingAttachments(); });
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.bottomMargin = dp(5); pendingAttachmentStrip.addView(chip, cp);
+        }
+    }
+    private void addHomeProviderSelector(LinearLayout content) {
+        LinearLayout row = horizontal(); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(12), dp(8), dp(12), dp(8)); row.setBackground(shape(PANEL, LINE, 15));
+        LinearLayout labelBox = vertical(); labelBox.addView(text("مدل هوش مصنوعی", 12, TEXT, true)); labelBox.addView(text("ارائه‌دهندهٔ فعال", 9, MUTED, false));
+        row.addView(labelBox, new LinearLayout.LayoutParams(0, -2, 1));
+        String label = "openrouter".equals(selectedProviderId) ? (selectedModelId == null ? "OpenRouter · خودکار" : "OpenRouter · انتخابی") : ("gemini".equals(selectedProviderId) ? "Google Gemini" : "Manus");
+        Button selector = button(label + "  ⌄", false); selector.setTextSize(11); row.addView(selector);
+        selector.setOnClickListener(v -> loadProviders(selector));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(13); content.addView(row, params);
     }
     private int dp(float value) {
         return (int) (value * getResources().getDisplayMetrics().density + .5f);
@@ -265,6 +297,7 @@ public class MainActivity extends Activity {
             return;
         }
         if ("home".equals(page)) {
+            addHomeProviderSelector(content);
             addHero(content);
         } else {
             addSectionTitle(content, pageTitle(page), "صفحه بومی اندروید");
@@ -365,16 +398,16 @@ public class MainActivity extends Activity {
         activeWelcome = welcome;
         activeSuggestions = suggestions;
 
-        LinearLayout composer = horizontal();
-        composer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout composer = vertical();
         composer.setPadding(dp(8), dp(7), dp(8), dp(7));
         composer.setBackground(Ui.gradient(this, 0xFF141B52, 0xFF0D1340, 0xFF5B4BD6, 26));
-        composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        pendingAttachmentStrip = vertical(); pendingAttachmentStrip.setPadding(dp(5), dp(2), dp(5), dp(4)); composer.addView(pendingAttachmentStrip); renderPendingAttachments();
+        LinearLayout composerRow = horizontal(); composerRow.setGravity(Gravity.CENTER_VERTICAL); composerRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR); composer.addView(composerRow, new LinearLayout.LayoutParams(-1, -2));
 
         ImageView attach = Ui.icon(this, R.drawable.ic_attach, 0xFFA9B8FF, 24);
         attach.setPadding(dp(8), dp(8), dp(8), dp(8));
         attach.setBackground(Ui.ripple(Ui.fill(this, 0x00000000, 0, 22)));
-        composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        composerRow.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         EditText input = new EditText(this);
         attachDraftPersistence(input);
@@ -391,11 +424,11 @@ public class MainActivity extends Activity {
         input.setBackgroundColor(Color.TRANSPARENT);
         input.setPadding(dp(10), dp(6), dp(10), dp(6));
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, -2, 1);
-        composer.addView(input, inputParams);
+        composerRow.addView(input, inputParams);
 
         Button send = new Ui.IconSendButton(this, R.drawable.ic_send, 44, 20);
         send.setText("↑");
-        composer.addView(send, new LinearLayout.LayoutParams(-2, dp(44)));
+        composerRow.addView(send, new LinearLayout.LayoutParams(-2, dp(44)));
         activeChatInput = input;
         activeChatSend = send;
         chatComposer = composer;
@@ -1305,13 +1338,16 @@ public class MainActivity extends Activity {
             });
         }
         if (requestCode == PICK_CHAT_FILE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; }
+            final String uploadProvider = selectedProviderId;
+            chatAttachmentUploading = true;
             Uri fileUri = data.getData();
             try { getContentResolver().takePersistableUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
             network.execute(() -> { try {
-                JSONObject uploaded = uploadNativeFile(fileUri, selectedProviderId);
-                JSONObject attachment = new JSONObject().put("file_id", uploaded.optString("file_id")).put("filename", uploaded.optString("filename"));
-                mainHandler.post(() -> { if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; } pendingChatAttachments.put(attachment); persistPendingChatAttachments(); Toast.makeText(this, "فایل با موفقیت بارگذاری شد و به پیام بعدی پیوست می‌شود: " + uploaded.optString("filename"), Toast.LENGTH_LONG).show(); });
-            } catch (Exception e) { mainHandler.post(() -> Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show()); } });
+                JSONObject uploaded = uploadNativeFile(fileUri, uploadProvider);
+                JSONObject attachment = new JSONObject().put("file_id", uploaded.optString("file_id")).put("filename", uploaded.optString("filename")).put("provider_id", uploadProvider);
+                mainHandler.post(() -> { chatAttachmentUploading = false; pendingChatAttachments.put(attachment); persistPendingChatAttachments(); renderPendingAttachments(); Toast.makeText(this, "فایل بارگذاری شد؛ نام آن پیش از ارسال پیام نمایش داده می‌شود.", Toast.LENGTH_LONG).show(); });
+            } catch (Exception e) { mainHandler.post(() -> { chatAttachmentUploading = false; Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show(); }); } });
         }
     }
 
@@ -1619,6 +1655,12 @@ public class MainActivity extends Activity {
     }
 
     private void beginChatMessage(String message, Button sendButton) {
+        for (int i = 0; i < pendingChatAttachments.length(); i++) {
+            JSONObject file = pendingChatAttachments.optJSONObject(i);
+            if (file != null && !selectedProviderId.equals(file.optString("provider_id", selectedProviderId))) {
+                Toast.makeText(this, "ارائه‌دهندهٔ فایل با مدل فعلی یکی نیست؛ فایل را حذف و دوباره پیوست کن.", Toast.LENGTH_LONG).show(); return;
+            }
+        }
         if (activeChat == null) {
             activeChatId = UUID.randomUUID().toString();
             activeChat = new JSONObject();
@@ -1977,6 +2019,10 @@ public class MainActivity extends Activity {
                         rowParams.bottomMargin = dp(7);
                         providerPanel.addView(providerRow, rowParams);
                         providerRow.setOnClickListener(v -> {
+                            if (chatAttachmentUploading || (pendingChatAttachments.length() > 0 && !id.equals(selectedProviderId))) {
+                                Toast.makeText(this, "برای تغییر ارائه‌دهنده، ابتدا فایل پیوست را حذف کن یا بارگذاری آن تمام شود.", Toast.LENGTH_LONG).show();
+                                ((AlertDialog) v.getTag()).dismiss(); return;
+                            }
                             if (activeChat != null && !activeChat.isNull("task_id")
                                 && !activeChat.optString("task_id", "").isEmpty()
                                 && !id.equals(activeChat.optString("provider_id", "manus"))) {
@@ -2275,15 +2321,16 @@ public class MainActivity extends Activity {
         activeSuggestions = tools;
 
         // Composer (pinned above the model row): attach, input, send
-        LinearLayout composer = horizontal();
-        composer.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout composer = vertical();
+        composer.setPadding(dp(10), dp(7), dp(10), dp(8));
         composer.setBackground(Ui.gradient(this, 0xFF141B52, 0xFF0D1340, 0xFF5B4BD6, 28));
-        composer.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        pendingAttachmentStrip = vertical(); pendingAttachmentStrip.setPadding(dp(5), dp(2), dp(5), dp(4)); composer.addView(pendingAttachmentStrip); renderPendingAttachments();
+        LinearLayout composerRow = horizontal(); composerRow.setGravity(Gravity.CENTER_VERTICAL); composerRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR); composer.addView(composerRow, new LinearLayout.LayoutParams(-1, -2));
         ImageView attach = Ui.icon(this, R.drawable.ic_attach, 0xFFA9B8FF, 24);
         attach.setPadding(dp(8), dp(8), dp(8), dp(8));
         attach.setBackground(Ui.ripple(Ui.fill(this, 0x00000000, 0, 22)));
         attach.setContentDescription("پیوست فایل");
-        composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
+        composerRow.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
         EditText quickInput = new EditText(this);
         attachDraftPersistence(quickInput);
         quickInput.setSingleLine(true);
@@ -2297,10 +2344,10 @@ public class MainActivity extends Activity {
         quickInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
         quickInput.setBackgroundColor(Color.TRANSPARENT);
         quickInput.setPadding(dp(9), 0, dp(9), 0);
-        composer.addView(quickInput, new LinearLayout.LayoutParams(0, dp(46), 1));
+        composerRow.addView(quickInput, new LinearLayout.LayoutParams(0, dp(46), 1));
         Button send = new Ui.IconSendButton(this, R.drawable.ic_send, 48, 22);
         send.setText("↑");
-        composer.addView(send, new LinearLayout.LayoutParams(-2, dp(48)));
+        composerRow.addView(send, new LinearLayout.LayoutParams(-2, dp(48)));
         activeChatInput = quickInput;
         activeChatSend = send;
 
@@ -2313,23 +2360,6 @@ public class MainActivity extends Activity {
         settings.setContentDescription("تنظیمات");
         modelRow.addView(settings, new LinearLayout.LayoutParams(dp(46), dp(44)));
         settings.setOnClickListener(v -> showPage("settings"));
-        String homeModelLabel = "openrouter".equals(selectedProviderId)
-            ? (selectedModelId == null ? "OpenRouter · مدل خودکار" : "OpenRouter · مدل انتخابی")
-            : ("gemini".equals(selectedProviderId) ? "Google Gemini" : "Manus");
-        Button model = button(homeModelLabel, false);
-        model.setTextSize(12);
-        model.setSingleLine(true);
-        model.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        android.graphics.drawable.Drawable chevron = getResources().getDrawable(R.drawable.ic_chevron_down).mutate();
-        chevron.setTint(0xFFA9B8FF);
-        chevron.setBounds(0, 0, dp(22), dp(22));
-        model.setCompoundDrawables(null, null, chevron, null);
-        model.setCompoundDrawablePadding(dp(6));
-        model.setPadding(dp(18), 0, dp(18), 0);
-        LinearLayout.LayoutParams modelBtnParams = new LinearLayout.LayoutParams(0, dp(44), 1);
-        modelBtnParams.setMargins(dp(8), 0, dp(8), 0);
-        modelRow.addView(model, modelBtnParams);
-        model.setOnClickListener(v -> loadProviders(model));
         View history = Ui.glassIconButton(this, R.drawable.ic_history, 0xFFA9B8FF, 44, 22, 22);
         history.setContentDescription("تاریخچه");
         modelRow.addView(history, new LinearLayout.LayoutParams(dp(46), dp(44)));
