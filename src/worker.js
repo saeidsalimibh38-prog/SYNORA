@@ -3317,7 +3317,17 @@ async function resolveTelegramBridgeIssue(env, chatId, action, selector) {
   const issues = await githubBridgeRequest(env, "/issues?state=" + state + "&per_page=50&sort=updated&direction=desc");
   const eligible = (Array.isArray(issues) ? issues : []).filter(issue => issue && !issue.pull_request && String(issue.title || "").startsWith("[SYNORA-TELEGRAM]") && (!wantedState || issue.state === wantedState));
   const query = String(selector || "").trim();
-  if (query) return matchTelegramBridgeIssue(eligible, query);
+  if (query) {
+    // Search issue comments too: project names often appear in Manus' completion reply,
+    // not in the original request title/body.
+    const searchable = await Promise.all(eligible.map(async issue => {
+      if (!Number(issue.comments || 0)) return issue;
+      const comments = await githubBridgeRequest(env, "/issues/" + Number(issue.number) + "/comments?per_page=100").catch(() => []);
+      const commentText = (Array.isArray(comments) ? comments : []).map(comment => String(comment.body || "")).join("\n");
+      return { ...issue, body: String(issue.body || "") + "\n" + commentText };
+    }));
+    return matchTelegramBridgeIssue(searchable, query);
+  }
   const remembered = await env.SYNORA_HISTORY.get(TELEGRAM_BRIDGE_LAST_ISSUE_PREFIX + String(chatId));
   if (remembered) {
     const previous = eligible.find(issue => Number(issue.number) === Number(remembered));
