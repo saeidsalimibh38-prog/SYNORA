@@ -434,6 +434,8 @@ public class MainActivity extends Activity {
         chatComposer = composer;
 
         attach.setOnClickListener(v -> {
+            if (chatAttachmentUploading) { Toast.makeText(this, "بارگذاری پیوست قبلی هنوز تمام نشده است.", Toast.LENGTH_SHORT).show(); return; }
+            if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; }
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("*/*");
             pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
@@ -2368,6 +2370,8 @@ public class MainActivity extends Activity {
         chatComposer = composer;
 
         attach.setOnClickListener(v -> {
+            if (chatAttachmentUploading) { Toast.makeText(this, "بارگذاری پیوست قبلی هنوز تمام نشده است.", Toast.LENGTH_SHORT).show(); return; }
+            if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; }
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.setType("*/*");
             pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
