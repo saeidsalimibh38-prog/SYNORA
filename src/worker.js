@@ -292,7 +292,10 @@ async function normalizeHistoryItems(items) {
             (message.media.prompt !== undefined && (typeof message.media.prompt !== "string" || message.media.prompt.length > 2048))) return null;
         media = { type: message.media.type, ...(typeof message.media.id === "string" ? { id: message.media.id } : {}), ...(message.media.type === "video" && typeof message.media.url === "string" && isAllowedManusAttachmentUrl(message.media.url) ? { url: message.media.url, filename: String(message.media.filename || "SYNORA-video.mp4").slice(0, 120) } : {}), ...(typeof message.media.prompt === "string" ? { prompt: message.media.prompt } : {}) };
       }
-      messages.push({ role: message.role, content: message.content, at: Number.isFinite(Number(message.at)) ? Number(message.at) : Date.now(), ...(media ? { media } : {}) });
+      const files = Array.isArray(message.files) && message.role === "assistant"
+        ? message.files.slice(0, 8).filter(file => file && typeof file === "object" && typeof file.id === "string" && /^[a-f0-9]{32}$/.test(file.id) && typeof file.filename === "string" && file.filename.length <= 180 && typeof file.mimeType === "string" && ["text/plain", "text/plain; charset=utf-8", "application/json", "application/zip", "application/vnd.android.package-archive"].includes(file.mimeType) && Number.isSafeInteger(Number(file.size)) && Number(file.size) >= 0 && Number(file.size) <= MAX_FILE_BYTES).map(file => ({ id: file.id, type: ["text", "json", "zip", "apk"].includes(file.type) ? file.type : "text", filename: safeManusFilename(file.filename, "download.bin"), mimeType: file.mimeType, size: Number(file.size), downloadUrl: "/api/files/" + file.id }))
+        : [];
+      messages.push({ role: message.role, content: message.content, at: Number.isFinite(Number(message.at)) ? Number(message.at) : Date.now(), ...(media ? { media } : {}), ...(files.length ? { files } : {}) });
     }
     const pending = item.pendingRequest && typeof item.pendingRequest === "object" &&
       typeof item.pendingRequest.key === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(item.pendingRequest.key) &&
@@ -1229,6 +1232,118 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   diagnostics.mime_type = mimeType;
   diagnostics.bytes = totalBytes;
   return { media: { type: "image", id: imageId }, diagnostics };
+}
+
+
+function classifyManusGenericAttachment(file) {
+  if (!file || typeof file !== "object" || isManusImageAttachment(file) || isManusVideoAttachment(file)) return null;
+  const filename = String(file.filename || "").replace(/\\\\/g, "/").split("/").pop().replace(/[\\x00-\\x1f\\x7f]/g, "").trim().slice(0, 180);
+  const extension = filename.includes(".") ? filename.split(".").pop().toLowerCase() : "";
+  const declared = String(file.content_type || file.mime_type || "").split(";")[0].trim().toLowerCase();
+  if (["zip", "apk"].includes(extension) || ["application/zip", "application/x-zip-compressed", "application/vnd.android.package-archive"].includes(declared)) {
+    const kind = extension === "apk" || declared === "application/vnd.android.package-archive" ? "apk" : "zip";
+    return { kind, filename: filename || (kind === "apk" ? "download.apk" : "download.zip"), mimeType: kind === "apk" ? "application/vnd.android.package-archive" : "application/zip" };
+  }
+  if (extension === "json" || declared === "application/json" || declared === "text/json") return { kind: "json", filename: filename || "report.json", mimeType: "application/json" };
+  if (["log", "txt"].includes(extension) || declared === "text/plain" || declared === "application/x-log") return { kind: "text", filename: filename || "report.txt", mimeType: "text/plain; charset=utf-8" };
+  return null;
+}
+
+function safeManusFilename(value, fallback) {
+  let name = String(value || "").replace(/\\\\/g, "/").split("/").pop() || fallback;
+  name = name.replace(/[\\x00-\\x1f\\x7f]/g, "").replace(/[<>:"|?*]/g, "_").trim().slice(0, 180);
+  if (!name || name === "." || name === "..") return fallback;
+  return name;
+}
+
+function hasZipSignature(bytes) {
+  return bytes instanceof Uint8Array && bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+    ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06) || (bytes[2] === 0x07 && bytes[3] === 0x08));
+}
+
+async function storeManusGenericFileAttachments(env, taskId, finalMessage) {
+  if (!env.SYNORA_HISTORY || !finalMessage || !Array.isArray(finalMessage.attachments)) return [];
+  const candidates = finalMessage.attachments.map(file => ({ file, info: classifyManusGenericAttachment(file) }))
+    .filter(item => item.info && typeof item.file.url === "string" && isAllowedManusAttachmentUrl(item.file.url)).slice(0, 4);
+  const output = [];
+  let totalStored = 0;
+  for (const { file, info } of candidates) {
+    const filename = safeManusFilename(file.filename || info.filename, info.filename);
+    const identity = file.file_uid && file.version_uid ? "manus:" + file.file_uid + ":" + file.version_uid :
+      "manus-file-task:" + taskId + ":" + filename + ":" + normalizeManusAttachmentPath(file.path || "");
+    const identityHash = await sha256Hex(identity);
+    const id = identityHash.slice(0, 32);
+    const cacheKey = "manus:file:v1:" + identityHash;
+    try {
+      const cachedRaw = await env.SYNORA_HISTORY.get(cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        const metaRaw = await env.SYNORA_HISTORY.get("file-meta:v1:" + id);
+        const bytes = await env.SYNORA_HISTORY.get("file:v1:" + id, "arrayBuffer");
+        if (cached && cached.id === id && metaRaw && bytes) {
+          const meta = JSON.parse(metaRaw);
+          output.push({ id, type: meta.type, filename: meta.filename, mimeType: meta.mime_type, size: meta.size, downloadUrl: "/api/files/" + id });
+          continue;
+        }
+      }
+    } catch {}
+    let currentUrl = file.url;
+    let upstream = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (!isAllowedManusAttachmentUrl(currentUrl)) { upstream = null; break; }
+      try { upstream = await fetch(currentUrl, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(20000) }); }
+      catch { upstream = null; break; }
+      if (![301, 302, 303, 307, 308].includes(upstream.status)) break;
+      const location = upstream.headers.get("location");
+      if (!location) { upstream = null; break; }
+      try { currentUrl = new URL(location, currentUrl).toString(); } catch { upstream = null; break; }
+      upstream = null;
+    }
+    if (!upstream || !upstream.ok || !upstream.body) continue;
+    const contentLength = Number(upstream.headers.get("content-length") || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES) continue;
+    const reader = upstream.body.getReader(), chunks = [];
+    let size = 0, failed = false;
+    while (true) {
+      let part;
+      try { part = await reader.read(); } catch { failed = true; break; }
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_FILE_BYTES || totalStored + size > 24 * 1024 * 1024) {
+        failed = true; try { await reader.cancel(); } catch {} break;
+      }
+      chunks.push(part.value);
+    }
+    if (failed || !size) continue;
+    const bytes = new Uint8Array(size); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    if ((info.kind === "zip" || info.kind === "apk") && !hasZipSignature(bytes)) continue;
+    if (info.kind === "text" || info.kind === "json") {
+      if (bytes.includes(0)) continue;
+      try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { continue; }
+    }
+    const checksum = await sha256Hex(bytes);
+    let validation = "signature_or_text_validated";
+    if (info.kind === "json") { try { JSON.parse(new TextDecoder().decode(bytes)); validation = "valid_json"; } catch { validation = "invalid_json_downloadable"; } }
+    const meta = { id, type: info.kind, filename, mime_type: info.mimeType, size, checksum, task_id: taskId,
+      message_id: String(file._source_event_id || "").slice(0, 160), validation, created_at: Date.now() };
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    try {
+      await env.SYNORA_HISTORY.put("file:v1:" + id, buffer, { expirationTtl: 60 * 60 * 24 * 30 });
+      await env.SYNORA_HISTORY.put("file-meta:v1:" + id, JSON.stringify(meta), { expirationTtl: 60 * 60 * 24 * 30 });
+      await env.SYNORA_HISTORY.put(cacheKey, JSON.stringify({ id, checksum }), { expirationTtl: 60 * 60 * 24 * 30 });
+    } catch { continue; }
+    totalStored += size;
+    output.push({ id, type: info.kind, filename, mimeType: info.mimeType, size, downloadUrl: "/api/files/" + id });
+  }
+  return output;
+}
+
+function contentDispositionAttachment(filename) {
+  const original = String(filename || "download.bin");
+  const fallback = original.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "download.bin";
+  const encoded = encodeURIComponent(original).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+  return "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''" + encoded;
 }
 
 const LEGACY_VERIFIED_RELEASES = [
@@ -3106,6 +3221,28 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
   }
 
 
+
+const genericFileReadMatch = url.pathname.match(/^\\/api\\/files\\/([a-f0-9]{32})$/);
+  if (request.method === "GET" && genericFileReadMatch) {
+    if (!env.SYNORA_HISTORY) return json({ ok: false, error: "ذخیره‌سازی فایل در دسترس نیست." }, 503);
+    const id = genericFileReadMatch[1];
+    const [stored, rawMeta] = await Promise.all([
+      env.SYNORA_HISTORY.get("file:v1:" + id, "arrayBuffer"),
+      env.SYNORA_HISTORY.get("file-meta:v1:" + id)
+    ]);
+    if (!stored || !rawMeta) return json({ ok: false, error: "فایل پیدا نشد یا منقضی شده است." }, 404);
+    let meta;
+    try { meta = JSON.parse(rawMeta); } catch { return json({ ok: false, error: "فرادادهٔ فایل معتبر نیست." }, 500); }
+    const mimeTypes = { text: "text/plain; charset=utf-8", json: "application/json", zip: "application/zip", apk: "application/vnd.android.package-archive" };
+    const safeMime = mimeTypes[meta.type];
+    if (!safeMime || meta.id !== id || typeof meta.filename !== "string" || !Number.isSafeInteger(Number(meta.size)) || Number(meta.size) !== stored.byteLength) return json({ ok: false, error: "اعتبار فایل ذخیره‌شده تأیید نشد." }, 415);
+    return new Response(stored, { headers: {
+      "content-type": safeMime, "content-disposition": contentDispositionAttachment(meta.filename),
+      "content-length": String(stored.byteLength), "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox"
+    }});
+  }
+
   if (request.method === "GET" && url.pathname === "/api/images/quota") {
     const quotaNamespace = env.SYNORA_IDEMPOTENCY;
     if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ تصویر در دسترس نیست." }, 503);
@@ -3460,7 +3597,8 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       ? finalMessage.content
       : null;
     let media = null;
-    let imageDiagnostics = { stage: "not_attempted", code: provider.id === "manus" ? "NO_ASSISTANT_IMAGE_MESSAGE" : "NON_MANUS_PROVIDER" };
+    let files = [];
+    let imageDiagnostics = { stage: "not_attempted", code: provider.id === "manus" ? "IMAGE_NOT_ATTEMPTED" : "NON_MANUS_PROVIDER" };
     if (provider.id === "manus" && finalMessage) {
       try {
         const stored = await storeManusImageAttachment(env, taskId, finalMessage);
@@ -3476,13 +3614,16 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
         const videoMedia = storeManusVideoAttachment(finalMessage);
         if (videoMedia) media = videoMedia;
       }
+      try { files = await storeManusGenericFileAttachments(env, taskId, finalMessage); }
+      catch { files = []; }
     }
     const assistantMessages = messages.filter(item => item && item.assistant_message);
     return json({
       ok: true,
       answer,
       ...(media ? { media } : {}),
-      cached: Boolean(answer),
+      ...(files.length ? { files } : {}),
+      cached: Boolean(answer || media || files.length),
       diagnostics: {
         messages_checked: messages.length,
         pages_fetched: pagesFetched,
@@ -3504,6 +3645,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
           };
         }) : []).slice(0, 12),
         media_attached: Boolean(media),
+        file_attachments_stored: files.length,
         image_stage: imageDiagnostics.stage,
         image_code: imageDiagnostics.code,
         image_mime_type: imageDiagnostics.mime_type || null,
