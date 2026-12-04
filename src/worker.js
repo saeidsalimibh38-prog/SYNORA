@@ -1211,7 +1211,9 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   const mimeType = detectManusImage(bytes);
   if (!mimeType) return fail("validate_signature", "UNSUPPORTED_OR_INVALID_IMAGE_SIGNATURE");
-  if (declaredMime.startsWith("image/") && declaredMime !== mimeType) return fail("validate_content", "MIME_SIGNATURE_MISMATCH");
+  // CDN metadata can be inaccurate; trust the validated file signature instead.
+  // HTML/SVG and unknown formats are still rejected by the checks above.
+  diagnostics.declared_mime_type = declaredMime || null;
 
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const ttl = 60 * 60 * 24 * 30;
