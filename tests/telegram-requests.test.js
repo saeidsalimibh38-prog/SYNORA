@@ -24,3 +24,9 @@ test("issue matcher reports ambiguous equal matches", () => {
  const result=matchTelegramBridgeIssue(issues,"روزکار");
  assert.equal(result.issue,null); assert.equal(result.matches.length,2);
 });
+
+test("issue matcher can find project names mentioned only in Manus comments", () => {
+ const issues=[{number:79,title:"[SYNORA-TELEGRAM] یک برنامه مدیریت کارهای روزانه",body:"ساخت برنامه با رابط فارسی",comments_text:"پروژه روزکار ساخته و بررسی شد."}];
+ const result=matchTelegramBridgeIssue(issues,"روزکار");
+ assert.equal(result.issue.number,79);
+});
