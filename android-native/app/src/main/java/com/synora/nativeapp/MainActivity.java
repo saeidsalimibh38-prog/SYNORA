@@ -2352,7 +2352,7 @@ public class MainActivity extends Activity {
         logoBox.addView(heroLogo, new android.widget.FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
         hero.addView(logoBox, new LinearLayout.LayoutParams(dp(210), dp(210)));
 
-        TextView title = text("سلام، رفیق! 👋", 27, TEXT, true);
+        TextView title = text("فضای کاری هوشمند SYNORA", 22, TEXT, true);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.topMargin = dp(10);
