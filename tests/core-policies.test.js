@@ -46,10 +46,11 @@ test("capability registry is metadata-only and keeps Manus as default", () => {
   assert.deepEqual(listProviderCapabilities().map(item => item.id), ["manus", "gemini", "openrouter"]);
 });
 
-test("error policy classifies existing status semantics without adding retry", () => {
+test("error policy preserves the legacy retry status rule", () => {
   assert.equal(isRetryableStatus(429), true);
   assert.equal(isRetryableStatus(502), true);
   assert.equal(isRetryableStatus(400), false);
+  assert.equal(isRetryableStatus(600), true);
   assert.deepEqual(classifyError({ status: 503, monitoringStage: "configuration" }), {
     category: "configuration", status: 503, retryable: true
   });
