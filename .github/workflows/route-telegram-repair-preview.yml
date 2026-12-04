@@ -1,0 +1,35 @@
+name: Route SYNORA Telegram to repair Preview
+
+on:
+  push:
+    branches:
+      - telegram-production-repair-preview
+    paths:
+      - '.github/workflows/route-telegram-repair-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  route-preview:
+    if: contains(github.event.head_commit.message, '[route-preview]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set Telegram webhook to isolated repair Preview
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$TELEGRAM_BOT_TOKEN"
+          test -n "$TELEGRAM_WEBHOOK_SECRET"
+          curl --fail-with-body --silent --show-error \
+            -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg url "https://synora-web-gh-preview.saeidsalimissb76.workers.dev/telegram/webhook" --arg secret "$TELEGRAM_WEBHOOK_SECRET" '{url:$url,secret_token:$secret,allowed_updates:["message"],drop_pending_updates:false}')"
+          INFO="$(curl --fail-with-body --silent --show-error "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          URL="$(printf '%s' "$INFO" | jq -r '.result.url')"
+          ERROR="$(printf '%s' "$INFO" | jq -r '.result.last_error_message // ""')"
+          test "$URL" = "https://synora-web-gh-preview.saeidsalimissb76.workers.dev/telegram/webhook"
+          echo "Telegram webhook verified on isolated repair Preview."
+          echo "Last delivery error: ${ERROR:-none}"
