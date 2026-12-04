@@ -12,7 +12,8 @@
     "dev": "node --watch src/server.js",
     "check": "node --check src/server.js && node --check src/providers/manus.js && node --check src/worker.js",
     "cf:dev": "npx wrangler dev",
-    "cf:deploy": "npx wrangler deploy"
+    "cf:deploy": "npx wrangler deploy",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "fflate": "^0.8.2"

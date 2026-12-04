@@ -102,6 +102,66 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+  /api/tasks/{task_id}/result:
+    get:
+      operationId: getTaskResult
+      summary: Read the latest assistant answer and any validated attachments
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9]{22}$' }
+      responses:
+        "200":
+          description: Assistant text and optional media or generic file attachments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  answer: { type: [string, "null"] }
+                  cached: { type: boolean }
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, type, filename, mimeType, size, downloadUrl]
+                      properties:
+                        id: { type: string, pattern: '^[a-f0-9]{32}$' }
+                        type: { type: string, enum: [text, json, zip, apk] }
+                        filename: { type: string }
+                        mimeType: { type: string }
+                        size: { type: integer, minimum: 0 }
+                        downloadUrl: { type: string }
+                        checksum: { type: string, pattern: '^[a-f0-9]{64}$' }
+                        validation: { type: string, enum: [valid_json, invalid_json_downloadable, signature_or_text_validated] }
+                  diagnostics: { type: object, additionalProperties: true }
+  /api/files/{file_id}:
+    get:
+      operationId: downloadTaskFile
+      summary: Download a validated Manus LOG, TXT, JSON, ZIP, or APK attachment
+      parameters:
+        - name: file_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-f0-9]{32}$' }
+      responses:
+        "200":
+          description: File bytes with a safe MIME type and attachment filename
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/zip:
+              schema: { type: string, format: binary }
+            application/json:
+              schema: { type: string, format: binary }
+            text/plain:
+              schema: { type: string, format: binary }
+            application/vnd.android.package-archive:
+              schema: { type: string, format: binary }
+        "404":
+          description: File not found or expired
 components:
   securitySchemes:
     bearerAuth:

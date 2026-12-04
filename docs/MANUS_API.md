@@ -35,3 +35,10 @@ The first adapter should support task creation, status/result retrieval, and fol
 - https://open.manus.ai/docs/v2/task.create
 - https://open.manus.ai/docs/v2/task-lifecycle
 - https://open.manus.ai/docs/v2/task.sendMessage
+
+
+## Assistant message attachments and file downloads
+
+Manus task events may include assistant text and attachment metadata in the same turn. SYNORA keeps the text result independent from image extraction. Image and video attachments continue through their existing handlers; supported non-image files with LOG/TXT, JSON, ZIP, or APK names are downloaded from HTTPS Manus CDN hosts and stored in a separate Worker KV keyspace. The public client receives only an opaque file ID and safe metadata, then downloads through the authenticated `/api/files/{file_id}` route.
+
+ZIP central-directory metadata is checked without extracting entries. APK files must contain an `AndroidManifest.xml` entry. No archive or APK is extracted, installed, or executed by the Worker. Unsupported generic file types are ignored rather than passed through as arbitrary inline content.
