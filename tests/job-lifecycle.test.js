@@ -144,7 +144,7 @@ test("Durable Object schedules alarms and automatically recovers stale running j
   }
   const storage = new AlarmStorage();
   const store = new IdempotencyStore({ storage });
-  const accepted = createLifecycleRecord({ jobId: "alarm-job-0001", now: Date.now() - 300000 });
+  const accepted = createLifecycleRecord({ jobId: "alarm-job-0001", now: Date.now() - 360000 });
   const created = await store.fetch(new Request("https://do.internal/job-create", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ action: "job_create", key: "job-store", record: accepted })
@@ -167,6 +167,9 @@ test("Durable Object schedules alarms and automatically recovers stale running j
   const interruptedBeforeDispatch = await readPersistedJob(storage, "alarm-job-0001");
   assert.equal(interruptedBeforeDispatch.state, "failed");
   assert.equal(interruptedBeforeDispatch.error_code, "JOB_INTERRUPTED_BEFORE_DISPATCH");
+  const lateTask = await transitionPersistedJob(storage, "alarm-job-0002", "waiting", { taskId: "task-late-001" });
+  assert.equal(lateTask.task_id, "task-late-001");
+  assert.equal(lateTask.recovery_status, "tracked");
 });
 
 test("Durable Object keeps an alarm scheduled while a running job is still fresh", async () => {
