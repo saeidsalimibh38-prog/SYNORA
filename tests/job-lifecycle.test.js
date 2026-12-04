@@ -5,7 +5,8 @@ import {
   canTransitionJob,
   createLifecycleRecord,
   isTerminalJobState,
-  transitionJob
+  transitionJob,
+  recoverStaleJobs
 } from "../src/core/job-lifecycle.js";
 
 test("creates a deterministic accepted job record without persistence", () => {
@@ -71,6 +72,9 @@ test("rejects backwards time, backwards progress and invalid failure metadata", 
 class MemoryStorage {
   constructor() { this.values = new Map(); }
   async get(key) { return this.values.get(key) ?? null; }
+  async list({ prefix = "", limit = 1000 } = {}) {
+    return new Map([...this.values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit));
+  }
   async transaction(callback) {
     const txn = {
       get: async key => this.values.get(key) ?? null,
@@ -101,4 +105,27 @@ test("persists lifecycle transitions transactionally and rejects invalid transit
   assert.equal((await readPersistedJob(storage, "persist-002")).progress, 10);
   await assert.rejects(() => transitionPersistedJob(storage, "persist-002", "accepted", { now: 120 }), /Invalid job state transition/);
   assert.equal(await transitionPersistedJob(storage, "missing", "running", { now: 120 }), null);
+});
+
+
+test("recovers stale running jobs into waiting without replaying provider execution", async () => {
+  const storage = new MemoryStorage();
+  const tracked = createLifecycleRecord({ jobId: "recover-001", now: 100 });
+  const unknown = createLifecycleRecord({ jobId: "recover-002", now: 100 });
+  await createPersistedJob(storage, tracked);
+  await createPersistedJob(storage, unknown);
+  await transitionPersistedJob(storage, "recover-001", "running", { now: 110 });
+  await transitionPersistedJob(storage, "recover-001", "waiting", { now: 120, taskId: "task-abc-123" });
+  await transitionPersistedJob(storage, "recover-001", "running", { now: 130 });
+  await transitionPersistedJob(storage, "recover-002", "running", { now: 110 });
+  const result = await recoverStaleJobs(storage, { now: 200000, staleAfterMs: 60000 });
+  assert.equal(result.recovered_count, 2);
+  const byId = Object.fromEntries(result.recovered.map(job => [job.job_id, job]));
+  assert.equal(byId["recover-001"].state, "waiting");
+  assert.equal(byId["recover-001"].task_id, "task-abc-123");
+  assert.equal(byId["recover-001"].recovery_status, "tracked");
+  assert.equal(byId["recover-002"].state, "waiting");
+  assert.equal(byId["recover-002"].recovery_status, "outcome_unknown");
+  assert.equal((await readPersistedJob(storage, "recover-002")).state, "waiting");
+  assert.throws(() => recoverStaleJobs(storage, { now: 200000, staleAfterMs: 1000 }), /recovery time/);
 });
