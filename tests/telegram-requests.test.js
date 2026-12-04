@@ -64,3 +64,9 @@ test("ordinary short text questions keep automatic Gemini routing", () => {
  const result=classifyTelegramRequest("سلام، حالت چطوره؟");
  assert.equal(result.provider_id,"gemini");
 });
+
+test("ordinary Telegram video-generation requests route directly to Manus", () => {
+ const result=classifyTelegramRequest("یک ویدیوی واقع‌گرایانه از حرکت آرام ابرها روی کوهستان بساز");
+ assert.equal(result.provider_id,"manus");
+ assert.match(result.reason,/کار اجرایی/);
+});
