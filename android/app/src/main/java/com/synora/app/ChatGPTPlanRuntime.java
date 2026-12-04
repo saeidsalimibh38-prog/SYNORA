@@ -347,11 +347,39 @@ public final class ChatGPTPlanRuntime {
         try (OutputStream out = connection.getOutputStream()) {
             out.write(form.toString().getBytes(StandardCharsets.UTF_8));
         }
+        connection.setRequestProperty("Accept", "application/json");
         int status = connection.getResponseCode();
+        String requestId = connection.getHeaderField("openai-request-id");
+        if (requestId == null || requestId.isEmpty()) requestId = connection.getHeaderField("x-request-id");
         InputStream input = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
         String response = readAll(input);
         connection.disconnect();
-        if (status < 200 || status >= 300) throw new Exception("تبادل مجوز ChatGPT ناموفق بود (HTTP " + status + ").");
+        if (status < 200 || status >= 300) {
+            String errorCode = "unknown_error";
+            String errorDescription = "";
+            try {
+                JSONObject errorJson = new JSONObject(response);
+                errorCode = errorJson.optString("error", errorCode);
+                errorDescription = errorJson.optString("error_description", "");
+                if (errorDescription.isEmpty()) errorDescription = errorJson.optString("message", "");
+            } catch (Exception ignored) {
+                // Never expose an unstructured response body; it may contain sensitive data.
+            }
+            errorCode = errorCode.replaceAll("[^A-Za-z0-9_.-]", "");
+            if (errorCode.isEmpty()) errorCode = "unknown_error";
+            if (errorCode.length() > 80) errorCode = errorCode.substring(0, 80);
+            errorDescription = errorDescription.replaceAll("[\\r\\n\\t]", " ")
+                    .replaceAll("(?i)(access_token|refresh_token|id_token|code_verifier|authorization_code)\\s*[:=]\\s*[^ ,;]+", "$1=[redacted]")
+                    .trim();
+            if (errorDescription.length() > 240) errorDescription = errorDescription.substring(0, 240);
+            String safeRequestId = requestId == null ? "" : requestId.replaceAll("[^A-Za-z0-9_.-]", "");
+            if (safeRequestId.length() > 80) safeRequestId = safeRequestId.substring(0, 80);
+            StringBuilder message = new StringBuilder("تبادل مجوز ChatGPT ناموفق بود (HTTP ")
+                    .append(status).append("؛ ").append(errorCode).append(").");
+            if (!errorDescription.isEmpty()) message.append(" توضیح: ").append(errorDescription);
+            if (!safeRequestId.isEmpty()) message.append(" شناسه پیگیری OpenAI: ").append(safeRequestId);
+            throw new Exception(message.toString());
+        }
         return new JSONObject(response);
     }
 
