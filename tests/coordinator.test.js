@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createExecutionPlan,
+  createCoordinatedJob,
+  advanceCoordinatedJob,
   describeCoordinatorDecision
 } from "../src/core/coordinator.js";
 
@@ -53,4 +55,22 @@ test("rejects empty or oversized input and reports unknown operations", () => {
   const unsupported = createExecutionPlan({ operation: "database.drop", text: "do it" });
   assert.equal(unsupported.decision, "unsupported_operation");
   assert.equal(unsupported.execution, "not_started");
+});
+
+test("creates a lifecycle job only from a ready plan and advances it immutably", () => {
+  const plan = createExecutionPlan({ text: "یک اپ بساز", providerId: "manus" });
+  const job = createCoordinatedJob(plan, { jobId: "synora-job-001", now: 100 });
+  assert.equal(job.lifecycle.job_id, "synora-job-001");
+  assert.equal(job.lifecycle.provider_id, "manus");
+  assert.equal(job.lifecycle.state, "accepted");
+  assert.equal(job.lifecycle.created_at, 100);
+  const running = advanceCoordinatedJob(job, "running", { now: 110, progress: 20 });
+  assert.equal(running.lifecycle.state, "running");
+  assert.equal(running.lifecycle.progress, 20);
+  assert.equal(job.lifecycle.state, "accepted");
+  const done = advanceCoordinatedJob(running, "succeeded", { now: 120 });
+  assert.equal(done.lifecycle.state, "succeeded");
+  assert.equal(done.lifecycle.progress, 100);
+  assert.throws(() => createCoordinatedJob({ decision: "unsupported_capability" }, { jobId: "bad" }), /ready/);
+  assert.throws(() => advanceCoordinatedJob(done, "running", { now: 130 }), /Invalid job state transition/);
 });
