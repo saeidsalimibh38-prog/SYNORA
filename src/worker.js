@@ -2791,8 +2791,118 @@ document.addEventListener('keydown',function(event){\n  if(event.target!==$('pro
 </body></html>`);
 
 
-async function handle(request, env) {
+
+
+const TELEGRAM_ALLOWED_CHAT_KEY = "telegram:allowed-chat:v1";
+function telegramEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || !a || a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+async function telegramSend(env, chatId, text) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram bot is not configured.");
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 4000), disable_web_page_preview: true }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok !== true) throw new Error("Telegram sendMessage failed.");
+  return data;
+}
+async function processTelegramMessage(env, chatId, messageText, updateId) {
+  const updateKey = "telegram:update:v1:" + String(updateId);
+  try {
+    if (await env.SYNORA_HISTORY.get(updateKey)) return;
+    await env.SYNORA_HISTORY.put(updateKey, "processing", { expirationTtl: 86400 });
+    const text = messageText.replace(/^\/ask(?:@\w+)?\s*/i, "").trim();
+    if (!text) {
+      await telegramSend(env, chatId, "پیامت خالی است. درخواستت را بعد از /ask بنویس.");
+      return;
+    }
+    const providerId = /^\/(gemini|openrouter)(?:@\w+)?\s+/i.test(text) ? text.match(/^\/(gemini|openrouter)/i)[1].toLowerCase() : "manus";
+    const prompt = providerId === "manus" ? text : text.replace(/^\/(?:gemini|openrouter)(?:@\w+)?\s*/i, "").trim();
+    const provider = resolveProvider(env, providerId);
+    const created = await provider.createTask(env, {
+      message: { content: prompt },
+      attachments: [],
+      title: "SYNORA Telegram",
+      share_visibility: "private"
+    });
+    if (!created || !created.task_id) throw new Error("AI task could not be created.");
+    await telegramSend(env, chatId, "درخواست دریافت شد؛ SYNORA در حال پردازش است.\nارائه‌دهنده: " + providerId);
+    let answer = null;
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1800));
+      const page = await provider.listMessages(env, new URLSearchParams({ task_id: created.task_id, order: "desc", limit: "100" }));
+      const finalMessage = findFinalAssistantMessage(Array.isArray(page.messages) ? page.messages : []);
+      if (finalMessage && typeof finalMessage.content === "string" && finalMessage.content.trim()) {
+        answer = finalMessage.content.trim();
+        break;
+      }
+    }
+    if (answer) {
+      await telegramSend(env, chatId, "SYNORA | پاسخ نهایی\n\n" + answer);
+      await env.SYNORA_HISTORY.put(updateKey, "completed", { expirationTtl: 86400 });
+    } else {
+      await telegramSend(env, chatId, "درخواست به " + providerId + " ارسال شد، اما پاسخ در بازهٔ انتظار تلگرام کامل نشد. شناسهٔ کار: " + created.task_id + "\nاز داخل SYNORA می‌توانی ادامهٔ کار را پیگیری کنی.");
+      await env.SYNORA_HISTORY.put(updateKey, "submitted:" + created.task_id, { expirationTtl: 86400 });
+    }
+  } catch (error) {
+    try { await telegramSend(env, chatId, "پردازش درخواست ناموفق بود: " + sanitizeDiagnosticText(error?.message || "خطای نامشخص", 250)); } catch {}
+    try { await env.SYNORA_HISTORY.put(updateKey, "failed", { expirationTtl: 86400 }); } catch {}
+  }
+}
+async function handleTelegramWebhook(request, env, ctx) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_PAIRING_CODE || !env.SYNORA_HISTORY) {
+    return json({ ok: false, error: "Telegram integration is not fully configured." }, 503);
+  }
+  if (!telegramEqual(request.headers.get("x-telegram-bot-api-secret-token") || "", env.TELEGRAM_WEBHOOK_SECRET)) {
+    return json({ ok: false, error: "Unauthorized." }, 401);
+  }
+  let update;
+  try { update = await request.json(); } catch { return json({ ok: false, error: "Invalid update." }, 400); }
+  const message = update && (update.message || update.edited_message);
+  const chat = message && message.chat;
+  const chatId = chat && chat.id;
+  const chatType = chat && chat.type;
+  const messageText = typeof message?.text === "string" ? message.text.trim() : "";
+  if (!Number.isSafeInteger(Number(update?.update_id)) || !chatId || !["group", "supergroup"].includes(chatType) || !messageText || message?.from?.is_bot) {
+    return json({ ok: true, ignored: true });
+  }
+  if (/^\/pair(?:@\w+)?\s+/i.test(messageText)) {
+    const supplied = messageText.replace(/^\/pair(?:@\w+)?\s*/i, "").trim();
+    if (!telegramEqual(supplied, env.TELEGRAM_PAIRING_CODE)) return json({ ok: true, ignored: true });
+    await env.SYNORA_HISTORY.put(TELEGRAM_ALLOWED_CHAT_KEY, String(chatId));
+    await telegramSend(env, chatId, "اتصال گروه با SYNORA برقرار شد.\nبرای ارسال درخواست بنویس /ask و متن درخواست را بعدش وارد کن.");
+    return json({ ok: true, paired: true });
+  }
+  const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
+  if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
+  if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — ارسال به Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter رایگان");
+    return json({ ok: true });
+  }
+  if (/^\/status(?:@\w+)?$/i.test(messageText)) {
+    await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus.");
+    return json({ ok: true });
+  }
+  if (/^\/clear(?:@\w+)?$/i.test(messageText)) {
+    await telegramSend(env, chatId, "این نسخه وضعیت مستقل گفت‌وگوی تلگرام ذخیره نمی‌کند؛ تاریخچهٔ اصلی SYNORA دست‌نخورده است.");
+    return json({ ok: true });
+  }
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(processTelegramMessage(env, chatId, messageText, update.update_id));
+  else await processTelegramMessage(env, chatId, messageText, update.update_id);
+  return json({ ok: true, accepted: true });
+}
+
+async function handle(request, env, ctx) {
   const url = new URL(request.url);
+
+  if (request.method === "POST" && url.pathname === "/telegram/webhook") return handleTelegramWebhook(request, env, ctx);
 
   if (request.method === "GET" && url.pathname === "/") {
     const nonceBytes = new Uint8Array(16);
@@ -3780,7 +3890,7 @@ export default {
     let response;
     let caughtError = null;
     try {
-      response = await handle(request, env);
+      response = await handle(request, env, ctx);
     } catch (error) {
       caughtError = error;
       const status = Number.isInteger(error.status) ? error.status : 502;
