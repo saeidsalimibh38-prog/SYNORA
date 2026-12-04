@@ -1237,10 +1237,11 @@ async function storeManusImageAttachment(env, taskId, finalMessage) {
 
 
 export function classifyManusGenericAttachment(file) {
-  if (!file || typeof file !== "object" || isManusImageAttachment(file) || isManusVideoAttachment(file)) return null;
+  const rawType = String(file && file.type || "").toLowerCase();
+  if (!file || typeof file !== "object" || rawType.startsWith("image/") || rawType.startsWith("video/") || isManusImageAttachment(file) || isManusVideoAttachment(file)) return null;
   const filename = Array.from(String(file.filename || "").split(String.fromCharCode(92)).join("/").split("/").pop() || "").filter(char => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; }).join("").trim().slice(0, 180);
   const extension = filename.includes(".") ? filename.split(".").pop().toLowerCase() : "";
-  const declared = String(file.content_type || file.mime_type || "").split(";")[0].trim().toLowerCase();
+  const declared = String(file.content_type || file.mime_type || (rawType.includes("/") ? rawType : "")).split(";")[0].trim().toLowerCase();
   if (["zip", "apk"].includes(extension) || ["application/zip", "application/x-zip-compressed", "application/vnd.android.package-archive"].includes(declared)) {
     const kind = extension === "apk" || declared === "application/vnd.android.package-archive" ? "apk" : "zip";
     return { kind, filename: filename || (kind === "apk" ? "download.apk" : "download.zip"), mimeType: kind === "apk" ? "application/vnd.android.package-archive" : "application/zip" };
