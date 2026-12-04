@@ -3021,8 +3021,18 @@ async function processTelegramMessage(env, chatId, messageText, updateId) {
     }
     const commandMatch = text.match(/^\/(gemini|openrouter|openai|chatgpt)(?:@\w+)?\s+/i);
     const commandName = commandMatch ? commandMatch[1].toLowerCase() : null;
-    const providerId = commandName === "chatgpt" ? "openai" : (commandName || "manus");
-    const prompt = providerId === "manus" ? text : text.replace(/^\/(?:gemini|openrouter|openai|chatgpt)(?:@\w+)?\s*/i, "").trim();
+    // Natural-language provider routing: recognize an explicit provider name at the start
+    // of a message while preserving all existing slash commands and the Manus default.
+    const naturalProviderMatch = commandName ? null : text.match(/^(جمینی|جیمینی|گوگل جمینی|gemini|اوپن\s*روتر|اوپن‌روتر|openrouter|مانوس|manus)\s*[,،:：\-]?\s*/i);
+    const naturalProviderName = naturalProviderMatch ? naturalProviderMatch[1].toLowerCase().replace(/\s+/g, "") : null;
+    const naturalProviderId = naturalProviderName
+      ? (["جمینی", "جیمینی", "گوگلجمینی", "gemini"].includes(naturalProviderName) ? "gemini"
+        : (["اوپنروتر", "openrouter"].includes(naturalProviderName) ? "openrouter" : "manus"))
+      : null;
+    const providerId = commandName === "chatgpt" ? "openai" : (commandName || naturalProviderId || "manus");
+    const prompt = commandMatch
+      ? text.replace(/^\/(?:gemini|openrouter|openai|chatgpt)(?:@\w+)?\s*/i, "").trim()
+      : (naturalProviderMatch ? text.slice(naturalProviderMatch[0].length).trim() : text);
     const provider = resolveProvider(env, providerId);
     const created = await provider.createTask(env, {
       message: { content: prompt },
@@ -3083,7 +3093,7 @@ async function handleTelegramWebhook(request, env, ctx) {
   const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
   if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — ارسال به Manus (پیش‌فرض)\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — ارسال به Manus (پیش‌فرض)\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
     return json({ ok: true });
   }
   const trackMatch = messageText.match(/^\/(track|check)(?:@\w+)?\s+([A-Za-z0-9]{22})$/i);
