@@ -3231,8 +3231,7 @@ async function handleTelegramWebhook(request, env, ctx) {
   const allowedChat = await env.SYNORA_HISTORY.get(TELEGRAM_ALLOWED_CHAT_KEY);
   if (!allowedChat || String(chatId) !== allowedChat) return json({ ok: true, ignored: true });
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(messageText)) {
-    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus
-/bridge متن درخواست — ارسال به پل ChatGPT ↔ Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
+    await telegramSend(env, chatId, "SYNORA AI Group\n/ask متن درخواست — انتخاب خودکار بین Gemini و Manus\n/bridge متن درخواست — ارسال به پل ChatGPT ↔ Manus\n/gemini متن درخواست — ارسال به Gemini\n/openrouter متن درخواست — ارسال به OpenRouter\nهمچنین می‌توانی نام مدل را اول پیام معمولی بنویسی؛ مثلاً «جمینی، ...» یا «اوپن‌روتر، ...»\n/check شناسه — بررسی فوری و دریافت نتیجه/فایل\n/track شناسه — ثبت کار قبلی برای پیگیری خودکار\n/openai و /chatgpt — فعلاً غیرفعال تا تأیید تنظیمات هزینه\n/status — وضعیت اتصال\n/clear — توضیح وضعیت تاریخچه");
     return json({ ok: true });
   }
   const bridgeMatch = messageText.match(/^\/(?:bridge|collab)(?:@\w+)?\s+([\s\S]+)$/i);
