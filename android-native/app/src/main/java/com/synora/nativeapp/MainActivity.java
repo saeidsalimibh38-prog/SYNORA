@@ -32,6 +32,8 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import android.text.InputType;
+import android.text.TextWatcher;
+import android.text.Editable;
 import android.widget.PopupMenu;
 import android.widget.LinearLayout;
 import android.widget.ImageView;
@@ -84,11 +86,22 @@ public class MainActivity extends Activity {
     private JSONObject selectedVideoImage;
     private byte[] pendingSaveImage;
     private String pendingSaveFilename = "SYNORA-image.jpg";
+    private static final String PREFS = "synora_native";
+    private static final String KEY_ACTIVE_CHAT = "active_chat_id";
+    private static final String KEY_CHAT_DRAFT = "chat_draft";
+    private static final String KEY_PENDING_ATTACHMENTS = "pending_chat_attachments";
+    private static final String KEY_IMAGE_PROMPT = "image_job_prompt";
+    private static final String KEY_IMAGE_ID = "image_job_id";
+    private static final String KEY_IMAGE_REQUEST = "image_job_request_key";
+    private static final String KEY_IMAGE_STATE = "image_job_state";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        selectedProviderId = getSharedPreferences("synora_native", MODE_PRIVATE).getString("provider_id", "manus");
-        selectedModelId = getSharedPreferences("synora_native", MODE_PRIVATE).getString("model_id", null);
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        selectedProviderId = prefs.getString("provider_id", "manus");
+        selectedModelId = prefs.getString("model_id", null);
+        activeChatId = prefs.getString(KEY_ACTIVE_CHAT, null);
+        try { pendingChatAttachments = new JSONArray(prefs.getString(KEY_PENDING_ATTACHMENTS, "[]")); } catch (Exception ignored) { pendingChatAttachments = new JSONArray(); }
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -96,6 +109,18 @@ public class MainActivity extends Activity {
         showPage("home");
     }
 
+    private void attachDraftPersistence(EditText input) {
+        input.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CHAT_DRAFT, ""));
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) { getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_CHAT_DRAFT, value == null ? "" : value.toString()).apply(); }
+            @Override public void afterTextChanged(Editable value) { }
+        });
+    }
+    private void persistPendingChatAttachments() { getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_PENDING_ATTACHMENTS, pendingChatAttachments.toString()).apply(); }
+    private void saveImageJob(String prompt, String key, String imageId, String state) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_IMAGE_PROMPT, prompt == null ? "" : prompt).putString(KEY_IMAGE_REQUEST, key == null ? "" : key).putString(KEY_IMAGE_ID, imageId == null ? "" : imageId).putString(KEY_IMAGE_STATE, state == null ? "" : state).apply();
+    }
     private int dp(float value) {
         return (int) (value * getResources().getDisplayMetrics().density + .5f);
     }
@@ -352,6 +377,7 @@ public class MainActivity extends Activity {
         composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         EditText input = new EditText(this);
+        attachDraftPersistence(input);
         input.setTextColor(TEXT);
         input.setHintTextColor(MUTED);
         input.setHint("پیامت را بنویس...");
@@ -397,6 +423,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "اول پیامت را بنویس.", Toast.LENGTH_SHORT).show();
                 } else {
                     input.setText("");
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_CHAT_DRAFT).apply();
                     beginChatMessage(message, send);
                 }
             }
@@ -434,6 +461,8 @@ public class MainActivity extends Activity {
         prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         prompt.setPadding(dp(14), dp(13), dp(14), dp(13));
         prompt.setBackground(shape(PANEL, LINE, 15));
+        String savedImagePrompt = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_IMAGE_PROMPT, "");
+        if (!savedImagePrompt.isEmpty()) prompt.setText(savedImagePrompt);
         content.addView(prompt, new LinearLayout.LayoutParams(-1, -2));
 
         Button generate = button("ساخت تصویر", true);
@@ -478,6 +507,19 @@ public class MainActivity extends Activity {
             loadImageQuota(quota);
         });
         generate.setOnClickListener(v -> generateImage(prompt, generate, status, preview, save, latestImage, quota));
+        android.content.SharedPreferences imagePrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String savedImageId = imagePrefs.getString(KEY_IMAGE_ID, "");
+        String savedImageState = imagePrefs.getString(KEY_IMAGE_STATE, "");
+        if (savedImageId.matches("[a-f0-9]{32}")) loadSavedImage(savedImageId, savedImagePrompt, status, preview, save, latestImage);
+        else if ("working".equals(savedImageState) && !savedImagePrompt.isEmpty()) { status.setText("درخواست قبلی پیدا شد؛ در حال بازیابی نتیجه…"); generate.post(() -> generateImage(prompt, generate, status, preview, save, latestImage, quota)); }
+    }
+
+    private void loadSavedImage(String imageId, String prompt, TextView status, ImageView preview, Button save, byte[][] latestImage) {
+        status.setText("در حال بازیابی تصویر قبلی…");
+        final String token;
+        try { token = SecureTokenStore.read(this); } catch (Exception e) { status.setText("خواندن توکن برای بازیابی تصویر ناموفق بود."); return; }
+        if (token == null || token.isEmpty()) { status.setText("برای بازیابی تصویر به SYNORA متصل شو."); return; }
+        network.execute(() -> { try { byte[] bytes = requestBytes("/api/images/" + imageId, token); Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length); mainHandler.post(() -> { latestImage[0] = bytes; if (bitmap != null) { preview.setImageBitmap(bitmap); preview.setVisibility(View.VISIBLE); save.setVisibility(View.VISIBLE); status.setText("تصویر قبلی بازیابی شد."); } else status.setText("فایل تصویر دریافت شد اما نمایش آن ممکن نیست."); }); } catch (Exception e) { mainHandler.post(() -> status.setText("بازیابی تصویر ناموفق بود؛ می‌توانی درخواست را دوباره پیگیری کنی.")); } });
     }
 
     private void loadImageQuota(TextView target) {
@@ -516,6 +558,12 @@ public class MainActivity extends Activity {
             showTokenDialog(() -> generateImage(prompt, generate, status, preview, save, latestImage, quota));
             return;
         }
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String oldPrompt = prefs.getString(KEY_IMAGE_PROMPT, "");
+        String oldKey = prefs.getString(KEY_IMAGE_REQUEST, "");
+        String oldState = prefs.getString(KEY_IMAGE_STATE, "");
+        String idempotencyKey = description.equals(oldPrompt) && "working".equals(oldState) && !oldKey.isEmpty() ? oldKey : UUID.randomUUID().toString();
+        saveImageJob(description, idempotencyKey, "", "working");
         generate.setEnabled(false);
         generate.setText("در حال ساخت تصویر…");
         status.setText("درخواست به SYNORA ارسال شد؛ ممکن است کمی زمان ببرد.");
@@ -525,13 +573,14 @@ public class MainActivity extends Activity {
             try {
                 JSONObject body = new JSONObject();
                 body.put("prompt", description);
-                body.put("idempotency_key", UUID.randomUUID().toString());
+                body.put("idempotency_key", idempotencyKey);
                 JSONObject response = requestJson("/api/images/generate", "POST", token, body);
                 JSONObject image = response.optJSONObject("image");
                 String imageId = image == null ? "" : image.optString("id", "");
                 if (!response.optBoolean("ok") || !imageId.matches("[a-f0-9]{32}")) {
                     throw new Exception(response.optString("error", "شناسه تصویر از سرور دریافت نشد."));
                 }
+                saveImageJob(description, idempotencyKey, imageId, "ready");
                 byte[] bytes = requestBytes("/api/images/" + imageId, token);
                 if (bytes.length < 100) throw new Exception("فایل تصویر دریافتی معتبر نیست.");
                 mainHandler.post(() -> {
@@ -1238,55 +1287,12 @@ public class MainActivity extends Activity {
         }
         if (requestCode == PICK_CHAT_FILE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri fileUri = data.getData();
-            network.execute(() -> {
-                try {
-                    String filename = "attachment";
-                    try (Cursor cursor = getContentResolver().query(fileUri, null, null, null, null)) {
-                        if (cursor != null && cursor.moveToFirst()) {
-                            int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                            if (index >= 0) filename = cursor.getString(index);
-                        }
-                    } catch (Exception ignored) { }
-                    final String uploadName = filename;
-                    byte[] fileBytes;
-                    try (java.io.InputStream in = getContentResolver().openInputStream(fileUri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                        if (in == null) throw new Exception("فایل قابل‌خواندن نیست.");
-                        byte[] buffer = new byte[8192]; int count;
-                        while ((count = in.read(buffer)) != -1) {
-                            out.write(buffer, 0, count);
-                            if (out.size() > 20 * 1024 * 1024) throw new Exception("حجم فایل نباید بیشتر از ۲۰ مگابایت باشد.");
-                        }
-                        fileBytes = out.toByteArray();
-                    }
-                    String token = SecureTokenStore.read(this);
-                    if (token == null || token.isEmpty()) throw new Exception("ابتدا توکن SYNORA را در تنظیمات ذخیره کن.");
-                    HttpURLConnection connection = (HttpURLConnection) new URL(API_BASE + "/api/files/upload").openConnection();
-                    connection.setRequestMethod("POST"); connection.setDoOutput(true);
-                    connection.setConnectTimeout(20000); connection.setReadTimeout(90000);
-                    connection.setRequestProperty("Authorization", "Bearer " + token);
-                    connection.setRequestProperty("Content-Type", "application/octet-stream");
-                    connection.setRequestProperty("x-synora-provider", selectedProviderId);
-                    connection.setRequestProperty("x-synora-filename", Uri.encode(uploadName));
-                    try (OutputStream output = connection.getOutputStream()) { output.write(fileBytes); }
-                    int status = connection.getResponseCode();
-                    java.io.InputStream responseStream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-                    ByteArrayOutputStream responseBytes = new ByteArrayOutputStream();
-                    if (responseStream != null) { byte[] buffer = new byte[2048]; int count; while ((count = responseStream.read(buffer)) != -1) responseBytes.write(buffer, 0, count); responseStream.close(); }
-                    connection.disconnect();
-                    JSONObject response = new JSONObject(new String(responseBytes.toByteArray(), StandardCharsets.UTF_8));
-                    if (status < 200 || status >= 300) throw new Exception(response.optString("error", "بارگذاری فایل ناموفق بود."));
-                    JSONObject file = response.optJSONObject("file");
-                    if (file == null || file.optString("file_id").isEmpty()) throw new Exception("شناسه فایل از SYNORA دریافت نشد.");
-                    JSONObject attachment = new JSONObject().put("file_id", file.optString("file_id")).put("filename", file.optString("filename", uploadName));
-                    mainHandler.post(() -> {
-                        if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; }
-                        pendingChatAttachments.put(attachment);
-                        Toast.makeText(this, "فایل بارگذاری شد و به پیام بعدی پیوست می‌شود: " + uploadName, Toast.LENGTH_LONG).show();
-                    });
-                } catch (Exception e) {
-                    mainHandler.post(() -> Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show());
-                }
-            });
+            try { getContentResolver().takePersistableUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+            network.execute(() -> { try {
+                JSONObject uploaded = uploadNativeFile(fileUri, selectedProviderId);
+                JSONObject attachment = new JSONObject().put("file_id", uploaded.optString("file_id")).put("filename", uploaded.optString("filename"));
+                mainHandler.post(() -> { if (pendingChatAttachments.length() >= 4) { Toast.makeText(this, "حداکثر ۴ فایل می‌توان پیوست کرد.", Toast.LENGTH_LONG).show(); return; } pendingChatAttachments.put(attachment); persistPendingChatAttachments(); Toast.makeText(this, "فایل با موفقیت بارگذاری شد و به پیام بعدی پیوست می‌شود: " + uploaded.optString("filename"), Toast.LENGTH_LONG).show(); });
+            } catch (Exception e) { mainHandler.post(() -> Toast.makeText(this, "بارگذاری فایل ناموفق بود: " + e.getMessage(), Toast.LENGTH_LONG).show()); } });
         }
     }
 
@@ -1374,6 +1380,7 @@ public class MainActivity extends Activity {
     private void startNewChat() {
         activeChat = null;
         activeChatId = null;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_ACTIVE_CHAT).apply();
         pendingMessage = null;
         pendingIdempotencyKey = null;
         pendingTaskId = null;
@@ -1385,6 +1392,7 @@ public class MainActivity extends Activity {
         JSONObject found = findChat(historyChats, id);
         if (found == null) return;
         activeChatId = id;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ACTIVE_CHAT, id).apply();
         activeChat = found;
         selectedProviderId = activeChat.optString("provider_id", "manus");
         selectedModelId = activeChat.isNull("model_id") ? null : activeChat.optString("model_id", null);
@@ -1429,6 +1437,7 @@ public class MainActivity extends Activity {
         }
         historyChats = next;
         activeChatId = activeChat.optString("id");
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ACTIVE_CHAT, activeChatId).apply();
     }
 
     private void renderActiveChat() {
@@ -1632,6 +1641,7 @@ public class MainActivity extends Activity {
             pending.put("submitted", false);
             pending.put("attachments", new JSONArray(pendingChatAttachments.toString()));
             pendingChatAttachments = new JSONArray();
+            persistPendingChatAttachments();
             activeChat.put("pendingRequest", pending);
             activeChat.put("pendingRequestKey", pendingIdempotencyKey);
         } catch (Exception ignored) { }
@@ -2163,11 +2173,6 @@ public class MainActivity extends Activity {
     }
 
     private void addHero(LinearLayout content) {
-        activeChat = null;
-        activeChatId = null;
-        pendingMessage = null;
-        pendingIdempotencyKey = null;
-        pendingTaskId = null;
         content.setPadding(dp(20), dp(8), dp(20), dp(16));
         LinearLayout hero = vertical();
         hero.setGravity(Gravity.CENTER);
@@ -2261,6 +2266,7 @@ public class MainActivity extends Activity {
         attach.setContentDescription("پیوست فایل");
         composer.addView(attach, new LinearLayout.LayoutParams(dp(42), dp(46)));
         EditText quickInput = new EditText(this);
+        attachDraftPersistence(quickInput);
         quickInput.setSingleLine(true);
         quickInput.setTextColor(TEXT);
         quickInput.setHintTextColor(0xFF7E89BD);
@@ -2332,6 +2338,7 @@ public class MainActivity extends Activity {
                 return;
             }
             quickInput.setText("");
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_CHAT_DRAFT).apply();
             beginChatMessage(message, send);
         });
         send.setEnabled(historyLoaded);
@@ -2411,6 +2418,7 @@ public class MainActivity extends Activity {
             {"home", R.drawable.ic_home, "خانه"},
             {"gallery", R.drawable.ic_image, "گالری"},
             {"history", R.drawable.ic_history, "تاریخچه"},
+            {"media", R.drawable.ic_image, "تصویر"},
             {"video", R.drawable.ic_play, "ویدیو"},
             {"settings", R.drawable.ic_settings, "تنظیمات"}
         };
