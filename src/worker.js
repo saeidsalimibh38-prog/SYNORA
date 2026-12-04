@@ -4,7 +4,7 @@ import { isRetryableStatus } from "./core/error-policy.js";
 import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
 import { TASK_ID_PATTERN } from "./core/job-model.js";
 import { createExecutionPlan } from "./core/coordinator.js";
-import { createLifecycleRecord, createPersistedJob, readPersistedJob, transitionPersistedJob } from "./core/job-lifecycle.js";
+import { createLifecycleRecord, createPersistedJob, readPersistedJob, recoverStaleJobs, transitionPersistedJob } from "./core/job-lifecycle.js";
 const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -2171,26 +2171,12 @@ export class IdempotencyStore {
       return job ? json({ ok: true, found: true, job }) : json({ ok: true, found: false });
     }
     if (input.action === "job_recover_scan") {
-      const age = Number.isInteger(input.stale_after_ms) ? Math.min(86400000, Math.max(60000, input.stale_after_ms)) : 120000;
-      const now = Date.now();
-      const recovered = [];
-      let cursor;
-      do {
-        const page = await this.ctx.storage.list({ prefix: "synora:job:v1:", limit: 500, ...(cursor ? { cursor } : {}) });
-        for (const [key, record] of page.entries()) {
-          if (!record || record.state !== "running" || !Number.isFinite(record.updated_at) || now - record.updated_at < age) continue;
-          const jobId = key.slice("synora:job:v1:".length);
-          try {
-            const next = await transitionPersistedJob(this.ctx.storage, jobId, "waiting", {
-              now: Math.max(now, record.updated_at),
-              recoveryStatus: typeof record.task_id === "string" ? "tracked" : "outcome_unknown"
-            });
-            if (next) recovered.push(next);
-          } catch {}
-        }
-        cursor = page.list_complete ? undefined : page.cursor;
-      } while (cursor);
-      return json({ ok: true, scanned_at: now, stale_after_ms: age, recovered_count: recovered.length, recovered });
+      try {
+        const result = await recoverStaleJobs(this.ctx.storage, { staleAfterMs: 120000 });
+        return json({ ok: true, ...result });
+      } catch {
+        return json({ ok: false, error: "Job recovery scan failed." }, 500);
+      }
     }
     if (input.action === "inspect") {
       const existing = await this.ctx.storage.get(storageKey);
