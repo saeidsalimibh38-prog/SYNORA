@@ -3273,6 +3273,21 @@ async function checkTelegramTask(env, record) {
   const finalMessage = findFinalAssistantMessage(Array.isArray(page.messages) ? page.messages : []);
   if (!finalMessage) return false;
 
+  let image = null;
+  if (provider.id === "manus") {
+    try {
+      const imageResult = await storeManusImageAttachment(env, record.task_id, finalMessage);
+      image = imageResult && imageResult.media && imageResult.media.type === "image" ? imageResult.media : null;
+    } catch { image = null; }
+  }
+  const deliveredImages = new Set(Array.isArray(record.delivered_image_ids) ? record.delivered_image_ids : []);
+  if (image && !deliveredImages.has(image.id)) {
+    await telegramSendManusImage(env, record.chat_id, image.id);
+    deliveredImages.add(image.id);
+    record.delivered_image_ids = [...deliveredImages];
+    record.updated_at = Date.now();
+    await env.SYNORA_HISTORY.put(TELEGRAM_TASK_PREFIX + record.task_id, JSON.stringify(record), { expirationTtl: 60 * 60 * 24 * 30 });
+  }
   let files = [];
   if (provider.id === "manus") {
     try { files = await storeManusGenericFileAttachments(env, record.task_id, finalMessage); }
@@ -3295,7 +3310,7 @@ async function checkTelegramTask(env, record) {
     record.updated_at = Date.now();
     await env.SYNORA_HISTORY.put(TELEGRAM_TASK_PREFIX + record.task_id, JSON.stringify(record), { expirationTtl: 60 * 60 * 24 * 30 });
   }
-  if (record.answer_delivered || delivered.size > 0) {
+  if (record.answer_delivered || delivered.size > 0 || deliveredImages.size > 0) {
     record.status = "completed";
     record.completed_at = Date.now();
     record.updated_at = Date.now();
@@ -3503,7 +3518,8 @@ export function classifyTelegramRequest(prompt, explicitProviderId = null) {
   }
   const text = String(prompt ?? "").trim();
   const normalized = text.toLowerCase();
-  const projectWork = /(?:ساخت|بساز|بسازید|ایجاد|پیاده.?سازی|توسعه|کدنویسی|برنامه.?نویسی|دیباگ|رفع\s*باگ|اصلاح\s*کد|گیت.?هاب|مخزن|ریپو|فایل|زیپ|apk|اندروید|اپلیکیشن|اپ\b|وب.?سایت|ربات\s+بساز|اسکریپت|دیپلوی|استقرار|build|create|develop|implement|debug|deploy|github|repository|repo\b|codebase|source\s*code|\bapk\b|\bzip\b|\bfile\b|\bapp\b|\bwebsite\b|automation|workflow)/i.test(normalized);
+  const imageWork = /(?:عکس|تصویر|پوستر|نقاشی|image|picture|poster|illustration|artwork).{0,180}(?:بساز|تولید|ایجاد|طراحی|بکش|رسم|generate|create|draw|make)|(?:بساز|تولید|ایجاد|طراحی|بکش|رسم|generate|create|draw|make).{0,180}(?:عکس|تصویر|پوستر|نقاشی|image|picture|poster|illustration|artwork)/i.test(normalized);
+  const projectWork = imageWork || /(?:ساخت|بساز|بسازید|ایجاد|پیاده.?سازی|توسعه|کدنویسی|برنامه.?نویسی|دیباگ|رفع\s*باگ|اصلاح\s*کد|گیت.?هاب|مخزن|ریپو|فایل|زیپ|apk|اندروید|اپلیکیشن|اپ\b|وب.?سایت|ربات\s+بساز|اسکریپت|دیپلوی|استقرار|build|create|develop|implement|debug|deploy|github|repository|repo\b|codebase|source\s*code|\bapk\b|\bzip\b|\bfile\b|\bapp\b|\bwebsite\b|automation|workflow)/i.test(normalized);
   if (projectWork) return { provider_id: "manus", reason: "کار اجرایی، پروژه‌ای یا نیازمند ساخت خروجی" };
   const multiStep = /(?:مرحله.?به.?مرحله|چند\s*مرحله|از\s*صفر\s*تا|end.?to.?end|step.?by.?step|multi.?step)/i.test(normalized);
   if (multiStep || text.length > 1800) return { provider_id: "manus", reason: "درخواست چندمرحله‌ای یا طولانی" };
