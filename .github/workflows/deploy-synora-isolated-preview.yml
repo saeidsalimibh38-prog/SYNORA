@@ -83,6 +83,9 @@ jobs:
           SYNORA_JOB_ALARM_TEST_MODE = "enabled"
           EOF
 
+      - name: Install Worker dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
       - name: Deploy isolated Preview Worker
         shell: bash
         env:
