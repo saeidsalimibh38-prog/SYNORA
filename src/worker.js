@@ -3322,10 +3322,8 @@ async function resolveTelegramBridgeIssue(env, chatId, action, selector) {
   if (remembered) {
     const previous = eligible.find(issue => Number(issue.number) === Number(remembered));
     if (previous) return { issue: previous, matches: [] };
-    if (action === "status") {
-      const previousAnyState = await githubBridgeRequest(env, "/issues/" + Number(remembered)).catch(() => null);
-      if (previousAnyState && !previousAnyState.pull_request && String(previousAnyState.title || "").startsWith("[SYNORA-TELEGRAM]")) return { issue: previousAnyState, matches: [] };
-    }
+    const previousAnyState = await githubBridgeRequest(env, "/issues/" + Number(remembered)).catch(() => null);
+    if (previousAnyState && !previousAnyState.pull_request && String(previousAnyState.title || "").startsWith("[SYNORA-TELEGRAM]")) return { issue: previousAnyState, matches: [] };
   }
   if (eligible.length === 1) return { issue: eligible[0], matches: [] };
   return { issue: null, matches: eligible.slice(0, 8) };
@@ -3531,7 +3529,7 @@ async function handleTelegramWebhook(request, env, ctx) {
     return json({ ok: true, requests: true });
   }
   const issueStatusMatch = messageText.match(/^\/status(?:@\w+)?(?:\s+([\s\S]+))?$/i);
-  if (issueStatusMatch) {
+  if (issueStatusMatch && !["اتصال", "connection"].includes(String(issueStatusMatch[1] || "").trim().toLowerCase())) {
     const selector = String(issueStatusMatch[1] || "").trim();
     try {
       const target = await resolveTelegramBridgeIssue(env, chatId, "status", selector);
@@ -3547,7 +3545,7 @@ async function handleTelegramWebhook(request, env, ctx) {
     }
     return json({ ok: true, issue_status: selector || "current" });
   }
-  if (/^\/status(?:@\w+)?$/i.test(messageText)) {
+  if (/^\/status(?:@\w+)?(?:\s+(?:اتصال|connection))?$/i.test(messageText)) {
     let pollStatus = null;
     try {
       const raw = await env.SYNORA_HISTORY.get("telegram:poll:last:v1");
