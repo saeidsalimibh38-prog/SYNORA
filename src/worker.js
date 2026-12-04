@@ -3023,6 +3023,15 @@ async function pollPendingTelegramBridgeTasks(env) {
           }
         }
       }
+      // Retry GitHub auto-completion if the Telegram answer was delivered but the close request previously failed.
+      if (saved.telegram_delivered === true && saved.completion_pending === true && env.GITHUB_ACTIONS_TOKEN) {
+        await closeTelegramBridgeIssue(env, saved.issue_number);
+        saved.completion_pending = false;
+        saved.issue_closed_at = Date.now();
+        saved.updated_at = Date.now();
+        await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+        continue;
+      }
       // A delivered conversation stays eligible for new ChatGPT comments, but do not re-send its already-delivered Manus answer.
       if (saved.telegram_delivered === true) continue;
       const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "50" });
@@ -3044,7 +3053,7 @@ async function pollPendingTelegramBridgeTasks(env) {
       await telegramSend(env, saved.chat_id, "SYNORA | پاسخ Manus\n\n" + answer);
       if (env.GITHUB_ACTIONS_TOKEN && Number.isSafeInteger(Number(saved.issue_number))) {
         const commentBody = "**Manus:**\n\n" + answer;
-        await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues/" + Number(saved.issue_number) + "/comments", {
+        const commentResponse = await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues/" + Number(saved.issue_number) + "/comments", {
           method: "POST",
           headers: {
             "accept": "application/vnd.github+json",
@@ -3055,13 +3064,22 @@ async function pollPendingTelegramBridgeTasks(env) {
           },
           body: JSON.stringify({ body: commentBody }),
           signal: AbortSignal.timeout(10000)
-        }).catch(() => {});
+        });
+        if (!commentResponse.ok) throw new Error("ثبت پاسخ Manus در GitHub ناموفق بود.");
       }
       saved.answer = answer;
       saved.telegram_delivered = true;
       saved.telegram_delivered_at = Date.now();
+      saved.completion_pending = Boolean(env.GITHUB_ACTIONS_TOKEN && Number.isSafeInteger(Number(saved.issue_number)));
       saved.updated_at = Date.now();
       await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+      if (saved.completion_pending) {
+        await closeTelegramBridgeIssue(env, saved.issue_number);
+        saved.completion_pending = false;
+        saved.issue_closed_at = Date.now();
+        saved.updated_at = Date.now();
+        await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+      }
       await env.SYNORA_HISTORY.delete(pollKey);
       summary.delivered++;
     } catch (error) {
@@ -3074,6 +3092,27 @@ async function pollPendingTelegramBridgeTasks(env) {
   return summary;
 }
 
+
+async function closeTelegramBridgeIssue(env, issueNumber) {
+  const number = Number(issueNumber);
+  if (!env.GITHUB_ACTIONS_TOKEN || !Number.isSafeInteger(number) || number < 1) {
+    throw new Error("اطلاعات بستن درخواست GitHub معتبر نیست.");
+  }
+  const response = await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues/" + number, {
+    method: "PATCH",
+    headers: {
+      "accept": "application/vnd.github+json",
+      "authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN,
+      "content-type": "application/json",
+      "user-agent": "SYNORA-Telegram-Bridge",
+      "x-github-api-version": "2022-11-28"
+    },
+    body: JSON.stringify({ state: "closed", state_reason: "completed" }),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error("بستن خودکار درخواست GitHub ناموفق بود (HTTP " + response.status + ").");
+  return true;
+}
 
 async function telegramSendDocument(env, chatId, file) {
   const metaRaw = await env.SYNORA_HISTORY.get("file-meta:v1:" + file.id);
