@@ -402,7 +402,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String chatGPTStatus() {
             return trustedPageLoaded ? chatGPT.statusJson()
-                    : "{\\"available\\":false,\\"connected\\":false,\\"provider_id\\":\\"chatgpt_local\\"}";
+                    : "{\"available\":false,\"connected\":false,\"provider_id\":\"chatgpt_local\"}";
         }
 
         @JavascriptInterface
