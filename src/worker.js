@@ -2257,7 +2257,7 @@ async function runIdempotent(env, key, fingerprint, operation, options = {}) {
   if (!reservation.ok) return json(state, reservation.status);
   if (state.replayed) return json(state.response, state.status);
   if (!state.owner) return json({ ok: false, error: state.error || "Request is already in progress." }, 409);
-  const recordAttemptError = async (errorCode, errorStatus) => {
+  const recordAttemptError = async (errorCode, errorStatus, error) => {
     try {
       const outcomeUncertain = error && error.idempotencySafeToRetry === false;
       await stub.fetch("https://idempotency.internal/note-error", {
@@ -2281,13 +2281,13 @@ async function runIdempotent(env, key, fingerprint, operation, options = {}) {
     if (typeof options.releaseQuota === "function") {
       try { await options.releaseQuota(); } catch {}
     }
-    await recordAttemptError(errorCode, errorStatus);
+    await recordAttemptError(errorCode, errorStatus, error);
     throw error;
   }
   const responseBody = await result.clone().json().catch(() => ({}));
   const saved = await stub.fetch("https://idempotency.internal/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "complete", key, fingerprint, response: responseBody, status: result.status }) });
   if (!saved.ok) {
-    await recordAttemptError("IDEMPOTENCY_COMPLETION_SAVE_FAILED", 503);
+    await recordAttemptError("IDEMPOTENCY_COMPLETION_SAVE_FAILED", 503, null);
     return json({ ok: false, error: "Operation completed but replay protection could not save its result. Do not retry with a new key." }, 503);
   }
   return result;
