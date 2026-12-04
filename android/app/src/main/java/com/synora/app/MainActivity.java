@@ -1,6 +1,7 @@
 package com.synora.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -16,12 +17,14 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -41,10 +44,12 @@ public class MainActivity extends Activity {
     private static final int CYAN = Color.rgb(91, 211, 245);
 
     private FrameLayout root;
+    private ChatGPTPlanRuntime chatGPT;
     private WebView webView;
     private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
     private boolean showingWeb = false;
+    private volatile boolean trustedPageLoaded = false;
     private String pendingWebAction = "";
     private static final int FILE_CHOOSER_REQUEST = 4107;
 
@@ -56,6 +61,7 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
+        chatGPT = new ChatGPTPlanRuntime(this);
         showDashboard();
     }
 
@@ -178,6 +184,50 @@ public class MainActivity extends Activity {
         ntp.topMargin = dp(5);
         note.addView(noteText, ntp);
 
+        LinearLayout chatgptCard = column();
+        chatgptCard.setPadding(dp(16), dp(15), dp(16), dp(15));
+        chatgptCard.setBackground(shape(Color.rgb(15, 34, 60), Color.rgb(40, 82, 119), 18));
+        LinearLayout.LayoutParams chatgptCardParams = new LinearLayout.LayoutParams(-1, -2);
+        chatgptCardParams.topMargin = dp(18);
+        page.addView(chatgptCard, chatgptCardParams);
+        chatgptCard.addView(label("اتصال رسمی ChatGPT", 15, TEXT, true));
+        TextView chatgptStatus = label(chatGPT.statusJson().contains("\"connected\":true")
+                ? "متصل روی همین دستگاه" : "هنوز متصل نشده است", 11, MUTED, false);
+        LinearLayout.LayoutParams chatgptStatusParams = new LinearLayout.LayoutParams(-1, -2);
+        chatgptStatusParams.topMargin = dp(5);
+        chatgptCard.addView(chatgptStatus, chatgptStatusParams);
+        TextView chatgptInfo = label("ورود در مرورگر رسمی انجام می‌شود و مجوزها فقط روی گوشی نگهداری می‌شوند.", 10, MUTED, false);
+        chatgptInfo.setGravity(Gravity.RIGHT);
+        LinearLayout.LayoutParams chatgptInfoParams = new LinearLayout.LayoutParams(-1, -2);
+        chatgptInfoParams.topMargin = dp(4);
+        chatgptCard.addView(chatgptInfo, chatgptInfoParams);
+        Button connectChatGPT = actionButton("اتصال / تمدید مجوز ChatGPT", true);
+        LinearLayout.LayoutParams connectParams = new LinearLayout.LayoutParams(-1, dp(46));
+        connectParams.topMargin = dp(12);
+        chatgptCard.addView(connectChatGPT, connectParams);
+        connectChatGPT.setOnClickListener(v -> {
+            connectChatGPT.setEnabled(false);
+            chatgptStatus.setText("مرورگر را باز کن و مجوزهای SYNORA را بررسی کن...");
+            chatGPT.connect(this, new ChatGPTPlanRuntime.Callback() {
+                @Override public void onSuccess(String value) {
+                    chatgptStatus.setText(value.contains("\"connected\":true")
+                            ? "ChatGPT متصل شد؛ مجوز استفاده از طرح فعال است." : "ورود انجام شد؛ وضعیت مجوز را بررسی کن.");
+                    connectChatGPT.setEnabled(true);
+                    Toast.makeText(MainActivity.this, "اتصال ChatGPT ثبت شد.", Toast.LENGTH_LONG).show();
+                }
+                @Override public void onError(String message) {
+                    chatgptStatus.setText(message);
+                    connectChatGPT.setEnabled(true);
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        Button testChatGPT = actionButton("آزمایش پاسخ ChatGPT", false);
+        LinearLayout.LayoutParams testParams = new LinearLayout.LayoutParams(-1, dp(44));
+        testParams.topMargin = dp(8);
+        chatgptCard.addView(testChatGPT, testParams);
+        testChatGPT.setOnClickListener(v -> showChatGPTTestDialog());
+
         LinearLayout bottom = row();
         bottom.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams navp = new LinearLayout.LayoutParams(-1, dp(64));
@@ -282,6 +332,7 @@ public class MainActivity extends Activity {
 
     private void createWebView() {
         webView = new WebView(this);
+        webView.addJavascriptInterface(new ChatGPTBridge(), "SYNORA_NATIVE");
         webView.setBackgroundColor(BG);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -297,6 +348,9 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
+                Uri pageUri = Uri.parse(url);
+                trustedPageLoaded = "https".equalsIgnoreCase(pageUri.getScheme())
+                        && HOST.equalsIgnoreCase(pageUri.getHost());
                 runPendingWebAction();
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -342,6 +396,115 @@ public class MainActivity extends Activity {
         progress.setMax(100);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(CYAN));
         progress.setVisibility(View.GONE);
+    }
+
+    private final class ChatGPTBridge {
+        @JavascriptInterface
+        public String chatGPTStatus() {
+            return trustedPageLoaded ? chatGPT.statusJson()
+                    : "{\"available\":false,\"connected\":false,\"provider_id\":\"chatgpt_local\"}";
+        }
+
+        @JavascriptInterface
+        public void connectChatGPT() {
+            if (!trustedPageLoaded) return;
+            chatGPT.connect(MainActivity.this, new ChatGPTPlanRuntime.Callback() {
+                @Override public void onSuccess(String value) {
+                    dispatchChatGPTAuth(true, value);
+                }
+                @Override public void onError(String message) {
+                    dispatchChatGPTAuth(false, message);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void askChatGPT(String requestId, String messagesJson) {
+            if (!trustedPageLoaded || requestId == null || requestId.length() > 80) return;
+            chatGPT.ask(messagesJson, new ChatGPTPlanRuntime.Callback() {
+                @Override public void onSuccess(String answer) {
+                    dispatchChatGPTResult(requestId, true, answer);
+                }
+                @Override public void onError(String message) {
+                    dispatchChatGPTResult(requestId, false, message);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void disconnectChatGPT() {
+            if (trustedPageLoaded) chatGPT.disconnect();
+        }
+    }
+
+    private void dispatchChatGPTAuth(boolean success, String value) {
+        runOnUiThread(() -> {
+            if (webView == null || !trustedPageLoaded) return;
+            String script = "if(window.SYNORA_ON_CHATGPT_AUTH){window.SYNORA_ON_CHATGPT_AUTH("
+                    + success + "," + org.json.JSONObject.quote(value == null ? "" : value) + ");}";
+            webView.evaluateJavascript(script, null);
+        });
+    }
+
+    private void dispatchChatGPTResult(String requestId, boolean success, String value) {
+        runOnUiThread(() -> {
+            if (webView == null || !trustedPageLoaded) return;
+            String script = "if(window.SYNORA_ON_CHATGPT_RESULT){window.SYNORA_ON_CHATGPT_RESULT("
+                    + org.json.JSONObject.quote(requestId) + "," + success + ","
+                    + org.json.JSONObject.quote(value == null ? "" : value) + ");}";
+            webView.evaluateJavascript(script, null);
+        });
+    }
+
+    private void showChatGPTTestDialog() {
+        if (!chatGPT.statusJson().contains("\"connected\":true")) {
+            Toast.makeText(this, "ابتدا ChatGPT را متصل کن.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText prompt = new EditText(this);
+        prompt.setHint("یک پیام کوتاه برای آزمایش بنویس...");
+        prompt.setTextSize(15);
+        prompt.setTextColor(TEXT);
+        prompt.setHintTextColor(MUTED);
+        prompt.setMinLines(2);
+        prompt.setGravity(Gravity.TOP | Gravity.RIGHT);
+        int padding = dp(12);
+        prompt.setPadding(padding, padding, padding, padding);
+        new AlertDialog.Builder(this)
+                .setTitle("آزمایش اتصال ChatGPT")
+                .setView(prompt)
+                .setNegativeButton("انصراف", null)
+                .setPositiveButton("ارسال", (dialog, which) -> {
+                    String message = prompt.getText().toString().trim();
+                    if (message.isEmpty()) return;
+                    Toast.makeText(this, "در حال دریافت پاسخ از ChatGPT...", Toast.LENGTH_SHORT).show();
+                    try {
+                        org.json.JSONArray messages = new org.json.JSONArray();
+                        org.json.JSONObject item = new org.json.JSONObject();
+                        item.put("role", "user");
+                        item.put("content", message);
+                        messages.put(item);
+                        chatGPT.ask(messages.toString(), new ChatGPTPlanRuntime.Callback() {
+                            @Override public void onSuccess(String answer) {
+                                runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                                        .setTitle("پاسخ ChatGPT")
+                                        .setMessage(answer)
+                                        .setPositiveButton("بستن", null)
+                                        .show());
+                            }
+                            @Override public void onError(String error) {
+                                runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                                        .setTitle("خطای اتصال")
+                                        .setMessage(error)
+                                        .setPositiveButton("بستن", null)
+                                        .show());
+                            }
+                        });
+                    } catch (Exception e) {
+                        Toast.makeText(this, "ساخت درخواست ناموفق بود.", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
