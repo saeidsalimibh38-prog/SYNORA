@@ -3389,18 +3389,18 @@ async function handleTelegramWebhook(request, env, ctx) {
     }
     return json({ ok: true });
   }
-  if (/^\/status(?:@\w+)?$/i.test(messageText)) {
-  if (/^\\/requests(?:@\\w+)?$/i.test(messageText)) {
+  if (/^\/requests(?:@\w+)?$/i.test(messageText)) {
     try { await sendTelegramBridgeRequests(env, chatId); }
     catch (error) { await telegramSend(env, chatId, "دریافت فهرست درخواست‌ها ناموفق بود: " + sanitizeDiagnosticText(error?.message || "خطای GitHub", 180)); }
     return json({ ok: true, requests: true });
   }
-  const issueStatusMatch = messageText.match(/^\\/status(?:@\\w+)?\\s+(\\d{1,8})$/i);
+  const issueStatusMatch = messageText.match(/^\/status(?:@\w+)?\s+(\d{1,8})$/i);
   if (issueStatusMatch) {
     try { await sendTelegramBridgeIssueStatus(env, chatId, issueStatusMatch[1]); }
     catch (error) { await telegramSend(env, chatId, "بررسی درخواست ناموفق بود: " + sanitizeDiagnosticText(error?.message || "خطای GitHub", 180)); }
     return json({ ok: true, issue_status: Number(issueStatusMatch[1]) });
   }
+  if (/^\/status(?:@\w+)?$/i.test(messageText)) {
     let pollStatus = null;
     try {
       const raw = await env.SYNORA_HISTORY.get("telegram:poll:last:v1");
