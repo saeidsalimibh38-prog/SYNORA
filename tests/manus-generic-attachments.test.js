@@ -52,6 +52,8 @@ test("classifies supported Manus generic attachments", () => {
 test("keeps image and video attachments out of the generic-file path", () => {
   assert.equal(classifyManusGenericAttachment({ filename: "render.png", content_type: "image/png" }), null);
   assert.equal(classifyManusGenericAttachment({ filename: "clip.mp4", content_type: "video/mp4" }), null);
+  assert.equal(classifyManusGenericAttachment({ filename: "misnamed.txt", type: "image/png" }), null);
+  assert.equal(classifyManusGenericAttachment({ filename: "misnamed.txt", type: "video/mp4" }), null);
 });
 
 test("sanitizes path components without losing Unicode filenames", () => {
