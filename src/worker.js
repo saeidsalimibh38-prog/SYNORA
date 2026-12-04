@@ -3185,10 +3185,30 @@ async function handle(request, env) {
     const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
     const response = await stub.fetch("https://jobs.internal/recover", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "job_recover_scan", key: "job-store", stale_after_ms: 120000 })
+      body: JSON.stringify({ action: "job_recover_scan", key: "job-store", stale_after_ms: 300000 })
     });
     const data = await response.json().catch(() => null);
     return json(data || { ok: false, error: "Job recovery scan failed." }, response.status);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/jobs/diagnostics/alarm") {
+    if (env.SYNORA_JOB_ALARM_TEST_MODE !== "enabled") return json({ ok: false, error: "Not found." }, 404);
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+    const jobId = crypto.randomUUID().replace(/-/g, "").toLowerCase();
+    const oldNow = Date.now() - 360000;
+    const record = createLifecycleRecord({ jobId, now: oldNow });
+    const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
+    const created = await stub.fetch("https://jobs.internal/create", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_create", key: "job-store", record })
+    });
+    if (!created.ok) return json({ ok: false, error: "Could not create isolated alarm diagnostic Job." }, 503);
+    const running = await stub.fetch("https://jobs.internal/transition", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "running", now: oldNow + 1000 })
+    });
+    if (!running.ok) return json({ ok: false, error: "Could not prepare stale diagnostic Job." }, 503);
+    return json({ ok: true, job_id: jobId, state: "running", alarm_scheduled: true, provider_called: false }, 201);
   }
 
   if (request.method === "GET" && url.pathname === "/api/verify") {
