@@ -2259,10 +2259,16 @@ async function runIdempotent(env, key, fingerprint, operation, options = {}) {
   if (!state.owner) return json({ ok: false, error: state.error || "Request is already in progress." }, 409);
   const recordAttemptError = async (errorCode, errorStatus) => {
     try {
+      const outcomeUncertain = error && error.idempotencySafeToRetry === false;
       await stub.fetch("https://idempotency.internal/note-error", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "note_error", key, fingerprint, error_code: errorCode, error_status: errorStatus, retryable: error && error.retryable === true })
+        body: JSON.stringify({
+          action: "note_error", key, fingerprint,
+          error_code: outcomeUncertain ? "IDEMPOTENCY_OUTCOME_UNCERTAIN" : errorCode,
+          error_status: errorStatus,
+          retryable: !outcomeUncertain && error && error.retryable === true
+        })
       });
     } catch {}
   };
@@ -3655,8 +3661,9 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
         result = await provider.createTask(env, requestBody);
       } catch (error) {
         const code = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "TASK_CREATE_FAILED";
+        const uncertain = provider.id === "manus" && error && error.retryable === true;
+        if (uncertain) error.idempotencySafeToRetry = false;
         try {
-          const uncertain = error && error.retryable === true;
           await jobStore.fetch("https://jobs.internal/transition", {
             method: "POST",
             headers: { "content-type": "application/json" },
