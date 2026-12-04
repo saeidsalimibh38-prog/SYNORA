@@ -2007,7 +2007,7 @@ async function handleBridge(request, env, url) {
     const repository = typeof input.repository === "string" ? input.repository : "";
     if (!Number.isSafeInteger(issueNumber) || issueNumber < 1 ||
         repository !== "saeidsalimibh38-prog/SYNORA" ||
-        !title.includes("[SYNORA]") ||
+        !(title.includes("[SYNORA]") || title.includes("[SYNORA-TELEGRAM]")) ||
         !body.startsWith("<!-- SYNORA_MANUS_REQUEST -->")) {
       return json({ ok: false, error: "This issue is not a valid SYNORA bridge request." }, 400);
     }
@@ -2927,7 +2927,7 @@ export function extractTelegramBridgeChatId(body) {
 async function createTelegramBridgeIssue(env, chatId, prompt) {
   if (!env.GITHUB_ACTIONS_TOKEN) throw new Error("پل GitHub برای SYNORA تنظیم نشده است؛ توکن با دسترسی Issues لازم است.");
   const body = buildTelegramBridgeIssueBody(prompt, chatId);
-  const title = "[SYNORA] ChatGPT ↔ Manus | " + String(prompt).replace(/\s+/g, " ").slice(0, 90);
+  const title = "[SYNORA-TELEGRAM] ChatGPT ↔ Manus | " + String(prompt).replace(/\s+/g, " ").slice(0, 90);
   const response = await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues", {
     method: "POST",
     headers: {
