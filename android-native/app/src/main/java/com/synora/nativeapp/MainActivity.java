@@ -68,6 +68,8 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private JSONArray historyChats = new JSONArray();
     private JSONArray historyTrash = new JSONArray();
+    private String historySearchQuery = "";
+    private int historySortMode = 0;
     private volatile long historyUpdatedAt = -1L;
     private boolean historyLoaded = false;
     private String activeChatId;
@@ -1397,6 +1399,14 @@ public class MainActivity extends Activity {
         Button newChat = button("گفتگوی جدید", true);
         content.addView(newChat, new LinearLayout.LayoutParams(-1, dp(48)));
         newChat.setOnClickListener(v -> startNewChat());
+        EditText search = new EditText(this);
+        search.setSingleLine(true); search.setTextSize(13); search.setTextColor(TEXT); search.setHintTextColor(MUTED);
+        search.setHint("جست‌وجو در عنوان و متن گفتگوها"); search.setPadding(dp(13),dp(10),dp(13),dp(10)); search.setBackground(shape(PANEL,LINE,12));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1,dp(46)); searchParams.topMargin=dp(12); content.addView(search,searchParams);
+        Button sort = button("مرتب‌سازی: جدیدترین", false);
+        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(-1,dp(42)); sortParams.topMargin=dp(7); content.addView(sort,sortParams);
+        sort.setOnClickListener(v -> { historySortMode=(historySortMode+1)%3; sort.setText(historySortMode==0?"مرتب‌سازی: جدیدترین":historySortMode==1?"مرتب‌سازی: قدیمی‌ترین":"مرتب‌سازی: الفبایی"); renderHistoryItems(list); });
+        search.addTextChangedListener(new TextWatcher(){ @Override public void beforeTextChanged(CharSequence s,int st,int c,int after){} @Override public void onTextChanged(CharSequence s,int st,int before,int count){historySearchQuery=s==null?"":s.toString().trim().toLowerCase(java.util.Locale.ROOT);renderHistoryItems(list);} @Override public void afterTextChanged(Editable e){} });
         LinearLayout list = vertical();
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2);
         listParams.topMargin = dp(14);
@@ -1412,9 +1422,22 @@ public class MainActivity extends Activity {
             addInfoPanel(list, "هنوز گفتگویی در تاریخچه ذخیره نشده است. اولین گفتگو را از بخش چت شروع کن.");
             return;
         }
-        for (int i = 0; i < historyChats.length(); i++) {
-            JSONObject chat = historyChats.optJSONObject(i);
-            if (chat == null) continue;
+        java.util.ArrayList<JSONObject> visibleChats = new java.util.ArrayList<>();
+        for (int i=0;i<historyChats.length();i++) {
+            JSONObject item=historyChats.optJSONObject(i); if(item==null) continue;
+            String title=item.optString("title","").toLowerCase(java.util.Locale.ROOT);
+            JSONArray msgs=item.optJSONArray("messages"); boolean matches=historySearchQuery.isEmpty() || title.contains(historySearchQuery);
+            if (!matches && msgs!=null) for(int j=0;j<msgs.length();j++){JSONObject msg=msgs.optJSONObject(j);if(msg!=null&&msg.optString("content","").toLowerCase(java.util.Locale.ROOT).contains(historySearchQuery)){matches=true;break;}}
+            if(matches) visibleChats.add(item);
+        }
+        java.util.Collections.sort(visibleChats,(left,right)->{
+            if(historySortMode==2) return left.optString("title","").compareToIgnoreCase(right.optString("title",""));
+            long l=left.optLong("updatedAt",left.optLong("createdAt",0)), r=right.optLong("updatedAt",right.optLong("createdAt",0));
+            return historySortMode==1?Long.compare(l,r):Long.compare(r,l);
+        });
+        if(visibleChats.isEmpty()){addInfoPanel(list,historySearchQuery.isEmpty()?"گفتگویی برای نمایش وجود ندارد.":"نتیجه‌ای برای این جست‌وجو پیدا نشد.");return;}
+        for (int i = 0; i < visibleChats.size(); i++) {
+            JSONObject chat = visibleChats.get(i);
             String id = chat.optString("id", "");
             String title = chat.optString("title", "گفتگوی تازه");
             JSONArray messages = chat.optJSONArray("messages");
