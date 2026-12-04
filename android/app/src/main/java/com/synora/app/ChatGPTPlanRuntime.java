@@ -268,7 +268,6 @@ public final class ChatGPTPlanRuntime {
         connection.setConnectTimeout(20000);
         connection.setReadTimeout(30000);
         connection.setRequestProperty("Authorization", "Bearer " + accessToken);
-        connection.setRequestProperty("Accept", "application/json");
         int status = connection.getResponseCode();
         InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
         String response = readAll(stream);
@@ -337,6 +336,7 @@ public final class ChatGPTPlanRuntime {
         connection.setReadTimeout(30000);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        connection.setRequestProperty("Accept", "application/json");
         StringBuilder form = new StringBuilder();
         for (Map.Entry<String, String> entry : fields.entrySet()) {
             if (form.length() > 0) form.append('&');
