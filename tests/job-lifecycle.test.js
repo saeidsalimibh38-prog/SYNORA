@@ -207,6 +207,20 @@ test("Durable Object Alarm reconciles tracked Manus jobs using task.detail witho
     const parsed = new URL(url);
     calls.push(parsed.pathname + parsed.search);
     const taskId = parsed.searchParams.get("task_id");
+    if (parsed.pathname === "/v2/task.listMessages") {
+      return new Response(JSON.stringify({
+        ok: true,
+        messages: [{
+          id: "assistant-final-001",
+          assistant_message: {
+            delivery_kind: "final",
+            content: { text: "SYNORA task completed successfully." },
+            attachments: [{ filename: "result.zip", type: "file", content_type: "application/zip", path: "/result.zip" }]
+          }
+        }],
+        has_more: false
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     return new Response(JSON.stringify({
       ok: true,
       task: {
@@ -235,12 +249,18 @@ test("Durable Object Alarm reconciles tracked Manus jobs using task.detail witho
     const background = await readPersistedJob(storage, "alarm-manus-bg-001");
     assert.equal(completed.state, "succeeded");
     assert.equal(completed.provider_status, "stopped");
+    assert.equal(completed.result.answer, "SYNORA task completed successfully.");
+    assert.deepEqual(completed.result.attachments, [{
+      filename: "result.zip", type: "file", content_type: "application/zip", path: "/result.zip"
+    }]);
+    assert.equal(completed.result.delivery_kind, "final");
     assert.equal(background.state, "waiting");
     assert.equal(background.provider_status, "stopped");
     assert.ok(background.next_poll_at > Date.now());
     assert.ok(storage.alarmAt > Date.now());
-    assert.equal(calls.length, 2);
-    assert.ok(calls.every(path => path.startsWith("/v2/task.detail?")));
+    assert.equal(calls.length, 3);
+    assert.equal(calls.filter(path => path.startsWith("/v2/task.detail?")).length, 2);
+    assert.equal(calls.filter(path => path.startsWith("/v2/task.listMessages?")).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
