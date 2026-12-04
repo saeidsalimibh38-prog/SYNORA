@@ -104,6 +104,7 @@ function monitoringRoute(path) {
 
 
   if (/^\/api\/images\/[a-f0-9]{32}$/.test(path)) return "image_read";
+  if (/^\/api\/files\/[a-f0-9]{32}$/.test(path)) return "file_read";
   if (path === "/api/tasks") return "task_create";
   if (path === "/api/tasks/continue") return "task_continue";
   if (/^\/api\/tasks\/[^/]+\/result$/.test(path)) return "task_result";
