@@ -38,4 +38,5 @@ test("bridge prompt requires real downloadable file attachments", () => {
  assert.match(prompt,/فقط مسیر محلی/);
  assert.match(prompt,/ZIP، APK، TXT، JSON و LOG/);
  assert.ok(prompt.startsWith("یک پروژه بساز و ZIP تحویل بده"));
+ assert.throws(() => buildTelegramBridgeManusPrompt("  "), /Invalid Telegram bridge prompt/);
 });
