@@ -2932,6 +2932,15 @@ export function buildTelegramBridgeManusPrompt(prompt) {
     "الزام تحویل فایل برای SYNORA: اگر این درخواست شامل ساخت فایل، پروژه یا خروجی قابل دانلود است، فایل نهایی را به‌صورت پیوست واقعی (attachment) در پاسخ نهایی همین وظیفه ضمیمه کن تا SYNORA بتواند آن را به تلگرام منتقل کند. فقط مسیر محلی مانند /home/ubuntu/... یا متنِ لینک دانلود ننویس؛ فایل باید در فهرست attachments پاسخ Manus با URL دانلود معتبر موجود باشد. برای ZIP، APK، TXT، JSON و LOG فایل واقعی را ضمیمه کن. اگر امکان ضمیمه‌کردن فایل وجود ندارد، صریحاً اعلام کن و ادعا نکن فایل تحویل شده است.";
 }
 
+export function getTelegramBridgeLifecycle(record) {
+  const item = record && typeof record === "object" ? record : {};
+  const state = item.status === "delivery_failed" ? "delivery_failed"
+    : item.telegram_delivered === true ? (item.artifact_expected && !item.artifact_verified ? "completed_text_only" : "completed")
+    : item.status === "delivering" ? "delivering" : "waiting_for_agent";
+  const labels = { waiting_for_agent: "در انتظار پاسخ عامل", delivering: "در حال تحویل نتیجه", completed: "تکمیل‌شده و تحویل‌شده", completed_text_only: "پاسخ رسیده؛ فایل مورد انتظار تأیید نشده", delivery_failed: "خطا در تحویل؛ نیازمند پیگیری" };
+  return { state, label: labels[state], artifact_expected: item.artifact_expected === true, artifact_verified: item.artifact_verified === true, delivered_files: Array.isArray(item.telegram_delivered_file_ids) ? item.telegram_delivered_file_ids.length : 0, last_error: typeof item.telegram_last_error === "string" ? item.telegram_last_error.slice(0, 180) : null };
+}
+
 async function createTelegramBridgeIssue(env, chatId, prompt) {
   if (!env.GITHUB_ACTIONS_TOKEN) throw new Error("پل GitHub برای SYNORA تنظیم نشده است؛ توکن با دسترسی Issues لازم است.");
   const body = buildTelegramBridgeIssueBody(prompt, chatId);
@@ -2972,6 +2981,10 @@ async function createTelegramBridgeIssue(env, chatId, prompt) {
     prompt: String(prompt).trim(),
     chat_id: String(chatId),
     telegram_delivered: false,
+    status: "waiting_for_agent",
+    artifact_expected: /(?:فایل|زیپ|zip|apk|pdf|دانلود|پیوست|پروژه|بساز|ساخت|build|file|attachment)/i.test(String(prompt)),
+    artifact_verified: false,
+    telegram_delivered_file_ids: [],
     last_chatgpt_comment_id: 0,
     created_at: Date.now(),
     updated_at: Date.now()
@@ -3052,8 +3065,11 @@ async function pollPendingTelegramBridgeTasks(env) {
         await env.SYNORA_HISTORY.put(pollKey, "pending", { expirationTtl: 55 });
         continue;
       }
+      saved.status = "delivering";
+      saved.delivery_started_at = Date.now();
+      await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
       let files = [];
-      try { files = await storeManusGenericFileAttachments(env, saved.task_id, finalMessage); } catch {}
+      try { files = await storeManusGenericFileAttachments(env, saved.task_id, finalMessage); } catch (error) { saved.telegram_last_error = sanitizeDiagnosticText(error?.message || "Attachment validation failed.", 180); }
       for (const file of files) {
         if (Array.isArray(saved.telegram_delivered_file_ids) && saved.telegram_delivered_file_ids.includes(file.id)) continue;
         await telegramSendDocument(env, saved.chat_id, file);
@@ -3079,6 +3095,10 @@ async function pollPendingTelegramBridgeTasks(env) {
       saved.answer = answer;
       saved.telegram_delivered = true;
       saved.telegram_delivered_at = Date.now();
+      saved.artifact_verified = files.length > 0;
+      saved.artifact_count = files.length;
+      saved.status = saved.artifact_expected && !saved.artifact_verified ? "completed_text_only" : "completed";
+      delete saved.telegram_last_error;
       saved.completion_pending = Boolean(env.GITHUB_ACTIONS_TOKEN && Number.isSafeInteger(Number(saved.issue_number)));
       saved.updated_at = Date.now();
       await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
@@ -3094,6 +3114,7 @@ async function pollPendingTelegramBridgeTasks(env) {
     } catch (error) {
       summary.failed++;
       saved.telegram_last_error = sanitizeDiagnosticText(error?.message || "Telegram bridge delivery failed.", 180);
+      saved.status = "delivery_failed";
       await env.SYNORA_HISTORY.put(entry.name, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 }).catch(() => {});
       await env.SYNORA_HISTORY.put(pollKey, "retry", { expirationTtl: 20 }).catch(() => {});
     }
@@ -3364,8 +3385,19 @@ async function sendTelegramBridgeIssueStatus(env, chatId, issueNumber) {
     await telegramSend(env, chatId, "این شماره، درخواست متعلق به پل SYNORA نیست."); return;
   }
   const comments = await githubBridgeRequest(env, "/issues/" + Number(issueNumber) + "/comments?per_page=100");
+  const rawLifecycle = env.SYNORA_HISTORY ? await env.SYNORA_HISTORY.get("bridge:issue:v1:" + Number(issueNumber)) : null;
+  let lifecycleText = "";
+  if (rawLifecycle) {
+    try {
+      const lifecycle = getTelegramBridgeLifecycle(JSON.parse(rawLifecycle));
+      lifecycleText = "\n\nچرخهٔ اجرا: " + lifecycle.label +
+        (lifecycle.artifact_expected ? "\nفایل مورد انتظار: " + (lifecycle.artifact_verified ? "دریافت و اعتبارسنجی اولیه شد" : "هنوز تأیید نشده") : "") +
+        (lifecycle.delivered_files ? "\nتعداد فایل‌های تحویل‌شده: " + lifecycle.delivered_files : "") +
+        (lifecycle.last_error ? "\nآخرین خطا: " + lifecycle.last_error : "");
+    } catch {}
+  }
   await rememberTelegramBridgeIssue(env, chatId, issue.number);
-  await telegramSend(env, chatId, formatTelegramBridgeIssue(issue, comments));
+  await telegramSend(env, chatId, formatTelegramBridgeIssue(issue, comments) + lifecycleText);
 }
 
 async function telegramSend(env, chatId, text) {
