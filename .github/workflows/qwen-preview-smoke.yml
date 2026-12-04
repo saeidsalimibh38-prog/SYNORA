@@ -1,0 +1,111 @@
+name: Temporary Qwen Preview Smoke Test
+
+on:
+  push:
+    branches:
+      - telegram-production-repair-preview
+
+permissions:
+  contents: read
+
+jobs:
+  qwen-smoke:
+    if: contains(github.event.head_commit.message, '[qwen-smoke-test]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout active Preview branch
+        uses: actions/checkout@v4
+        with:
+          ref: telegram-production-repair-preview
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies and Wrangler
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts
+          npm install --global wrangler@4
+
+      - name: Run one minimal Qwen inference on Preview, then restore Preview
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          PREVIEW_KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+          SYNORA_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$PREVIEW_KV_ID"
+          test -n "$SYNORA_TOKEN"
+
+          cat > wrangler.qwen-smoke.toml <<EOF
+          name = "synora-web-gh-preview"
+          main = "src/worker.js"
+          compatibility_date = "2026-11-27"
+          workers_dev = true
+
+          [[kv_namespaces]]
+          binding = "SYNORA_HISTORY"
+          id = "$PREVIEW_KV_ID"
+
+          [version_metadata]
+          binding = "CF_VERSION_METADATA"
+
+          [ai]
+          binding = "AI"
+
+          [triggers]
+          crons = ["* * * * *"]
+          EOF
+
+          cleanup() {
+            git checkout -- src/worker.js
+            npx wrangler deploy --config wrangler.qwen-smoke.toml
+          }
+          trap cleanup EXIT
+
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/worker.js")
+          s = p.read_text()
+          marker = '  if (request.method === "GET" && url.pathname === "/api/providers") {'
+          route = '''  if (request.method === "POST" && url.pathname === "/api/ai/qwen-smoke") {
+              if (!env.AI || typeof env.AI.run !== "function") return json({ ok: false, error: "Workers AI binding unavailable." }, 503);
+              try {
+                const result = await env.AI.run("@cf/qwen/qwen2.5-coder-32b-instruct", {
+                  messages: [{ role: "user", content: "Reply exactly with SYNORA_QWEN_OK." }],
+                  max_tokens: 16
+                });
+                const answer = typeof result?.response === "string" ? result.response : JSON.stringify(result);
+                return json({ ok: true, model: "@cf/qwen/qwen2.5-coder-32b-instruct", response: answer });
+              } catch (error) {
+                return json({ ok: false, error: String(error?.message || error).slice(0, 500) }, 502);
+              }
+            }
+
+          '''
+          if s.count(marker) != 1:
+              raise SystemExit("Could not safely locate the one-time Preview test insertion point.")
+          p.write_text(s.replace(marker, route + marker, 1))
+          PY
+
+          node --check src/worker.js
+          npx wrangler deploy --config wrangler.qwen-smoke.toml
+
+          response="$(curl --silent --show-error --fail-with-body --max-time 60 \
+            -X POST "https://synora-web-gh-preview.saeidsalimissb76.workers.dev/api/ai/qwen-smoke" \
+            -H "Authorization: Bearer $SYNORA_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data '{}')"
+          printf '%s\n' "$response"
+          RESPONSE="$response" node --input-type=module -e '
+            const body = JSON.parse(process.env.RESPONSE);
+            if (!body.ok || typeof body.response !== "string" || !body.response.includes("SYNORA_QWEN_OK")) {
+              process.exit(1);
+            }
+            console.log("QWEN_SMOKE_TEST=PASS");
+          '
