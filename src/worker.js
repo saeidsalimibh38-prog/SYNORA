@@ -1968,26 +1968,39 @@ export class IdempotencyStore {
     }
     if (input.action === "image_quota_reserve") {
       const day = typeof input.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : new Date().toISOString().slice(0, 10);
+      const reservationId = typeof input.reservation_id === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(input.reservation_id) ? input.reservation_id : null;
+      if (!reservationId) return json({ ok: false, error: "شناسهٔ رزرو سهمیه معتبر نیست." }, 400);
       const limit = 5;
       const quotaKey = "image-quota:" + day;
       return this.ctx.storage.transaction(async txn => {
-        const current = await txn.get(quotaKey) || { day, count: 0 };
+        const current = await txn.get(quotaKey) || { day, count: 0, reservations: {} };
+        const reservations = current.reservations && typeof current.reservations === "object" ? current.reservations : {};
+        if (reservations[reservationId] === "reserved") {
+          const used = Math.max(0, Number(current.count) || 0);
+          return json({ ok: true, limit, used, remaining: Math.max(0, limit - used), day, reused: true });
+        }
         const count = Math.max(0, Number(current.count) || 0);
         if (count >= limit) return json({ ok: false, error: "سهمیهٔ رایگان روزانهٔ ساخت تصویر در SYNORA تمام شده است. پس از بازنشانی سهمیه دوباره تلاش کن.", limit, used: count, day }, 429);
         const next = count + 1;
-        await txn.put(quotaKey, { day, count: next });
+        reservations[reservationId] = "reserved";
+        await txn.put(quotaKey, { day, count: next, reservations });
         return json({ ok: true, limit, used: next, remaining: limit - next, day });
       });
     }
     if (input.action === "image_quota_release") {
       const day = typeof input.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : new Date().toISOString().slice(0, 10);
+      const reservationId = typeof input.reservation_id === "string" && /^[A-Za-z0-9._:-]{16,200}$/.test(input.reservation_id) ? input.reservation_id : null;
+      if (!reservationId) return json({ ok: false, error: "شناسهٔ آزادسازی سهمیه معتبر نیست." }, 400);
       const quotaKey = "image-quota:" + day;
       return this.ctx.storage.transaction(async txn => {
-        const current = await txn.get(quotaKey) || { day, count: 0 };
+        const current = await txn.get(quotaKey) || { day, count: 0, reservations: {} };
+        const reservations = current.reservations && typeof current.reservations === "object" ? current.reservations : {};
         const count = Math.max(0, Number(current.count) || 0);
-        const next = Math.max(0, count - 1);
-        await txn.put(quotaKey, { day, count: next });
-        return json({ ok: true, released: count > next, used: next, remaining: Math.max(0, 5 - next), day });
+        const released = reservations[reservationId] === "reserved";
+        const next = released ? Math.max(0, count - 1) : count;
+        if (released) reservations[reservationId] = "released";
+        await txn.put(quotaKey, { day, count: next, reservations });
+        return json({ ok: true, released, used: next, remaining: Math.max(0, 5 - next), day });
       });
     }
     const storageKey = "request:" + input.key;
@@ -3168,7 +3181,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: quotaDay })
+        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: quotaDay, reservation_id: idempotencyKey })
       });
       const quota = await quotaResponse.json().catch(() => null);
       if (!quotaResponse.ok || !quota || quota.ok !== true) {
@@ -3250,7 +3263,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       await releaseStub.fetch("https://image-quota.internal/release", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "image_quota_release", key: "image-quota", day: quotaDay })
+        body: JSON.stringify({ action: "image_quota_release", key: "image-quota", day: quotaDay, reservation_id: idempotencyKey })
       });
     } });
   }
@@ -3305,7 +3318,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       const quotaResponse = await quotaStub.fetch("https://image-quota.internal/reserve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: quotaDay })
+        body: JSON.stringify({ action: "image_quota_reserve", key: "image-quota", day: quotaDay, reservation_id: idempotencyKey })
       });
       const quota = await quotaResponse.json().catch(() => null);
       if (!quotaResponse.ok || !quota || quota.ok !== true) {
@@ -3370,7 +3383,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       await releaseStub.fetch("https://image-quota.internal/release", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "image_quota_release", key: "image-quota", day: quotaDay })
+        body: JSON.stringify({ action: "image_quota_release", key: "image-quota", day: quotaDay, reservation_id: idempotencyKey })
       });
     } });
   }
