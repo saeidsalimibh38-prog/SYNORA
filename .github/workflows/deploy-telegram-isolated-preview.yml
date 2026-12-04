@@ -57,7 +57,7 @@ jobs:
           PREVIEW_KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
         run: |
           set -euo pipefail
-          cat > wrangler.telegram-preview.toml <<'EOF'
+          cat > wrangler.telegram-preview.toml <<EOF
           name = "synora-web-gh-preview"
           main = "src/worker.js"
           compatibility_date = "2026-11-27"
