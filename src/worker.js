@@ -2902,6 +2902,26 @@ async function handleTelegramWebhook(request, env, ctx) {
 async function handle(request, env, ctx) {
   const url = new URL(request.url);
 
+  if (url.pathname === "/telegram/setup" && request.method === "GET") {
+    return new Response(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SYNORA Telegram Setup</title><body style="font-family:system-ui;max-width:480px;margin:48px auto;padding:20px;background:#101827;color:#fff"><h2>اتصال ربات تلگرام SYNORA</h2><p>کد یک‌بارمصرف راه‌اندازی را وارد کن. این کد پس از اتصال می‌تواند از Secrets حذف شود.</p><form method="post"><input name="setup_code" type="password" required autocomplete="off" placeholder="کد راه‌اندازی" style="box-sizing:border-box;width:100%;padding:14px;border-radius:10px;margin:12px 0"><button style="padding:12px 18px">ثبت Webhook</button></form></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+  }
+  if (url.pathname === "/telegram/setup" && request.method === "POST") {
+    if (!env.TELEGRAM_SETUP_CODE || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ ok: false, error: "Telegram setup secrets are incomplete." }, 503);
+    let form;
+    try { form = await request.formData(); } catch { return json({ ok: false, error: "Invalid setup form." }, 400); }
+    const supplied = String(form.get("setup_code") || "");
+    if (!telegramEqual(supplied, env.TELEGRAM_SETUP_CODE)) return json({ ok: false, error: "کد راه‌اندازی اشتباه است." }, 403);
+    const webhookUrl = new URL("/telegram/webhook", url.origin).toString();
+    const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setWebhook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: webhookUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"], drop_pending_updates: false }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok !== true) return json({ ok: false, error: "Telegram setWebhook failed." }, 502);
+    return new Response("Webhook تلگرام با موفقیت ثبت شد. حالا در گروه دستور /pair کد جفت‌سازی را ارسال کن.", { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  }
   if (request.method === "POST" && url.pathname === "/telegram/webhook") return handleTelegramWebhook(request, env, ctx);
 
   if (request.method === "GET" && url.pathname === "/") {
