@@ -929,7 +929,7 @@ async function callOpenAI(env, prompt) {
 }
 const openAIProvider = Object.freeze({
   ...PROVIDER_REGISTRY.openai,
-  isConfigured(env) { return Boolean(env.OPENAI_API_KEY); },
+  isConfigured(env) { return Boolean(env.OPENAI_API_KEY && env.OPENAI_API_ENABLED === "true"); },
   async createTask(env, requestBody) {
     const result = await callOpenAI(env, requestBody?.message?.content || "");
     const taskId = crypto.randomUUID().replace(/-/g, "").slice(0, 22);
