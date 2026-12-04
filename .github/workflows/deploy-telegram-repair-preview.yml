@@ -1,4 +1,4 @@
-name: Deploy SYNORA Telegram repair preview # [deploy-preview]
+name: Deploy SYNORA Telegram repair preview # [deploy-preview] bridge-token-refresh
 
 on:
   workflow_dispatch:
