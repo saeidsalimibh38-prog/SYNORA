@@ -46,7 +46,7 @@ JSON body:
 
 `GET /api/tasks/{task_id}/result`
 
-Returns the latest assistant answer independently of image availability. The optional `media` field continues to represent the existing image/video path. The optional `files` array contains validated generic Manus attachments with `id`, `type`, `filename`, `mimeType`, `size`, and `downloadUrl` fields. Supported downloadable file kinds are LOG/TXT, JSON, ZIP, and APK. A missing image is reported only in image diagnostics and does not invalidate a text or file result.
+Returns the latest assistant answer independently of image availability. The optional `media` field continues to represent the existing image/video path. The optional `files` array contains validated generic Manus attachments with `id`, `type`, `filename`, `mimeType`, `size`, optional `checksum` and `validation`, and `downloadUrl` fields. Supported downloadable file kinds are LOG/TXT, JSON, ZIP, and APK. A missing image is reported only in image diagnostics and does not invalidate a text or file result.
 
 ## Download a Manus file attachment
 
