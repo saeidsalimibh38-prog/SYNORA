@@ -517,7 +517,7 @@ function geminiModelConfig(env) {
   return { primary, fallbackModels };
 }
 
-async function callGemini(env, input, previousInteractionId = null, preferredModel = null) {
+async function callGemini(env, input, previousInteractionId = null, preferredModel = null, timeoutMs = 90000) {
   const startedAt = Date.now();
   if (!env.GEMINI_API_KEY) throw geminiConfigurationError();
   const configured = geminiModelConfig(env);
@@ -550,7 +550,7 @@ async function callGemini(env, input, previousInteractionId = null, preferredMod
             input,
             ...(previousInteractionId ? { previous_interaction_id: previousInteractionId } : {})
           }),
-          signal: AbortSignal.timeout(90000)
+          signal: AbortSignal.timeout(Math.max(1000, Math.min(120000, Number(timeoutMs) || 90000)))
         });
       } catch (cause) {
         const error = new Error(cause?.name === "TimeoutError" ? "Google Gemini request timed out." : "Could not connect to Google Gemini.");
@@ -3286,32 +3286,29 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       // FLUX Schnell is substantially more reliable with an explicit English scene prompt.
       // Translate Persian (or any other input language) with the already-configured Gemini
       // provider before reserving image quota, so a translation failure consumes no image slot.
-      if (!env.GEMINI_API_KEY) {
-        return json({ ok: false, error: "برای تبدیل دقیق توضیح فارسی به دستور تصویری انگلیسی، اتصال Gemini روی Worker پیکربندی نشده است؛ سهمیهٔ تصویر مصرف نشد." }, 503);
-      }
-      let translatedPrompt;
-      try {
-        const translation = await callGemini(env, [{
-          type: "text",
-          text: [
-            "You are a professional text-to-image prompt translator.",
-            "Translate the user's image request into concise, natural English for an image-generation model.",
-            "Preserve the exact subject, setting, objects, actions, composition, time, lighting, and requested style.",
-            "Do not invent, omit, replace, or embellish any subject or object. Do not add people, children, animals, tents, or other elements unless explicitly requested.",
-            "Return only the English visual prompt. No explanation, headings, quotation marks, or alternatives.",
-            "USER REQUEST:",
-            prompt
-          ].join("\\n")
-        }]);
-        translatedPrompt = typeof translation?.answer === "string" ? translation.answer.trim() : "";
-        if (!translatedPrompt || translatedPrompt.length > 3000) throw new Error("Gemini returned an empty or oversized translation.");
-      } catch (cause) {
-        const error = new Error("تبدیل توضیح تصویر به انگلیسی با Gemini ناموفق بود؛ برای جلوگیری از ساخت تصویر نامرتبط، FLUX اجرا نشد و سهمیهٔ تصویر مصرف نشد.");
-        error.status = 503;
-        error.monitoringStage = "image_prompt_translation";
-        error.monitoringCode = "IMAGE_PROMPT_TRANSLATION_FAILED";
-        error.retryable = true;
-        throw error;
+      // Gemini improves English prompts, but it must never be a hard dependency
+      // for free image generation. Use a short best-effort translation and fall
+      // back to the user's original prompt if Gemini is unavailable or slow.
+      let translatedPrompt = prompt;
+      if (env.GEMINI_API_KEY) {
+        try {
+          const translation = await callGemini(env, [{
+            type: "text",
+            text: [
+              "You are a professional text-to-image prompt translator.",
+              "Translate the user's image request into concise, natural English for an image-generation model.",
+              "Preserve the exact subject, setting, objects, actions, composition, time, lighting, and requested style.",
+              "Do not invent, omit, replace, or embellish any subject or object. Do not add people, children, animals, tents, or other elements unless explicitly requested.",
+              "Return only the English visual prompt. No explanation, headings, quotation marks, or alternatives.",
+              "USER REQUEST:",
+              prompt
+            ].join("\\n")
+          }], null, null, 12000);
+          const candidate = typeof translation?.answer === "string" ? translation.answer.trim() : "";
+          if (candidate && candidate.length <= 3000) translatedPrompt = candidate;
+        } catch {
+          // Keep the original prompt; image generation remains available without Gemini.
+        }
       }
       const quotaNamespace = env.SYNORA_IDEMPOTENCY;
       if (!quotaNamespace || typeof quotaNamespace.idFromName !== "function") return json({ ok: false, error: "سامانهٔ سهمیهٔ رایگان تصویر در دسترس نیست." }, 503);
@@ -3330,7 +3327,7 @@ const imageReadMatch = url.pathname.match(/^\/api\/images\/([a-f0-9]{32})$/);
       let generated;
       try {
         const imagePrompt = [
-          "Create exactly the scene described below. The English description is a faithful translation of the user's original request.",
+          "Create exactly the scene described below. The description is the user's original request or a faithful translation and may be in any language.",
           "The requested subject and setting must be the unmistakable main focus. Do not add or substitute major subjects or objects.",
           "Follow the requested visual style and lighting precisely. For photorealistic cinematic requests, render a believable real-world photograph with natural materials and coherent lighting.",
           "No text, captions, logos, watermarks, borders, or decorative graphic design unless requested.",
