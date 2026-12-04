@@ -5,6 +5,8 @@ on:
     branches:
       - cloudflare-workers
       - synora-image-integration-20261202
+      - synora-web-worker
+      - fix/manus-generic-file-attachments
   pull_request:
     branches:
       - cloudflare-workers
@@ -19,5 +21,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Run attachment unit tests
+        run: npm test
       - name: Check JavaScript syntax
         run: npm run check
