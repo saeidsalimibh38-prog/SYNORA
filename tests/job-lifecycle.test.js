@@ -191,3 +191,57 @@ test("Durable Object keeps an alarm scheduled while a running job is still fresh
   assert.equal((await readPersistedJob(storage, "alarm-job-0003")).state, "running");
   assert.ok(storage.alarmAt > Date.now());
 });
+
+test("Durable Object Alarm reconciles tracked Manus jobs using task.detail without replaying task creation", async () => {
+  const { IdempotencyStore } = await import("../src/worker.js");
+  class AlarmStorage extends MemoryStorage {
+    constructor() { super(); this.alarmAt = null; }
+    async getAlarm() { return this.alarmAt; }
+    async setAlarm(timestamp) { this.alarmAt = timestamp; }
+    async deleteAlarm() { this.alarmAt = null; }
+  }
+  const storage = new AlarmStorage();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async url => {
+    const parsed = new URL(url);
+    calls.push(parsed.pathname + parsed.search);
+    const taskId = parsed.searchParams.get("task_id");
+    return new Response(JSON.stringify({
+      ok: true,
+      task: {
+        id: taskId,
+        status: "stopped",
+        has_running_background_jobs: taskId === "task-background-001"
+      }
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const store = new IdempotencyStore({ storage }, { MANUS_API_KEY: "test-key" });
+    for (const [jobId, taskId] of [
+      ["alarm-manus-done-001", "task-done-001"],
+      ["alarm-manus-bg-001", "task-background-001"]
+    ]) {
+      const record = {
+        ...createLifecycleRecord({ jobId, now: Date.now() - 60000 }),
+        state: "waiting",
+        task_id: taskId,
+        recovery_status: "tracked"
+      };
+      storage.values.set("synora:job:v1:" + jobId, record);
+    }
+    await store.alarm();
+    const completed = await readPersistedJob(storage, "alarm-manus-done-001");
+    const background = await readPersistedJob(storage, "alarm-manus-bg-001");
+    assert.equal(completed.state, "succeeded");
+    assert.equal(completed.provider_status, "stopped");
+    assert.equal(background.state, "waiting");
+    assert.equal(background.provider_status, "stopped");
+    assert.ok(background.next_poll_at > Date.now());
+    assert.ok(storage.alarmAt > Date.now());
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(path => path.startsWith("/v2/task.detail?")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
