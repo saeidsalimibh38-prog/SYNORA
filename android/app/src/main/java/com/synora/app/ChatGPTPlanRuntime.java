@@ -62,6 +62,7 @@ public final class ChatGPTPlanRuntime {
     private static final String RESPONSE_URL = RESOURCE + "/responses";
     private static final String PREFS = "synora_chatgpt_local_v1";
     private static final String CREDENTIALS = "encrypted_credentials";
+    private static final String PENDING_CLIENT_ID = "pending_oauth_client_id";
     private static final String HOST_ID = "ext_agent_host_id";
     private static final String KEY_ALIAS = "synora_chatgpt_oauth_aes_v1";
     private static final String REQUIRED_SCOPE = "chatgpt.tokens.use.direct";
@@ -96,6 +97,9 @@ public final class ChatGPTPlanRuntime {
                 String hostId = getOrCreateHostId();
                 JSONObject old = readCredentials();
                 String savedClientId = old == null ? "" : old.optString("client_id", "");
+                String pendingClientId = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getString(PENDING_CLIENT_ID, "");
+                String registeredClientId = savedClientId.isEmpty() ? pendingClientId : savedClientId;
                 String savedIdToken = old == null ? "" : old.optString("id_token", "");
 
                 String verifier = randomUrlSafe(48);
@@ -107,7 +111,8 @@ public final class ChatGPTPlanRuntime {
                     listener.setReuseAddress(true);
                     listener.setSoTimeout(300000);
                     String redirectUri = "http://127.0.0.1:" + listener.getLocalPort() + "/auth/callback";
-                    String requestedClientId = savedClientId.isEmpty() ? "dynamic_agent_client" : savedClientId;
+                    String requestedClientId = registeredClientId.isEmpty() ? "dynamic_agent_client" : registeredClientId;
+                    boolean registeringNewClient = "dynamic_agent_client".equals(requestedClientId);
                     String authUrl = buildAuthorizationUrl(requestedClientId, hostId, redirectUri, state, nonce, challenge, savedIdToken);
                     activity.runOnUiThread(() -> {
                         try {
@@ -127,14 +132,17 @@ public final class ChatGPTPlanRuntime {
                     String code = query.get("code");
                     String issuedClientId = query.get("client_id");
                     if (code == null || code.isEmpty()) throw new Exception("کد مجوز از OpenAI دریافت نشد.");
-                    if (savedClientId.isEmpty()) {
+                    if (registeringNewClient) {
                         if (issuedClientId == null || !issuedClientId.startsWith("oaiapp_")) {
                             throw new Exception("ثبت اولیهٔ کلاینت کامل نشد؛ شناسهٔ صادرشده دریافت نشد.");
                         }
-                    } else if (issuedClientId != null && !savedClientId.equals(issuedClientId)) {
+                        // Keep the issued client ID if code exchange fails with invalid_grant.
+                        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                                .putString(PENDING_CLIENT_ID, issuedClientId).apply();
+                    } else if (issuedClientId != null && !registeredClientId.equals(issuedClientId)) {
                         throw new Exception("شناسهٔ کلاینت برگشتی با حساب متصل‌شده مطابقت ندارد.");
                     }
-                    if (issuedClientId == null || issuedClientId.isEmpty()) issuedClientId = savedClientId;
+                    if (issuedClientId == null || issuedClientId.isEmpty()) issuedClientId = registeredClientId;
 
                     JSONObject tokenResponse = exchangeCode(code, issuedClientId, verifier, redirectUri);
                     String scopes = tokenResponse.optString("scope", "");
@@ -160,6 +168,8 @@ public final class ChatGPTPlanRuntime {
                     saved.put("expires_at", System.currentTimeMillis() + tokenResponse.optLong("expires_in", 3600) * 1000L);
                     saved.put("ext_agent_host_id", hostId);
                     saveCredentials(saved);
+                    appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                            .remove(PENDING_CLIENT_ID).apply();
                     activity.runOnUiThread(() -> callback.onSuccess(statusJson()));
                 }
             } catch (Exception e) {
