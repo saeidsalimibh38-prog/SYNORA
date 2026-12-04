@@ -100,6 +100,7 @@ public final class ChatGPTPlanRuntime {
                 String pendingClientId = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .getString(PENDING_CLIENT_ID, "");
                 String registeredClientId = savedClientId.isEmpty() ? pendingClientId : savedClientId;
+                String clientIdSource = !savedClientId.isEmpty() ? "saved" : (!pendingClientId.isEmpty() ? "pending" : "dynamic_registration");
                 String savedIdToken = old == null ? "" : old.optString("id_token", "");
 
                 String verifier = randomUrlSafe(48);
@@ -144,7 +145,17 @@ public final class ChatGPTPlanRuntime {
                     }
                     if (issuedClientId == null || issuedClientId.isEmpty()) issuedClientId = registeredClientId;
 
-                    JSONObject tokenResponse = exchangeCode(code, issuedClientId, verifier, redirectUri);
+                    JSONObject tokenResponse;
+                    try {
+                        tokenResponse = exchangeCode(code, issuedClientId, verifier, redirectUri);
+                    } catch (Exception exchangeError) {
+                        // Safe diagnostics only: never include the authorization code, verifier,
+                        // tokens, full client ID, or complete callback URL in user-visible errors.
+                        String diagnostic = " تشخیص امن: client_id_source=" + clientIdSource
+                                + "؛ callback_client_id=" + ((query.get("client_id") == null || query.get("client_id").isEmpty()) ? "missing" : "present")
+                                + "؛ state=valid؛ code=received؛ redirect=127.0.0.1/auth/callback؛ pkce=S256.";
+                        throw new Exception(cleanMessage(exchangeError.getMessage()) + diagnostic, exchangeError);
+                    }
                     String scopes = tokenResponse.optString("scope", "");
                     if (!hasScope(scopes, REQUIRED_SCOPE)) {
                         throw new Exception("ورود انجام شد، اما اجازهٔ استفاده از سهمیهٔ ChatGPT صادر نشد. مجوز استفاده از طرح را فعال کن و دوباره متصل شو.");
