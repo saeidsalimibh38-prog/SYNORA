@@ -66,3 +66,39 @@ test("rejects backwards time, backwards progress and invalid failure metadata", 
   assert.equal(failed.error_code, "PROVIDER_TIMEOUT");
   assert.equal(failed.finished_at, 12);
 });
+
+
+class MemoryStorage {
+  constructor() { this.values = new Map(); }
+  async get(key) { return this.values.get(key) ?? null; }
+  async transaction(callback) {
+    const txn = {
+      get: async key => this.values.get(key) ?? null,
+      put: async (key, value) => { this.values.set(key, value); }
+    };
+    return callback(txn);
+  }
+}
+
+test("persists jobs atomically, prevents duplicate creation and reads by id", async () => {
+  const { createPersistedJob, readPersistedJob } = await import("../src/core/job-lifecycle.js");
+  const storage = new MemoryStorage();
+  const record = createLifecycleRecord({ jobId: "persist-001", now: 100 });
+  const first = await createPersistedJob(storage, record);
+  const duplicate = await createPersistedJob(storage, record);
+  assert.equal(first.created, true);
+  assert.equal(duplicate.created, false);
+  assert.deepEqual(await readPersistedJob(storage, "persist-001"), record);
+  assert.equal(await readPersistedJob(storage, "missing"), null);
+});
+
+test("persists lifecycle transitions transactionally and rejects invalid transitions", async () => {
+  const { createPersistedJob, transitionPersistedJob, readPersistedJob } = await import("../src/core/job-lifecycle.js");
+  const storage = new MemoryStorage();
+  await createPersistedJob(storage, createLifecycleRecord({ jobId: "persist-002", now: 100 }));
+  const running = await transitionPersistedJob(storage, "persist-002", "running", { now: 110, progress: 10 });
+  assert.equal(running.state, "running");
+  assert.equal((await readPersistedJob(storage, "persist-002")).progress, 10);
+  await assert.rejects(() => transitionPersistedJob(storage, "persist-002", "accepted", { now: 120 }), /Invalid job state transition/);
+  assert.equal(await transitionPersistedJob(storage, "missing", "running", { now: 120 }), null);
+});
