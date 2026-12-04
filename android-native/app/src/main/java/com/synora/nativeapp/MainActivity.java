@@ -318,45 +318,52 @@ public class MainActivity extends Activity {
         if ("home".equals(page)) {
             addHomeProviderSelector(content);
             addHero(content);
-        } else {
-            addSectionTitle(content, pageTitle(page), "صفحه بومی اندروید");
-            String description;
-            switch (page) {
-                case "chat":
-                    description = "محیط گفتگوی اختصاصی SYNORA در حال آماده‌سازی است. اتصال به Manus، Gemini و OpenRouter در مرحله بعد به APIهای فعلی متصل می‌شود.";
-                    break;
-                case "media":
-                    description = "این بخش برای ساخت تصویر، ویرایش تصویر، انتخاب فایل مرجع و مشاهده گالری تصاویر طراحی می‌شود.";
-                    break;
-                case "video":
-                    description = "این بخش برای ساخت ویدیو با Manus، پیگیری وضعیت درخواست و مشاهده خروجی‌ها طراحی می‌شود.";
-                    break;
-                case "history":
-                    description = "فهرست گفتگوها و بازیابی تاریخچه از سرویس فعلی SYNORA در مرحله اتصال API پیاده‌سازی خواهد شد.";
-                    break;
-                case "tools":
-                    description = "ابزارهای جانبی، مدیریت فایل‌ها، پشتیبان‌گیری و گردش‌کار ساخت APK در این صفحه قرار می‌گیرند.";
-                    break;
-                default:
-                    description = "تنظیمات برنامه، وضعیت اتصال‌ها، انتخاب مدل و تنظیمات تجربه کاربری در این صفحه قرار می‌گیرند.";
-                    break;
-            }
-            addInfoPanel(content, description);
-            if ("settings".equals(page)) {
-                Button tokenButton = button("تنظیم توکن اتصال SYNORA", true);
-                LinearLayout.LayoutParams tokenParams = new LinearLayout.LayoutParams(-1, dp(50));
-                tokenParams.topMargin = dp(12);
-                content.addView(tokenButton, tokenParams);
-                tokenButton.setOnClickListener(v -> showTokenDialog(null));
-                addInfoPanel(content, "توکن فقط روی همین دستگاه و با Android Keystore به‌صورت رمزگذاری‌شده نگهداری می‌شود؛ داخل APK یا کد برنامه قرار نمی‌گیرد.");
-            }
-            addInfoPanel(content, "این نسخه فعلاً اسکلت بومی و ناوبری مستقل دارد. هیچ درخواست واقعی به ارائه‌دهندگان ارسال نمی‌کند و سایت یا Worker فعلی را تغییر نمی‌دهد.");
-            Button home = button("بازگشت به خانه", true);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
-            params.topMargin = dp(14);
-            content.addView(home, params);
-            home.setOnClickListener(v -> showPage("home"));
+            return;
         }
+        if ("settings".equals(page)) {
+            addSettingsScreen(content);
+            return;
+        }
+        addSectionTitle(content, pageTitle(page), "مدیریت ابزارهای SYNORA");
+        addInfoPanel(content, "برای دسترسی به ابزارهای مدیریتی، پشتیبان‌گیری، صندوق درخواست‌ها، گزارش‌ها و ساخت APK از مرکز مدیریت استفاده کن.");
+        Button openManagement = button("بازکردن مرکز مدیریت SYNORA", true);
+        content.addView(openManagement, new LinearLayout.LayoutParams(-1, dp(50)));
+        openManagement.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
+        Button home = button("بازگشت به خانه", false);
+        LinearLayout.LayoutParams homeParams = new LinearLayout.LayoutParams(-1, dp(46));
+        homeParams.topMargin = dp(9);
+        content.addView(home, homeParams);
+        home.setOnClickListener(v -> showPage("home"));
+    }
+
+    private void addSettingsScreen(LinearLayout content) {
+        addSectionTitle(content, "تنظیمات SYNORA", "اتصال امن و مدیریت فضای کاری");
+        addInfoPanel(content, "توکن اتصال فقط روی همین دستگاه و با Android Keystore به‌صورت رمزگذاری‌شده نگهداری می‌شود؛ داخل APK یا کد برنامه قرار نمی‌گیرد.");
+        Button token = button("تنظیم یا تغییر توکن SYNORA", true);
+        LinearLayout.LayoutParams tokenParams = new LinearLayout.LayoutParams(-1, dp(50));
+        tokenParams.bottomMargin = dp(9);
+        content.addView(token, tokenParams);
+        token.setOnClickListener(v -> showTokenDialog(null));
+
+        Button providers = button("انتخاب ارائه‌دهنده و مدل هوش مصنوعی", false);
+        LinearLayout.LayoutParams providerParams = new LinearLayout.LayoutParams(-1, dp(48));
+        providerParams.bottomMargin = dp(9);
+        content.addView(providers, providerParams);
+        providers.setOnClickListener(v -> loadProviders(providers));
+
+        Button management = button("مرکز مدیریت کامل SYNORA", false);
+        LinearLayout.LayoutParams managementParams = new LinearLayout.LayoutParams(-1, dp(48));
+        managementParams.bottomMargin = dp(9);
+        content.addView(management, managementParams);
+        management.setOnClickListener(v -> startActivity(new Intent(this, NativeManagementActivity.class)));
+
+        Button health = button("سلامت سرویس و آمار مصرف", false);
+        content.addView(health, new LinearLayout.LayoutParams(-1, dp(48)));
+        health.setOnClickListener(v -> {
+            Intent intent = new Intent(this, NativeManagementActivity.class);
+            intent.putExtra("open_monitoring", true);
+            startActivity(intent);
+        });
     }
 
 
