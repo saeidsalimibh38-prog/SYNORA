@@ -4,6 +4,7 @@ import { isRetryableStatus } from "./core/error-policy.js";
 import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
 import { TASK_ID_PATTERN } from "./core/job-model.js";
 import { createExecutionPlan } from "./core/coordinator.js";
+import { createPersistedJob, readPersistedJob, transitionPersistedJob } from "./core/job-lifecycle.js";
 const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -2136,6 +2137,29 @@ export class IdempotencyStore {
       });
     }
     const storageKey = "request:" + input.key;
+    if (input.action === "job_create") {
+      if (!input.record || typeof input.record.job_id !== "string") return json({ ok: false, error: "A valid job record is required." }, 400);
+      try {
+        const result = await createPersistedJob(this.ctx.storage, input.record);
+        return json({ ok: true, created: result.created, job: result.record }, result.created ? 201 : 200);
+      } catch {
+        return json({ ok: false, error: "Job could not be stored." }, 500);
+      }
+    }
+    if (input.action === "job_read") {
+      if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id)) return json({ ok: false, error: "Invalid job ID." }, 400);
+      const record = await readPersistedJob(this.ctx.storage, input.job_id);
+      return record ? json({ ok: true, job: record }) : json({ ok: false, error: "Job not found." }, 404);
+    }
+    if (input.action === "job_transition") {
+      if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id) || typeof input.next_state !== "string") return json({ ok: false, error: "Invalid job transition input." }, 400);
+      try {
+        const record = await transitionPersistedJob(this.ctx.storage, input.job_id, input.next_state, { now: input.now, progress: input.progress, errorCode: input.error_code });
+        return record ? json({ ok: true, job: record }) : json({ ok: false, error: "Job not found." }, 404);
+      } catch (error) {
+        return json({ ok: false, error: error instanceof Error ? error.message : "Invalid job transition." }, 409);
+      }
+    }
     if (input.action === "inspect") {
       const existing = await this.ctx.storage.get(storageKey);
       if (!existing) return json({ ok: true, found: false, state: "not_found" });
@@ -3074,6 +3098,19 @@ async function handle(request, env) {
       return json({ ok: false, error: "در حال حاضر وضعیت درخواست قابل بررسی نیست." }, 503);
     }
     return json(data);
+  }
+
+  const jobMatch = url.pathname.match(/^\\/api\\/jobs\\/([A-Za-z0-9._:-]{8,100})$/);
+  if (request.method === "GET" && jobMatch) {
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+    const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
+    const response = await stub.fetch("https://jobs.internal/read", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_read", key: "job-store", job_id: jobMatch[1] })
+    });
+    const data = await response.json().catch(() => null);
+    return json(data || { ok: false, error: "Job status is temporarily unavailable." }, response.status);
   }
 
   if (request.method === "GET" && url.pathname === "/api/verify") {
