@@ -189,7 +189,7 @@ public class MainActivity extends Activity {
         chatgptCardParams.topMargin = dp(18);
         page.addView(chatgptCard, chatgptCardParams);
         chatgptCard.addView(label("اتصال رسمی ChatGPT", 15, TEXT, true));
-        TextView chatgptStatus = label(chatGPT.statusJson().contains("\\"connected\\":true")
+        TextView chatgptStatus = label(chatGPT.statusJson().contains("\"connected\":true")
                 ? "متصل روی همین دستگاه" : "هنوز متصل نشده است", 11, MUTED, false);
         LinearLayout.LayoutParams chatgptStatusParams = new LinearLayout.LayoutParams(-1, -2);
         chatgptStatusParams.topMargin = dp(5);
@@ -208,7 +208,7 @@ public class MainActivity extends Activity {
             chatgptStatus.setText("مرورگر را باز کن و مجوزهای SYNORA را بررسی کن...");
             chatGPT.connect(this, new ChatGPTPlanRuntime.Callback() {
                 @Override public void onSuccess(String value) {
-                    chatgptStatus.setText(value.contains("\\"connected\\":true")
+                    chatgptStatus.setText(value.contains("\"connected\":true")
                             ? "ChatGPT متصل شد؛ مجوز استفاده از طرح فعال است." : "ورود انجام شد؛ وضعیت مجوز را بررسی کن.");
                     connectChatGPT.setEnabled(true);
                     Toast.makeText(MainActivity.this, "اتصال ChatGPT ثبت شد.", Toast.LENGTH_LONG).show();
@@ -393,7 +393,7 @@ public class MainActivity extends Activity {
     }
 
     private void showChatGPTTestDialog() {
-        if (!chatGPT.statusJson().contains("\\"connected\\":true")) {
+        if (!chatGPT.statusJson().contains("\"connected\":true")) {
             Toast.makeText(this, "ابتدا ChatGPT را متصل کن.", Toast.LENGTH_SHORT).show();
             return;
         }
