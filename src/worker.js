@@ -294,7 +294,7 @@ async function normalizeHistoryItems(items) {
         media = { type: message.media.type, ...(typeof message.media.id === "string" ? { id: message.media.id } : {}), ...(message.media.type === "video" && typeof message.media.url === "string" && isAllowedManusAttachmentUrl(message.media.url) ? { url: message.media.url, filename: String(message.media.filename || "SYNORA-video.mp4").slice(0, 120) } : {}), ...(typeof message.media.prompt === "string" ? { prompt: message.media.prompt } : {}) };
       }
       const files = Array.isArray(message.files) && message.role === "assistant"
-        ? message.files.slice(0, 8).filter(file => file && typeof file === "object" && typeof file.id === "string" && /^[a-f0-9]{32}$/.test(file.id) && typeof file.filename === "string" && file.filename.length <= 180 && typeof file.mimeType === "string" && ["text/plain", "text/plain; charset=utf-8", "application/json", "application/zip", "application/vnd.android.package-archive"].includes(file.mimeType) && Number.isSafeInteger(Number(file.size)) && Number(file.size) >= 0 && Number(file.size) <= MAX_FILE_BYTES).map(file => ({ id: file.id, type: ["text", "json", "zip", "apk"].includes(file.type) ? file.type : "text", filename: safeManusFilename(file.filename, "download.bin"), mimeType: file.mimeType, size: Number(file.size), downloadUrl: "/api/files/" + file.id }))
+        ? message.files.slice(0, 8).filter(file => file && typeof file === "object" && typeof file.id === "string" && /^[a-f0-9]{32}$/.test(file.id) && typeof file.filename === "string" && file.filename.length <= 180 && typeof file.mimeType === "string" && ["text/plain", "text/plain; charset=utf-8", "application/json", "application/zip", "application/vnd.android.package-archive"].includes(file.mimeType) && Number.isSafeInteger(Number(file.size)) && Number(file.size) >= 0 && Number(file.size) <= MAX_FILE_BYTES).map(file => ({ id: file.id, type: ["text", "json", "zip", "apk"].includes(file.type) ? file.type : "text", filename: safeManusFilename(file.filename, "download.bin"), mimeType: file.mimeType, size: Number(file.size), ...(typeof file.checksum === "string" && /^[a-f0-9]{64}$/.test(file.checksum) ? { checksum: file.checksum } : {}), ...(typeof file.validation === "string" && ["valid_json", "invalid_json_downloadable", "signature_or_text_validated"].includes(file.validation) ? { validation: file.validation } : {}), downloadUrl: "/api/files/" + file.id }))
         : [];
       messages.push({ role: message.role, content: message.content, at: Number.isFinite(Number(message.at)) ? Number(message.at) : Date.now(), ...(media ? { media } : {}), ...(files.length ? { files } : {}) });
     }
@@ -1310,7 +1310,7 @@ export async function storeManusGenericFileAttachments(env, taskId, finalMessage
         const bytes = await env.SYNORA_HISTORY.get("file:v1:" + id, "arrayBuffer");
         if (cached && cached.id === id && metaRaw && bytes) {
           const meta = JSON.parse(metaRaw);
-          output.push({ id, type: meta.type, filename: meta.filename, mimeType: meta.mime_type, size: meta.size, downloadUrl: "/api/files/" + id });
+          output.push({ id, type: meta.type, filename: meta.filename, mimeType: meta.mime_type, size: meta.size, checksum: meta.checksum, validation: meta.validation, downloadUrl: "/api/files/" + id });
           continue;
         }
       }
@@ -1365,7 +1365,7 @@ export async function storeManusGenericFileAttachments(env, taskId, finalMessage
       await env.SYNORA_HISTORY.put(cacheKey, JSON.stringify({ id, checksum }), { expirationTtl: 60 * 60 * 24 * 30 });
     } catch { continue; }
     totalStored += size;
-    output.push({ id, type: info.kind, filename, mimeType: info.mimeType, size, downloadUrl: "/api/files/" + id });
+    output.push({ id, type: info.kind, filename, mimeType: info.mimeType, size, checksum, validation, downloadUrl: "/api/files/" + id });
   }
   return output;
 }
