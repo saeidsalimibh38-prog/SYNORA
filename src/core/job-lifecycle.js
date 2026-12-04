@@ -110,7 +110,9 @@ export async function transitionPersistedJob(storage, jobId, nextState, options 
     const key = JOB_STORAGE_PREFIX + jobId;
     const current = await txn.get(key);
     if (!current) return null;
-    const next = { ...transitionJob(current, nextState, options) };
+    const next = current.state === nextState && nextState === "waiting" && typeof options.taskId === "string"
+      ? { ...current }
+      : { ...transitionJob(current, nextState, options) };
     if (typeof options.taskId === "string" && options.taskId.trim()) {
       if (!/^[A-Za-z0-9._:-]{1,200}$/.test(options.taskId)) throw new TypeError("Invalid taskId.");
       next.task_id = options.taskId;
