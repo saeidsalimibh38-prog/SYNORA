@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { createTask, getTaskMessages, sendTaskMessage } from "./providers/manus.js";
+import { handleTelegramUpdate, replyToTelegramInbox } from "./telegram.js";
 
 const HOST = process.env.HOST || "0.0.0.0";
 const PORT = Number(process.env.PORT || 3000);
@@ -50,9 +51,36 @@ const server = createServer(async (req, res) => {
     return json(res, 200, { ok: true, service: "SYNORA", version: "0.1.0" });
   }
 
+  if (req.method === "POST" && url.pathname === "/telegram/webhook") {
+    const expected = process.env.TELEGRAM_WEBHOOK_SECRET || "";
+    const actual = req.headers["x-telegram-bot-api-secret-token"] || "";
+    const a = Buffer.from(actual);
+    const b = Buffer.from(expected);
+    if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+      return json(res, 401, { ok: false, error: "Invalid Telegram webhook secret." });
+    }
+    try {
+      const update = await bodyJson(req);
+      await handleTelegramUpdate(update);
+      return json(res, 200, { ok: true });
+    } catch (error) {
+      const status = Number.isInteger(error.status) ? error.status : 502;
+      return json(res, status, { ok: false, error: error.message || "Telegram update failed." });
+    }
+  }
+
   if (!authorized(req)) return json(res, 401, { ok: false, error: "Unauthorized" });
 
   try {
+    if (req.method === "POST" && url.pathname === "/api/telegram/reply") {
+      const input = await bodyJson(req);
+      const result = await replyToTelegramInbox({
+        issueNumber: Number(input.issue_number),
+        message: input.message
+      });
+      return json(res, 200, result);
+    }
+
     if (req.method === "POST" && url.pathname === "/api/tasks") {
       const input = await bodyJson(req);
       if (typeof input.message !== "string" || !input.message.trim()) {
