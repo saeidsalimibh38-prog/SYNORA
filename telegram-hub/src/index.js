@@ -1530,7 +1530,7 @@ export default {
       }
       const authorization = request.headers.get("authorization") || "";
       const match = authorization.match(/^Bearer\s+(.+)$/i);
-      if (!match || !constantTimeEqual(taskId, env.GITHUB_ACTIONS_TOKEN)) {
+      if (!match || !constantTimeEqual(match[1], env.GITHUB_ACTIONS_TOKEN)) {
         return json({ ok: false, error: "unauthorized" }, 401);
       }
       let payload;
