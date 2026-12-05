@@ -42,7 +42,7 @@ async function manusRequest(env, path, options = {}) {
   return data;
 }
 
-export async function createManusTask(env, { text, title } = {}) {
+export async function createManusTask(env, { text, title, fileId = null } = {}) {
   const message = String(text || "").trim();
   if (!message) throw new TypeError("A non-empty Manus task message is required.");
   if (message.length > 20000) throw new RangeError("Manus task message is too long.");
@@ -50,7 +50,7 @@ export async function createManusTask(env, { text, title } = {}) {
   return manusRequest(env, "/v2/task.create", {
     method: "POST",
     body: JSON.stringify({
-      message: { content: message },
+      message: { content: fileId ? [{ type: "text", text: message }, { type: "file", file_id: String(fileId) }] : message },
       ...(title ? { title: String(title).slice(0, 120) } : {}),
       share_visibility: "private"
     })
@@ -76,11 +76,11 @@ export async function getManusTaskDetail(env, taskId) {
   return manusRequest(env, "/v2/task.detail?" + query.toString());
 }
 
-export async function sendManusTaskMessage(env, taskId, text) {
+export async function sendManusTaskMessage(env, taskId, text, fileId = null) {
   const message = String(text || "").trim();
   if (!taskId || typeof taskId !== "string" || !message) throw new TypeError("A task ID and non-empty follow-up message are required.");
   return manusRequest(env, "/v2/task.sendMessage", {
     method: "POST",
-    body: JSON.stringify({ task_id: taskId, message: { content: message } })
+    body: JSON.stringify({ task_id: taskId, message: { content: fileId ? [{ type: "text", text: message }, { type: "file", file_id: String(fileId) }] : message } })
   });
 }
