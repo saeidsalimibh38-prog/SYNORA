@@ -92,7 +92,7 @@ async function readJson(response, provider) {
   return data;
 }
 
-export async function generateText(env, providerId, prompt) {
+export async function generateText(env, providerId, prompt, history = [], modelOverride = null) {
   const input = String(prompt || "").trim();
   if (!input) throw new TypeError("A non-empty prompt is required.");
   if (input.length > 12000) throw new RangeError("Prompt is too long.");
@@ -107,7 +107,7 @@ export async function generateText(env, providerId, prompt) {
     const response = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key.trim() },
-      body: JSON.stringify({ contents: [{ parts: [{ text: input }] }] }),
+      body: JSON.stringify({ contents: [...(Array.isArray(history) ? history.slice(-20).map(item => ({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: String(item.content || "") }] })) : []), { role: "user", parts: [{ text: input }] }] }),
       signal: AbortSignal.timeout(30000)
     });
     const data = await readJson(response, "gemini");
@@ -129,7 +129,7 @@ export async function generateText(env, providerId, prompt) {
         "http-referer": "https://synora.ai",
         "x-title": "SYNORA Telegram Hub"
       },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: input }] }),
+      body: JSON.stringify({ model, messages: [...(Array.isArray(history) ? history.slice(-40) : []), { role: "user", content: input }] }),
       signal: AbortSignal.timeout(30000)
     });
     const data = await readJson(response, "openrouter");
