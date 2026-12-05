@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > wrangler.synora-preview.toml <<EOF
-          name = "synora-web-gh-preview"
+          name = "synora-unified-preview"
           main = "src/worker.js"
           compatibility_date = "2026-11-27"
           workers_dev = true
@@ -138,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 12); do
-            if curl --fail --silent --show-error --max-time 10 https://synora-web-gh-preview.saeidsalimissb76.workers.dev/health | jq -e '.ok == true' >/dev/null; then
+            if curl --fail --silent --show-error --max-time 10 https://synora-unified-preview.saeidsalimissb76.workers.dev/health | jq -e '.ok == true' >/dev/null; then
               echo "SYNORA unified Preview is healthy."
               exit 0
             fi
@@ -149,6 +149,6 @@ jobs:
 
       - name: Confirm deployment target
         run: |
-          echo "Target: synora-web-gh-preview"
+          echo "Target: synora-unified-preview"
           echo "Production Worker synora-web was not targeted."
           echo "Telegram Inbox Worker and Telegram webhook were not changed."
