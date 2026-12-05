@@ -163,7 +163,7 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
       path,
       size_bytes: bytes.length,
       url: data.content.html_url,
-      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/HEAD/" + path.split("/").map(encodeURIComponent).join("/")
+      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/main/" + path.split("/").map(encodeURIComponent).join("/")
     });
   }
   return saved;
