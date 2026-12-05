@@ -1,0 +1,63 @@
+name: Inspect live SYNORA Telegram target
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/inspect-live-telegram-target.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read current Telegram webhook destination (read-only)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
+          info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          printf '%s' "$info" | jq -e '.ok == true' >/dev/null
+          url="$(printf '%s' "$info" | jq -r '.result.url // empty')"
+          pending="$(printf '%s' "$info" | jq -r '.result.pending_update_count // 0')"
+          echo "CURRENT_WEBHOOK_URL=$url" >> "$GITHUB_OUTPUT"
+          echo "Telegram webhook URL: ${url:-NOT_SET}"
+          echo "Pending updates: $pending"
+        id: webhook
+
+      - name: Inspect matching Cloudflare Worker metadata (read-only)
+        if: steps.webhook.outputs.CURRENT_WEBHOOK_URL != ''
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
+          WEBHOOK_URL: ${{ steps.webhook.outputs.CURRENT_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$CF_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          test -n "$CF_API_TOKEN" || { echo "::error::Missing SYNORA_HUB_CLOUDFLARE_API_TOKEN"; exit 1; }
+          host="$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$WEBHOOK_URL")"
+          candidate="${host%%.*}"
+          echo "Worker hostname candidate: $candidate"
+          scripts="$(curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $CF_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts")"
+          printf '%s' "$scripts" | jq -e '.success == true' >/dev/null
+          names="$(printf '%s' "$scripts" | jq -r '.result[].id' | grep -Ei 'telegram|inbox|hub' || true)"
+          echo "Telegram-related Worker scripts in this Cloudflare account:"
+          printf '%s\n' "${names:-NONE_FOUND}"
+          if printf '%s\n' "$names" | grep -Fxq "$candidate"; then
+            echo "Matching Worker settings (binding names/types only; no secret values):"
+            settings="$(curl --fail --silent --show-error --max-time 20 \
+              -H "Authorization: Bearer $CF_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/$candidate/settings")"
+            printf '%s' "$settings" | jq -e '.success == true' >/dev/null
+            printf '%s' "$settings" | jq -c '.result.bindings // [] | map({name, type, class_name, id, namespace_id})'
+          else
+            echo "The webhook hostname did not exactly match a listed Worker script name; no deployment attempted."
+          fi
