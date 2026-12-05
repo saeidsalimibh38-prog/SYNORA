@@ -301,12 +301,13 @@ export default {
       await telegramSend(env, message.chat.id, "فعلاً دریافت درخواست متنی فعال است. پشتیبانی از فایل‌ها در مرحله بعد اضافه می‌شود.");
       return json({ ok: true, ignored: true, reason: "unsupported_message_type" });
     }
-    if (/^\\/models(?:@\\w+)?$/i.test(raw)) {
+    if (raw === "/models" || raw.startsWith("/models@")) {
       const lines = listProviders(env).map(provider => {
         const state = provider.available ? "آماده" : provider.configured ? "نیازمند تکمیل آداپتور" : provider.mode === "planned" ? "در صف اتصال" : "نیازمند Secret";
         return "• " + provider.label + " — " + state;
       });
-      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:\\n" + lines.join("\\n") + "\\n\\nGemini و OpenRouter برای استفاده به Secretهای جداگانه نیاز دارند. مسیریابی چندمدلی در مرحله بعد فعال می‌شود.");
+      const newline = String.fromCharCode(10);
+      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "Gemini و OpenRouter برای استفاده به Secretهای جداگانه نیاز دارند. مسیریابی چندمدلی در مرحله بعد فعال می‌شود.");
       return json({ ok: true, models: true });
     }
     if (/^\/(?:start|help)(?:@\w+)?$/i.test(raw)) {
