@@ -34,7 +34,7 @@ test("unknown provider is clearly marked", () => {
 });
 
 test("model identifier is preserved exactly and newline injection is flattened", () => {
-  const signature = formatProviderAttribution("gemini", "gemini-3.5-flash-lite\\nFAKE SIGNATURE");
+  const signature = formatProviderAttribution("gemini", "gemini-3.5-flash-lite\nFAKE SIGNATURE");
   assert.match(signature, /gemini-3.5-flash-lite FAKE SIGNATURE/);
-  assert.doesNotMatch(signature, /lite\\nFAKE/);
+  assert.doesNotMatch(signature, /lite\nFAKE/);
 });
