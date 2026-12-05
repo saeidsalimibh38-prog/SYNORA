@@ -148,6 +148,9 @@ export class HubState {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         if (String(input.chatId) !== project.chatId || String(input.ownerId) !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        project.continuationArmed = input.continueNext === true;
+        project.updatedAt = Date.now();
+        await this.ctx.storage.put("project:" + project.id, project);
         await this.ctx.storage.put("activeProject:" + project.chatId + ":" + project.ownerId, project.id);
         return json({ ok: true, project });
       }
