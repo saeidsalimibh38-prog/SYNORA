@@ -1,7 +1,9 @@
 name: Verify SYNORA GitHub artifact token
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - rebuild/telegram-hub-v1
 
 permissions:
   contents: read
@@ -27,21 +29,18 @@ jobs:
           repo = os.environ["REPO"]
           branch = os.environ["BRANCH"]
           path = f"artifacts/diagnostics/github-token-check-{os.environ['RUN_ID']}.txt"
-          payload = b"SYNORA preview token write verification. Temporary diagnostic file.\n"
+          payload = b"SYNORA preview token write verification. Temporary diagnostic file.\\n"
           api = f"https://api.github.com/repos/{repo}/contents/{path}"
 
           def request(method, url, data=None):
               body = None if data is None else json.dumps(data).encode()
-              req = urllib.request.Request(
-                  url, data=body, method=method,
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "Accept": "application/vnd.github+json",
-                      "X-GitHub-Api-Version": "2022-11-28",
-                      "Content-Type": "application/json",
-                      "User-Agent": "SYNORA-preview-token-check"
-                  }
-              )
+              req = urllib.request.Request(url, data=body, method=method, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Content-Type": "application/json",
+                  "User-Agent": "SYNORA-preview-token-check"
+              })
               try:
                   with urllib.request.urlopen(req, timeout=25) as res:
                       raw = res.read()
@@ -66,8 +65,7 @@ jobs:
                   raise RuntimeError("GitHub did not confirm file creation.")
 
               _, check = request("GET", api + f"?ref={branch}")
-              decoded = base64.b64decode(check.get("content", ""))
-              if decoded != payload:
+              if base64.b64decode(check.get("content", "")) != payload:
                   raise RuntimeError("Read-back verification did not match.")
 
               request("DELETE", api, {
