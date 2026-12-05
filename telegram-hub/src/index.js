@@ -450,19 +450,45 @@ async function handleManusWebhook(request, env) {
 }
 
 function diagnosticFields(value, depth = 0) {
-  if (!value || typeof value !== "object" || depth > 2) return [];
-  const allowed = /(status|error|fail|stop|reason|code|request.?id|trace.?id|task.?id|event.?type|created.?at|updated.?at|timestamp)/i;
+  if (!value || typeof value !== "object" || depth > 3) return [];
+  const allowed = /(status|error|fail|stop|reason|code|request.?id|trace.?id|task.?id|event.?type|created.?at|updated.?at|timestamp|agent.?status|waiting.?for)/i;
   const rows = [];
-  for (const [key, item] of Object.entries(value).slice(0, 40)) {
+  for (const [key, item] of Object.entries(value).slice(0, 50)) {
     if (!allowed.test(key)) continue;
     if (item === null || ["string", "number", "boolean"].includes(typeof item)) {
-      const rendered = String(item).replace(/[\\r\\n]+/g, " ").slice(0, 180);
+      const rendered = String(item).replace(/[\r\n]+/g, " ").slice(0, 200);
       if (rendered) rows.push(key + "=" + rendered);
-    } else if (depth < 2 && item && typeof item === "object" && !Array.isArray(item)) {
+    } else if (depth < 3 && item && typeof item === "object") {
       rows.push(...diagnosticFields(item, depth + 1));
     }
   }
-  return rows.slice(0, 16);
+  return rows.slice(0, 24);
+}
+
+function diagnosticText(value, depth = 0) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(item => diagnosticText(item, depth + 1)).filter(Boolean).join(" ");
+  if (!value || typeof value !== "object" || depth > 4) return "";
+  if (typeof value.text === "string") return value.text;
+  if (typeof value.content === "string") return value.content;
+  return Object.values(value).map(item => diagnosticText(item, depth + 1)).filter(Boolean).join(" ");
+}
+
+function diagnosticTimestamp(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return "";
+  const date = new Date(number < 1e12 ? number * 1000 : number);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC");
+}
+
+function safeDiagnosticMessage(value) {
+  return String(value || "")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+/gi, "$1[redacted]")
+    .replace(/(api[_ -]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, 620);
 }
 
 function buildManusDiagnostics(detail, history) {
@@ -470,21 +496,54 @@ function buildManusDiagnostics(detail, history) {
   const messages = Array.isArray(history?.messages) ? history.messages : [];
   const eventTypes = [...new Set(messages.map(item => String(item?.type || item?.event_type || "unknown")))].slice(0, 12);
   const rows = [
-    "گزارش تشخیصی فقط‌خواندنی Manus",
-    "وضعیت Task: " + String(task.status || "نامشخص"),
-    "کلیدهای Task: " + Object.keys(task).slice(0, 24).join(", "),
+    "گزارش تشخیصی تکمیلی Manus (فقط‌خواندنی)",
+    "وضعیت Task: " + String(task.status || detail?.status || "نامشخص"),
+    "Task ID: " + String(task.id || task.task_id || "نامشخص"),
+    "زمان آخرین فعالیت: " + (diagnosticTimestamp(task.last_activity_at || task.updated_at) || "نامشخص"),
+    "کلیدهای Task: " + Object.keys(task).slice(0, 28).join(", "),
+    ...diagnosticFields(detail).map(item => "پاسخ API · " + item),
     ...diagnosticFields(task).map(item => "Task · " + item),
-    "تعداد پیام‌های بررسی‌شده: " + messages.length,
-    "نوع رویدادها: " + (eventTypes.join(", ") || "رویداد متنی موجود نیست")
+    "تعداد رویدادهای بررسی‌شده: " + messages.length,
+    "انواع رویدادها: " + (eventTypes.join(", ") || "موجود نیست")
   ];
-  for (const [index, item] of messages.slice(0, 20).entries()) {
+
+  const recent = messages.slice(0, 18);
+  for (const [index, item] of recent.entries()) {
+    const type = String(item?.type || item?.event_type || "unknown");
     const payload = item?.assistant_message || item?.user_message || item?.tool_message || item?.message || item;
-    const fields = diagnosticFields(item).concat(diagnosticFields(payload));
-    rows.push("رویداد " + (index + 1) + ": type=" + String(item?.type || item?.event_type || "unknown")
-      + " | keys=" + Object.keys(item || {}).slice(0, 18).join(", ")
-      + (fields.length ? " | " + [...new Set(fields)].slice(0, 8).join("; ") : ""));
+    const fields = [...new Set(diagnosticFields(item).concat(diagnosticFields(payload)))].slice(0, 7);
+    const time = diagnosticTimestamp(item?.timestamp || item?.created_at);
+    rows.push("رویداد " + (index + 1) + " · " + type + (time ? " · " + time : "")
+      + (fields.length ? "\n  " + fields.join("; ") : ""));
   }
-  return rows.join("\n").slice(0, 3600);
+
+  const assistant = messages.filter(item => item?.type === "assistant_message").slice(0, 7).reverse();
+  if (assistant.length) {
+    rows.push("متن پیام‌های اخیر Manus:");
+    for (const item of assistant) {
+      const body = safeDiagnosticMessage(diagnosticText(item?.assistant_message?.content ?? item?.assistant_message ?? item?.content ?? item?.message?.content));
+      if (body) rows.push((diagnosticTimestamp(item?.timestamp) || "زمان نامشخص") + " · Manus: " + body);
+      const attachments = item?.assistant_message?.attachments;
+      if (Array.isArray(attachments) && attachments.length) {
+        rows.push("  پیوست‌ها: " + attachments.slice(0, 6).map(file =>
+          String(file?.file_name || file?.filename || "فایل") + (file?.mime_type ? " (" + String(file.mime_type).slice(0, 50) + ")" : "")
+        ).join("، "));
+      }
+    }
+  } else {
+    rows.push("متن پیام دستیار در پاسخ تاریخچه پیدا نشد.");
+  }
+
+  const userMessages = messages.filter(item => item?.type === "user_message").slice(0, 2).reverse();
+  if (userMessages.length) {
+    rows.push("آخرین درخواست‌های ثبت‌شده:");
+    for (const item of userMessages) {
+      const body = safeDiagnosticMessage(diagnosticText(item?.user_message?.content ?? item?.user_message ?? item?.content));
+      if (body) rows.push("درخواست: " + body);
+    }
+  }
+
+  return rows.join("\n").slice(0, 3700);
 }
 
 async function answerTelegramCallback(env, callbackId, text = "") {
