@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   dedupeKey,
   formatTelegramStatus,
@@ -62,6 +63,35 @@ test("rejects an unauthorized structured comment while preserving issue-owner co
   }), false);
 });
 
+test("relays ordinary Manus comments only when the actor is allowlisted", () => {
+  const args = {
+    issueAuthor: "owner",
+    repositoryOwner: "owner",
+    body: "Manus update: files have been inspected."
+  };
+  assert.equal(isAuthorizedComment({ ...args, commentAuthor: "manus-bot", configuredActors: "manus-bot" }), true);
+  assert.equal(isAuthorizedComment({ ...args, commentAuthor: "random-user", configuredActors: "manus-bot" }), false);
+  assert.equal(isAuthorizedComment({ ...args, commentAuthor: "owner" }), true);
+});
+
+test("formats ordinary comments for Telegram without internal markers", () => {
+  const output = execFileSync(process.execPath, ["scripts/format-manus-comment.mjs"], {
+    encoding: "utf8",
+    env: { ...process.env, COMMENT_BODY: "A normal Manus update.\\n<!-- internal marker -->", ISSUE_NUMBER: "105" }
+  });
+  assert.equal(output, "A normal Manus update.");
+});
+
+test("formats structured Manus status comments without exposing the JSON marker", () => {
+  const body = makeStatusComment(event({ status: "running", checkpoint: "" }));
+  const output = execFileSync(process.execPath, ["scripts/format-manus-comment.mjs"], {
+    encoding: "utf8",
+    env: { ...process.env, COMMENT_BODY: body, ISSUE_NUMBER: "105" }
+  });
+  assert.match(output, /در حال اجرا/);
+  assert.doesNotMatch(output, /SYNORA_STATUS/);
+});
+
 test("rejects incomplete status reports instead of inventing missing fields", () => {
   const incomplete = `<!-- SYNORA_STATUS ${JSON.stringify({
     schema: "synora-status/v1",
@@ -79,6 +109,12 @@ test("requires an error detail for an error event", () => {
   const parsed = parseStatusComment(`<!-- SYNORA_STATUS ${JSON.stringify(event({ status: "error", checkpoint: "", error: "" }))} -->`);
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /error is required/);
+});
+
+test("accepts Worker acceptance without claiming Manus has started", () => {
+  const parsed = parseStatusComment(`<!-- SYNORA_STATUS ${JSON.stringify(event({ status: "accepted", checkpoint: "" }))} -->`);
+  assert.equal(parsed.ok, true);
+  assert.match(formatTelegramStatus(parsed.event, 105), /پذیرش درخواست توسط Worker Preview/);
 });
 
 test("formats only observed fields in the Telegram message", () => {
