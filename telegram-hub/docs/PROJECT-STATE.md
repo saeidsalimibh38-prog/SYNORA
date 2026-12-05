@@ -49,7 +49,7 @@ Development branch: `feat/project-guardian-preview`
 Draft PR: https://github.com/saeidsalimibh38-prog/SYNORA/pull/125
 
 Project Guardian v1 is an opt-in, read-only monitor:
-- Controls: `/guardian`, `/guardian on`, `/guardian off`, and a button under Telegram Tracking.
+- Controls: `/guardian`, `/guardian on`, `/guardian off`, and a dedicated button on the Telegram home keyboard.
 - Reuses the existing five-minute scheduled trigger.
 - Reuses `HUB_STATE` to store owner-scoped enabled settings and monitoring snapshots.
 - Uses the existing `GITHUB_ACTIONS_TOKEN` to read linked GitHub Issue state/comment activity and recent GitHub Actions results.
