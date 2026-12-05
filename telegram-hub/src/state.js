@@ -289,6 +289,8 @@ export class HubState {
           } else if (action === "completion") {
             job.state = "completed";
             job.resultMessage = String(input.message || "");
+            job.provider = String(input.provider || job.provider || "unknown").slice(0, 80);
+            job.model = input.model ? String(input.model).slice(0, 160) : null;
             job.attachments = Array.isArray(input.attachments) ? input.attachments : [];
             job.completionEventId = String(input.eventId || "");
           } else {
