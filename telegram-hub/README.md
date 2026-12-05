@@ -19,10 +19,15 @@ A clean, private-first Telegram AI hub. This folder is the new implementation bo
 4. Signed Manus webhook receiver with RSA-SHA256 verification and timestamp replay protection.
 5. Task-ID correlation and idempotent event processing.
 6. Automatic Telegram delivery of Manus completion text and HTTPS attachment links.
+9. GitHub review inbox for Manus-bound Telegram requests, with a durable issue link and explicit ChatGPT review before a separate execution issue is created.
 7. Waiting-state notification when Manus asks for additional input.
 8. Automated contract tests for storage, dispatch, and webhook event state.
 
-Not yet implemented: Telegram file intake, interactive replies to Manus questions, and production activation.
+Not yet implemented: Telegram file intake, interactive replies to Manus questions, binary upload of GitHub-relayed Manus outputs into Telegram, and production activation.
+
+## GitHub review relay
+
+When `/use manus` is selected, a Telegram request is stored as a `[SYNORA-INBOX]` GitHub Issue and its link is returned to the group. The inbox Issue is deliberately not marked as an executable Manus request. ChatGPT reviews it when the user brings its link into the active ChatGPT conversation, then creates a separate `[SYNORA]` execution Issue using the existing default-branch Manus bridge. This is an asynchronous GitHub relay, not a background connection to the ChatGPT model runtime. The Preview Worker needs the `GITHUB_ACTIONS_TOKEN` secret with permission to create repository Issues; do not put its value in source control or chat.
 
 ## Deliberately not in v1
 
