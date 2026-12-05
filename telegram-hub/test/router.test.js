@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyRequest, parseBridgePrefix } from "../src/router.js";
+import { classifyRequest, parseBridgePrefix, resolveRoute } from "../src/router.js";
 
 test("natural-language project and build requests use the GitHub bridge", () => {
   for (const prompt of [
@@ -43,4 +43,14 @@ test("explicit GitHub bridge prefix forces bridge routing and is removed from ta
 
 test("ordinary mentions of GitHub do not force the bridge", () => {
   assert.equal(classifyRequest("GitHub چیست؟").route, "model");
+});
+
+
+test("Manus is the default direct agent; GitHub bridge is explicit only", () => {
+  assert.equal(resolveRoute(false, "auto"), "manus");
+  assert.equal(resolveRoute(false, "manus"), "manus");
+  assert.equal(resolveRoute(false, "gemini"), "gemini");
+  assert.equal(resolveRoute(false, "openrouter"), "openrouter");
+  assert.equal(resolveRoute(true, "auto"), "github");
+  assert.equal(resolveRoute(true, "gemini"), "github");
 });
