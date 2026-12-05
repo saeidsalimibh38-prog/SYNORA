@@ -1,8 +1,7 @@
 name: SYNORA Manus Bridge Preview
 
 on:
-  issues:
-    types: [opened, reopened]
+  workflow_dispatch:
 
 permissions:
   issues: write
