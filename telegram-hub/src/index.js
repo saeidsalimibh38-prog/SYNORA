@@ -667,7 +667,7 @@ async function handleManusWebhook(request, env) {
           const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + index, () =>
             telegramSendManusDocument(env, job.chatId, attachment));
           const result = delivery.result;
-          if (result?.validation?.ok || delivery.duplicate) deliveredIndices.add(index);
+          if (result?.validation?.ok || (delivery.duplicate && delivery.state === "done")) deliveredIndices.add(index);
           else deliveryFailures.push({ fileName: String(attachment.file_name || attachment.filename || "output"), reason: "artifact_validation_not_confirmed" });
         } catch (error) {
           deliveryFailures.push({
@@ -1149,7 +1149,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
       const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + i, () =>
         telegramSendManusDocument(env, job.chatId, sourceAttachments[i]));
       const sent = delivery.result;
-      if (sent?.validation?.ok || delivery.duplicate) delivered.add(i);
+      if (sent?.validation?.ok || (delivery.duplicate && delivery.state === "done")) delivered.add(i);
       else failures.push({ fileName: sourceAttachments[i].file_name || sourceAttachments[i].filename || "output", reason: "artifact_validation_not_confirmed" });
     } catch (error) {
       failures.push({ fileName: sourceAttachments[i].file_name || sourceAttachments[i].filename || "output", reason: String(error?.code || error?.message || "telegram_delivery_failed").slice(0, 160) });
