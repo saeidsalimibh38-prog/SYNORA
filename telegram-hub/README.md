@@ -13,14 +13,16 @@ A clean, private-first Telegram AI hub. This folder is the new implementation bo
 
 ## v1 scope
 
-1. Telegram webhook + health endpoint.
-2. Isolated Manus API v2 adapter with task creation, message polling, and follow-up support.
-2. Owner/group authorization and safe update idempotency.
-3. Text requests and bounded document attachments.
-4. Central request parser/planner interface.
-5. One provider adapter first (Manus), with explicit capability and status reporting.
-6. Job lifecycle, retry policy, result/file delivery, and audit-safe diagnostics.
-7. Automated unit/contract tests with mocked Telegram and provider APIs.
+1. Telegram webhook + health endpoint with strict owner/group authorization.
+2. Isolated Manus API v2 adapter for task creation and status/message lookup.
+3. Durable job lifecycle and Telegram update idempotency.
+4. Signed Manus webhook receiver with RSA-SHA256 verification and timestamp replay protection.
+5. Task-ID correlation and idempotent event processing.
+6. Automatic Telegram delivery of Manus completion text and HTTPS attachment links.
+7. Waiting-state notification when Manus asks for additional input.
+8. Automated contract tests for storage, dispatch, and webhook event state.
+
+Not yet implemented: Telegram file intake, interactive replies to Manus questions, and production activation.
 
 ## Deliberately not in v1
 
