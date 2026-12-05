@@ -1239,6 +1239,10 @@ async function handleTelegramCallback(query, env) {
       "پروژه‌های GitHub: " + Object.keys(snapshot?.issues || {}).length,
       "گردش‌کارهای پایش‌شده: " + Object.keys(snapshot?.runs || {}).length,
       snapshot?.checkedAt ? "آخرین بررسی: " + new Date(snapshot.checkedAt).toLocaleString("fa-IR") : "هنوز بررسی اولیه انجام نشده است.",
+      snapshot?.health ? "سلامت GitHub Actions: " + (snapshot.health.githubActions === "ok" ? "سالم" : "خطا") : "سلامت GitHub Actions: هنوز بررسی نشده",
+      snapshot?.health ? "خواندن Issueها: " + (snapshot.health.issueReads === "ok" ? "سالم" : "نیازمند بررسی (" + Number(snapshot.health.issueReadFailures || 0) + ")") : "خواندن Issueها: هنوز بررسی نشده",
+      snapshot?.health ? "تحویل هشدارها: " + (snapshot.health.notifications === "ok" ? "سالم" : "دارای خطا (" + Number(snapshot.health.notificationFailures || 0) + ")") : "تحویل هشدارها: هنوز بررسی نشده",
+      snapshot?.health?.lastError ? "آخرین خطا: " + snapshot.health.lastError : "",
       "",
       "نگهبان تغییر وضعیت Issueها، فعالیت تازه و نتیجه Buildهای GitHub Actions را بررسی می‌کند. این نسخه فقط گزارش می‌دهد و هیچ کدی را خودکار تغییر یا Deploy نمی‌کند."
     ];
@@ -1577,12 +1581,21 @@ async function runProjectGuardian(env) {
   const stored = await stateRequest(env, "/guardian" + query);
   if (stored.settings?.enabled !== true) return;
 
+  const health = {
+    githubActions: "ok",
+    issueReads: "ok",
+    notifications: "ok",
+    issueReadFailures: 0,
+    notificationFailures: 0,
+    lastError: null
+  };
   const projectData = await stateRequest(env, "/projects" + query);
   let workflowRuns = Object.values(stored.snapshot?.runs || {});
   try {
     workflowRuns = await fetchGuardianWorkflowRuns(env);
-  } catch {
-    // Keep the last known workflow snapshot if GitHub Actions read access is temporarily unavailable.
+  } catch (error) {
+    health.githubActions = "error";
+    health.lastError = String(error?.code || error?.message || "github_actions_read_failed").replace(/[\\r\\n]+/g, " ").slice(0, 160);
   }
   const projects = (projectData.projects || [])
     .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
@@ -1594,16 +1607,23 @@ async function runProjectGuardian(env) {
   const issueResults = await Promise.all(projects.map(async project => {
     try {
       const issue = await fetchGuardianIssue(env, project.githubIssueNumber);
-      return [String(issue.number), issue];
-    } catch {
-      return null;
+      return { issue };
+    } catch (error) {
+      return { error: String(error?.code || error?.message || "github_issue_read_failed").replace(/[\\r\\n]+/g, " ").slice(0, 160) };
     }
   }));
-  for (const result of issueResults) if (result) issues[result[0]] = result[1];
+  for (const result of issueResults) {
+    if (result.issue) issues[String(result.issue.number)] = result.issue;
+    else {
+      health.issueReadFailures++;
+      health.issueReads = "partial";
+      health.lastError = health.lastError || result.error;
+    }
+  }
 
   const runs = {};
   for (const run of workflowRuns) runs[run.id] = run;
-  const current = { checkedAt: Date.now(), issues, runs };
+  const current = { checkedAt: Date.now(), issues, runs, health };
   const events = buildGuardianEvents(stored.snapshot, current);
 
   for (const event of events) {
@@ -1617,9 +1637,15 @@ async function runProjectGuardian(env) {
       event.detail,
       event.branch ? "شاخه: " + event.branch : "",
       event.url || ""
-    ].filter(Boolean).join("\n");
+    ].filter(Boolean).join("\\n");
     const keyboard = event.url ? { inline_keyboard: [[{ text: "🔗 مشاهده در GitHub", url: event.url }]] } : null;
-    await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard)).catch(() => {});
+    try {
+      await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard));
+    } catch (error) {
+      health.notificationFailures++;
+      health.notifications = "partial";
+      health.lastError = health.lastError || String(error?.code || error?.message || "telegram_notification_failed").replace(/[\\r\\n]+/g, " ").slice(0, 160);
+    }
   }
 
   await stateRequest(env, "/guardian", "POST", {
