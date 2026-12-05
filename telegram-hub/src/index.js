@@ -33,45 +33,38 @@ function isOwnerMessage(message, env) {
 
 function buildCommandsHelp() {
   return [
-    "📖 راهنمای SYNORA",
+    "📖 راهنمای فرمان‌های پیشرفته",
     "",
-    "درخواست عادی: خواسته‌ات را مستقیم بنویس؛ SYNORA مسیر مناسب را انتخاب می‌کند.",
+    "برای استفاده روزمره نیازی به فرمان نیست؛ درخواستت را مستقیم بنویس.",
     "",
-    "فرمان‌های اصلی:",
-    "/start — شروع و نمایش راهنمای کوتاه.",
-    "/commands یا /help — نمایش همین راهنما.",
-    "/models — دیدن عامل‌ها و وضعیت آماده‌بودن آن‌ها.",
-    "/use auto — بازگشت به انتخاب خودکار عامل.",
-    "/use manus — انتخاب Manus برای پاسخ‌گویی متنیِ دستی.",
-    "/use gemini یا /use openrouter — انتخاب مدل متنی، اگر فعال باشد.",
-    "/status JOB_ID — بررسی وضعیت درخواست با شناسه پیگیری.",
+    "تنظیم عامل:",
+    "/models — مشاهده عامل‌های آماده.",
+    "/use auto — انتخاب خودکار عامل (حالت پیشنهادی).",
+    "/use manus یا /use gemini یا /use openrouter — انتخاب دستی، در صورت فعال بودن.",
     "",
-    "آرشیو خروجی Manus (فقط Preview؛ بدون ساخت Task تازه):",
-    "/archive_latest — پیدا کردن آخرین Task متوقف‌شده و آرشیو فایل‌هایش.",
-    "/archive_task TASK_ID — آرشیو فایل‌های یک Task مشخص.",
-    "/archive_status TASK_ID — دیدن فایل‌های آرشیوشده؛ فقط GitHub را می‌خواند.",
+    "پیگیری:",
+    "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
     "",
-    "قابلیت‌های دکمه‌ای:",
-    "پروژه‌های من — انتخاب و ادامه پروژه‌های قبلی.",
-    "پروژه جدید — ساخت فضای کاری مستقل.",
-    "پروژه فعال — مشاهده پروژه انتخاب‌شده.",
-    "وضعیت پروژه — مشاهده وضعیت Task و ابزارهای تشخیصی.",
-    "درخواست‌های اخیر — دیدن آخرین درخواست‌ها.",
-    "پل گیت‌هاب — ارسال درخواست به صف بررسی GitHub برای گردش‌کار بازبینی.",
+    "آرشیو خروجی Manus در Preview:",
+    "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
+    "/archive_task TASK_ID — آرشیو Task مشخص.",
+    "/archive_status TASK_ID — مشاهده فایل‌های آرشیوشده.",
     "",
-    "نکته: برای آرشیو، Task باید متوقف شده باشد و فایل خروجی قابل دانلود داشته باشد. آرشیو فعلی فقط روی شاخه Preview انجام می‌شود و به Production دست نمی‌زند."
+    "این فرمان‌های آرشیو Task جدید نمی‌سازند و به Production دست نمی‌زنند. Task باید متوقف شده و فایل قابل دانلود داشته باشد."
   ].join("\\n");
 }
 
 function mainKeyboard() {
   return { inline_keyboard: [
-    [{ text: "🧠 انتخاب مدل", callback_data: "menu:models" }, { text: "📁 پروژه‌های من", callback_data: "project:list" }],
-    [{ text: "🆕 پروژه جدید", callback_data: "project:new" }, { text: "📌 پروژه فعال", callback_data: "project:active" }],
-    [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
-    [{ text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
-    [{ text: "📖 راهنمای فرمان‌ها", callback_data: "commands:help" }],
-    [{ text: "🏠 منوی اصلی", callback_data: "menu:home" }]
+    [{ text: "💬 انجام کار و گفت‌وگو", callback_data: "menu:work" }],
+    [{ text: "📁 پروژه‌های من", callback_data: "menu:projects" }],
+    [{ text: "📊 پیگیری و دریافت خروجی", callback_data: "menu:tracking" }],
+    [{ text: "⚙️ ابزارها و تنظیمات", callback_data: "menu:tools" }]
   ] };
+}
+
+function sectionKeyboard(rows) {
+  return { inline_keyboard: [...rows, [{ text: "🏠 بازگشت به صفحه اصلی", callback_data: "menu:home" }]] };
 }
 
 function providerKeyboard(env) {
@@ -1040,7 +1033,39 @@ async function handleTelegramCallback(query, env) {
   }
   await answerTelegramCallback(env, query.id);
   const chatId = message.chat.id, ownerId = query.from.id, data = String(query.data || "");
-  if (data === "menu:home") { await telegramSend(env, chatId, "پنل کنترل SYNORA آماده است. برای دیدن راهنمای کامل فرمان‌ها، دکمه «راهنمای فرمان‌ها» را بزن یا /commands را بفرست."); return; }
+  if (data === "menu:home") {
+    await telegramSend(env, chatId, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
+    return;
+  }
+  if (data === "menu:work") {
+    await telegramSend(env, chatId, "💬 انجام کار و گفت‌وگو\n\nدرخواست، سؤال یا توضیح پروژه‌ات را همین‌جا به زبان عادی بنویس. SYNORA مسیر مناسب را انتخاب می‌کند. برای تغییر عامل، «انتخاب عامل» را بزن.", sectionKeyboard([
+      [{ text: "🧠 انتخاب عامل هوش مصنوعی", callback_data: "menu:models" }]
+    ]));
+    return;
+  }
+  if (data === "menu:projects") {
+    await telegramSend(env, chatId, "📁 پروژه‌های من\n\nبرای ساخت یک فضای کاری جدا، پروژه جدید را بزن. برای برگشتن به کار قبلی، فهرست پروژه‌ها را باز کن.", sectionKeyboard([
+      [{ text: "📂 فهرست و ادامه پروژه‌ها", callback_data: "project:list" }],
+      [{ text: "🆕 ساخت پروژه جدید", callback_data: "project:new" }],
+      [{ text: "📌 نمایش پروژه فعال", callback_data: "project:active" }]
+    ]));
+    return;
+  }
+  if (data === "menu:tracking") {
+    await telegramSend(env, chatId, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی و وضعیت پروژه‌ها را ببینی. برای آرشیو آخرین خروجی Manus از فرمان /archive_latest استفاده کن؛ این فرمان Task تازه‌ای نمی‌سازد و فقط در Preview آرشیو می‌کند.", sectionKeyboard([
+      [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
+      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }]
+    ]));
+    return;
+  }
+  if (data === "menu:tools") {
+    await telegramSend(env, chatId, "⚙️ ابزارها و تنظیمات\n\nعامل هوش مصنوعی را بررسی یا انتخاب کن، یا اگر لازم است درخواست را از مسیر بازبینی GitHub بفرست.", sectionKeyboard([
+      [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
+      [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
+      [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
+    ]));
+    return;
+  }
   if (data === "commands:help") {
     await telegramSendLongText(env, chatId, buildCommandsHelp(), "");
     return;
