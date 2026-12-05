@@ -452,14 +452,14 @@ export default {
         return "• " + provider.label + " — " + state;
       });
       const newline = String.fromCharCode(10);
-      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "برای انتخاب عامل پیش‌فرض از /use manus یا /use gemini یا /use openrouter استفاده کن.");
+      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "حالت خودکار: /use auto — پل GitHub: /use manus — مدل متنی: /use gemini یا /use openrouter");
       return json({ ok: true, models: true });
     }
     if (raw === "/use" || raw.startsWith("/use ")) {
       const selected = raw.slice(4).trim().toLowerCase();
       if (!selected) {
         const current = await getSelectedProvider(env);
-        await telegramSend(env, message.chat.id, "عامل فعلی: " + current + "\\nبرای تغییر: /use manus یا /use gemini یا /use openrouter");
+        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
         return json({ ok: true, provider: current });
       }
       if (!["auto", "manus", "gemini", "openrouter"].includes(selected)) {
@@ -467,7 +467,7 @@ export default {
         return json({ ok: false, error: "provider_not_supported" });
       }
       const info = listProviders(env).find(item => item.id === selected);
-      if (!info?.available) {
+      if (selected !== "auto" && !info?.available) {
         await telegramSend(env, message.chat.id, "این عامل هنوز آماده نیست. ابتدا Secret مربوط به آن را در Worker ثبت کن.");
         return json({ ok: false, error: "provider_not_configured" });
       }
