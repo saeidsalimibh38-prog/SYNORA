@@ -488,3 +488,28 @@ test("safe recovery records waiting and completed outcomes without changing the 
   assert.equal(current.recoveryLeaseUntil, null);
   assert.equal(current.taskId, "keep-existing-task-8301");
 });
+
+
+test("stale recovery queue excludes jobs already resolved by recovery", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  for (const [updateId, recoveryStatus] of [[9101, "completed"], [9102, "waiting"], [9103, "review"], [9104, "running"]]) {
+    const intake = await hub.fetch(new Request("https://hub-state/intake", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ updateId, chatId: "-5338351363", ownerId: "5777213371", text: "Recovery filter test " + recoveryStatus })
+    }));
+    const job = (await intake.json()).job;
+    await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ taskId: "recovery-filter-" + updateId })
+    }));
+    const stored = await hub.ctx.storage.get("job:" + job.id);
+    stored.recoveryStatus = recoveryStatus;
+    stored.lastProgressAt = Date.now() - 6 * 60 * 1000;
+    await hub.ctx.storage.put("job:" + job.id, stored);
+  }
+  const response = await hub.fetch(new Request("https://hub-state/jobs/stale?chatId=-5338351363&ownerId=5777213371"));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].taskId, "recovery-filter-9104");
+});
