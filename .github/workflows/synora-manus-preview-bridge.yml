@@ -34,14 +34,29 @@ jobs:
           set -euo pipefail
           payload="$(jq -n --argjson issue_number "$ISSUE_NUMBER" --arg title "$ISSUE_TITLE" --arg body "$ISSUE_BODY" --arg repository "$REPOSITORY" '{issue_number:$issue_number,title:$title,body:$body,repository:$repository}')"
           response_file="$(mktemp)"
-          trap 'rm -f "$response_file"' EXIT
-          http_code="$(curl --silent --show-error --max-time 60 -o "$response_file" -w "%{http_code}" -X POST "$SYNORA_WORKER_URL/api/bridge/tasks" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data-binary "$payload")"
-          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true and (.task_id | type == "string")' "$response_file" >/dev/null; then
-            error_message="$(jq -r '.error.message // .error // .message // empty' "$response_file" 2>/dev/null || true)"
-            echo "::error::Preview bridge rejected request: ${error_message:-unexpected response}"
+          headers_file="$(mktemp)"
+          curl_error_file="$(mktemp)"
+          trap 'rm -f "$response_file" "$headers_file" "$curl_error_file"' EXIT
+          if ! http_code="$(curl --silent --show-error --max-time 60 -D "$headers_file" -o "$response_file" -w "%{http_code}" -X POST "$SYNORA_WORKER_URL/api/bridge/tasks" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data-binary "$payload" 2>"$curl_error_file")"; then
+            curl_message="$(tr '\n\r' ' ' < "$curl_error_file" | cut -c1-200)"
+            echo "::error::Preview bridge transport failure before response; curl: ${curl_message:-no details}. No automatic retry was attempted."
             exit 1
           fi
-          echo "Manus task accepted by Preview Worker."
+          content_type="$(grep -i '^content-type:' "$headers_file" | tail -n 1 | tr -d '\r' | cut -d: -f2- | xargs || true)"
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true and (.task_id | type == "string")' "$response_file" >/dev/null 2>&1; then
+            error_message="$(jq -r 'if (.error | type) == "object" then (.error.message // .error.code // empty) elif (.error | type) == "string" then .error else (.message // .code // empty) end' "$response_file" 2>/dev/null | tr '\n\r' ' ' | cut -c1-240 || true)"
+            if [ -z "$error_message" ]; then
+              if jq -e . "$response_file" >/dev/null 2>&1; then
+                error_message="valid JSON but missing expected ok/task_id fields"
+              else
+                body_bytes="$(wc -c < "$response_file" | tr -d ' ')"
+                error_message="non-JSON response; body_bytes=${body_bytes:-unknown}"
+              fi
+            fi
+            echo "::error::Preview bridge rejected request: HTTP ${http_code}; content-type=${content_type:-missing}; detail=${error_message}. No automatic retry was attempted."
+            exit 1
+          fi
+          echo "Manus task accepted by Preview Worker (HTTP $http_code; content-type=${content_type:-unknown})."
       - name: Wait for Manus answer and comment on the issue
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
