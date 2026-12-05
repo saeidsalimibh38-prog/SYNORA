@@ -21,7 +21,7 @@ test("Telegram inbox creates a review-only GitHub issue with return markers", as
     assert.equal(result.number, 123);
     assert.equal(captured.url, "https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues");
     assert.equal(captured.options.headers.authorization, "Bearer test-token");
-    assert.match(body.title, /^\\[SYNORA-INBOX\\]/);
+    assert.match(body.title, /^\[SYNORA-INBOX\]/);
     assert.match(body.body, /<!-- SYNORA_TELEGRAM_INBOX -->/);
     assert.match(body.body, /<!-- SYNORA_TELEGRAM_CHAT_ID:-5338351363 -->/);
     assert.match(body.body, /<!-- SYNORA_JOB_ID:job-123 -->/);
