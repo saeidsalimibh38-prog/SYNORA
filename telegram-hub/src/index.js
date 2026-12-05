@@ -9,6 +9,7 @@ import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegr
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
+import { fetchGuardianIssue, fetchGuardianWorkflowRuns, buildGuardianEvents } from "./guardian.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -45,6 +46,7 @@ function buildCommandsHelp() {
     "",
     "پیگیری:",
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
+    "/guardian — مشاهده وضعیت نگهبان پروژه‌ها؛ /guardian on یا /guardian off برای فعال/غیرفعال‌سازی.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -87,6 +89,7 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "archive_task", description: "آرشیو یک Task با شناسه آن" },
     { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
     { command: "status", description: "پیگیری درخواست با شناسه آن" },
+    { command: "guardian", description: "وضعیت و تنظیم نگهبان پروژه‌ها" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" }
   ];
   const scopes = [
@@ -1205,7 +1208,8 @@ async function handleTelegramCallback(query, env) {
   if (data === "menu:tracking") {
     await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی و وضعیت پروژه‌ها را ببینی. برای آرشیو آخرین خروجی Manus از فرمان /archive_latest استفاده کن؛ این فرمان Task تازه‌ای نمی‌سازد و فقط در Preview آرشیو می‌کند.", sectionKeyboard([
       [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
-      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }]
+      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }],
+      [{ text: "🛡 نگهبان هوشمند پروژه‌ها", callback_data: "guardian:status" }]
     ]));
     return;
   }
@@ -1214,6 +1218,33 @@ async function handleTelegramCallback(query, env) {
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
+    ]));
+    return;
+  }
+  if (data === "guardian:status" || data === "guardian:enable" || data === "guardian:disable") {
+    let status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    if (data === "guardian:enable" || data === "guardian:disable") {
+      status = await stateRequest(env, "/guardian", "POST", {
+        action: "settings", chatId: String(chatId), ownerId: String(ownerId), enabled: data === "guardian:enable"
+      });
+      status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    }
+    const enabled = status.settings?.enabled === true;
+    const snapshot = status.snapshot;
+    const lines = [
+      "🛡 نگهبان هوشمند پروژه‌ها",
+      "",
+      "وضعیت: " + (enabled ? "فعال" : "خاموش"),
+      "بررسی دوره‌ای: هر ۵ دقیقه",
+      "پروژه‌های GitHub: " + Object.keys(snapshot?.issues || {}).length,
+      "گردش‌کارهای پایش‌شده: " + Object.keys(snapshot?.runs || {}).length,
+      snapshot?.checkedAt ? "آخرین بررسی: " + new Date(snapshot.checkedAt).toLocaleString("fa-IR") : "هنوز بررسی اولیه انجام نشده است.",
+      "",
+      "نگهبان تغییر وضعیت Issueها، فعالیت تازه و نتیجه Buildهای GitHub Actions را بررسی می‌کند. این نسخه فقط گزارش می‌دهد و هیچ کدی را خودکار تغییر یا Deploy نمی‌کند."
+    ];
+    await telegramEdit(env, chatId, message.message_id, lines.join("\\n"), sectionKeyboard([
+      [{ text: enabled ? "⏸ خاموش‌کردن نگهبان" : "▶️ فعال‌کردن نگهبان", callback_data: enabled ? "guardian:disable" : "guardian:enable" }],
+      [{ text: "🔄 تازه‌سازی وضعیت", callback_data: "guardian:status" }]
     ]));
     return;
   }
@@ -1537,6 +1568,60 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   return { state: qualityStatus, eventId };
 }
 
+async function runProjectGuardian(env) {
+  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID
+      || !env.TELEGRAM_BOT_TOKEN || !env.GITHUB_ACTIONS_TOKEN) return;
+  const chatId = String(env.TELEGRAM_ALLOWED_CHAT_ID);
+  const ownerId = String(env.TELEGRAM_OWNER_USER_ID);
+  const query = "?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId);
+  const stored = await stateRequest(env, "/guardian" + query);
+  if (stored.settings?.enabled !== true) return;
+
+  const [projectData, workflowRuns] = await Promise.all([
+    stateRequest(env, "/projects" + query),
+    fetchGuardianWorkflowRuns(env)
+  ]);
+  const projects = (projectData.projects || [])
+    .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
+    .slice(0, 20);
+
+  const issues = { ...(stored.snapshot?.issues || {}) };
+  const issueResults = await Promise.all(projects.map(async project => {
+    try {
+      const issue = await fetchGuardianIssue(env, project.githubIssueNumber);
+      return [String(issue.number), issue];
+    } catch {
+      return null;
+    }
+  }));
+  for (const result of issueResults) if (result) issues[result[0]] = result[1];
+
+  const runs = {};
+  for (const run of workflowRuns) runs[run.id] = run;
+  const current = { checkedAt: Date.now(), issues, runs };
+  const events = buildGuardianEvents(stored.snapshot, current);
+
+  for (const event of events) {
+    const prefix = event.type === "workflow_failure" ? "🚨 شکست Build" :
+      event.type === "workflow_success" ? "✅ Build موفق" :
+      event.type === "issue_state" ? "📌 تغییر وضعیت پروژه" : "💬 فعالیت تازه پروژه";
+    const message = [
+      "🛡 نگهبان هوشمند SYNORA",
+      prefix,
+      event.title || "پروژه GitHub",
+      event.detail,
+      event.branch ? "شاخه: " + event.branch : "",
+      event.url || ""
+    ].filter(Boolean).join("\\n");
+    const keyboard = event.url ? { inline_keyboard: [[{ text: "🔗 مشاهده در GitHub", url: event.url }]] } : null;
+    await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard)).catch(() => {});
+  }
+
+  await stateRequest(env, "/guardian", "POST", {
+    action: "snapshot", chatId, ownerId, snapshot: current
+  });
+}
+
 async function runSafeRecovery(env) {
   if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN) return;
   const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
@@ -1586,6 +1671,7 @@ async function runSafeRecovery(env) {
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runSafeRecovery(env).catch(() => {}));
+    ctx.waitUntil(runProjectGuardian(env).catch(() => {}));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1697,6 +1783,27 @@ export default {
     await stateRequest(env, "/events/" + encodeURIComponent(telegramUpdateEventId) + "/done", "POST", {});
 
     const raw = String(message.text || message.caption || "").trim();
+    const guardianCommand = raw.match(/^\/guardian(?:@\\w+)?(?:\\s+(on|off))?$/i);
+    if (guardianCommand) {
+      const requested = String(guardianCommand[1] || "").toLowerCase();
+      if (requested) {
+        await stateRequest(env, "/guardian", "POST", {
+          action: "settings",
+          chatId: String(message.chat.id),
+          ownerId: String(message.from.id),
+          enabled: requested === "on"
+        });
+      }
+      const status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
+      const enabled = status.settings?.enabled === true;
+      await telegramSend(env, message.chat.id,
+        "🛡 نگهبان هوشمند پروژه‌ها: " + (enabled ? "فعال" : "خاموش")
+        + "\\nبررسی خودکار هر ۵ دقیقه انجام می‌شود."
+        + "\\nفرمان‌ها: /guardian on و /guardian off"
+        + "\\nاین نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد.");
+      return json({ ok: true, guardian: enabled });
+    }
+
 
     // Normalize invisible separators that can be introduced by Telegram clients,
     // then parse the command and task ID as independent tokens.
