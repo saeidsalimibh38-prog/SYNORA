@@ -324,11 +324,11 @@ export class HubState {
             job.recoveryAttempts = Number(job.recoveryAttempts || 0) + 1;
             job.lastRecoveryAt = now;
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "recovery_claimed", at: now }].slice(-30);
-          } else if (input.action === "running" || input.action === "review") {
+          } else if (["running", "waiting", "review", "completed"].includes(input.action)) {
             job.recoveryLeaseUntil = null;
             job.recoveryStatus = input.action;
             job.recoveryDetail = String(input.detail || "").slice(0, 300);
-            if (input.action === "running") { job.lastProgressAt = now; job.updatedAt = now; }
+            if (["running", "waiting", "completed"].includes(input.action)) { job.lastProgressAt = now; job.updatedAt = now; }
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "recovery_" + input.action, at: now }].slice(-30);
           } else if (input.action === "release") {
             job.recoveryLeaseUntil = null;
