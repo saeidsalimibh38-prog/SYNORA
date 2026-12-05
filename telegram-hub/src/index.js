@@ -5,7 +5,7 @@ import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
-import { createTelegramInboxIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub } from "./github.js";
+import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
@@ -358,6 +358,16 @@ async function submitToManus(job, env, project, attachmentDocument = null) {
     const uploaded = attachmentDocument ? await uploadTelegramDocumentToManus(env, attachmentDocument) : null;
     const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {});
     const taskText = uploaded ? buildAttachmentTaskPrompt(projectPrompt, uploaded.filename) : projectPrompt;
+    if (project) {
+      const thread = await appendTelegramProjectIssueUpdate(env, {
+        project, job, chatId: job.chatId, ownerId: job.ownerId, text: job.text
+      });
+      Object.assign(project, thread);
+      await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/touch", "POST", {
+        chatId: job.chatId, ownerId: job.ownerId, githubIssueNumber: thread.githubIssueNumber,
+        githubIssueUrl: thread.githubIssueUrl, name: project.name
+      });
+    }
     if (project?.taskId) {
       await sendManusTaskMessage(env, project.taskId, taskText, uploaded?.fileId || null);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/followup", "POST", { projectId: project.id });
@@ -1110,7 +1120,8 @@ async function sendProjectStatus(env, chatId, project, isActive) {
   if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
   const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
   const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه همین پروژه، دکمه ادامه را بزن." : project.provider ? "\nعامل پروژه: " + project.provider + (project.model ? "\nمدل: " + project.model : "") + "\nتاریخچه مکالمه این پروژه ذخیره شده است." : "\nهنوز عامل یا Task برای این پروژه ثبت نشده است.";
-  const keyboard = (project.taskId || project.provider) ? { inline_keyboard: [
+  const keyboard = (project.taskId || project.provider || project.githubIssueUrl) ? { inline_keyboard: [
+    ...(project.githubIssueUrl ? [[{ text: "🐙 باز کردن Issue اصلی GitHub", url: project.githubIssueUrl }]] : []),
     [{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }],
     ...(project.provider === "gemini" || project.provider === "openrouter" ? [[{ text: "🗂 مشاهده تاریخچه گفتگو", callback_data: "project:history:" + project.id }]] : []),
     ...(project.taskId ? [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] : [])
@@ -1251,8 +1262,12 @@ async function handleTelegramCallback(query, env) {
   }
   if (data.startsWith("project:delete-confirm:")) {
     const projectId = data.slice("project:delete-confirm:".length);
+    const listedAgain = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listedAgain.projects || []).find(item => item.id === projectId);
+    if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
+    if (project.githubIssueNumber) await closeTelegramProjectIssue(env, project.githubIssueNumber);
     const deleted = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/delete", "POST", { chatId, ownerId });
-    await telegramSend(env, chatId, deleted.deleted ? "پروژه از فهرست SYNORA حذف شد. Task و فایل‌های GitHub حذف نشده‌اند." : "پروژه حذف نشد.");
+    await telegramSend(env, chatId, deleted.deleted ? "پروژه از فهرست فعال SYNORA خارج شد و Issue اصلی GitHub بسته شد. مخزن و فایل‌های پروژه حذف نشده‌اند." : "پروژه حذف نشد.");
     return;
   }
   if (data === "project:status") {
