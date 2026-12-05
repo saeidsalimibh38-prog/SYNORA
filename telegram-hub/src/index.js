@@ -1078,7 +1078,39 @@ async function handleTelegramCallback(query, env) {
   }
 }
 
+async function runSafeRecovery(env) {
+  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN) return;
+  const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
+  const { jobs = [] } = await stateRequest(env, "/jobs/stale" + query);
+  for (const candidate of jobs.slice(0, 10)) {
+    const claim = await stateRequest(env, "/jobs/" + candidate.id + "/recovery", "POST", { action: "claim" });
+    if (!claim.acquired) continue;
+    const job = claim.job;
+    try {
+      if (!job.taskId) {
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: "No stored Task ID; dispatch outcome is ambiguous and automatic resubmission is unsafe." });
+        await telegramSend(env, job.chatId, "⚠️ یک درخواست نیمه‌تمام پیدا شد، اما شناسهٔ Task ثبت نشده است. برای جلوگیری از اجرای تکراری، آن را خودکار دوباره ارسال نکردم. لطفاً با /status و شناسهٔ درخواست پیگیری کن.");
+        continue;
+      }
+      const detail = await getManusTaskDetail(env, job.taskId);
+      const task = detail?.task || {};
+      const status = String(task.status || task.agent_status || "").toLowerCase();
+      if (["running", "pending", "queued", "in_progress"].includes(status)) {
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "running", detail: "The existing Manus task is still active: " + status });
+      } else {
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Manus task status requires review: " + status : "Manus task status unavailable." });
+        await telegramSend(env, job.chatId, "⚠️ SYNORA یک درخواست نیازمند بررسی پیدا کرد. Task قبلی حفظ شده و اجرای تازه‌ای ساخته نشده است. وضعیت Manus: " + (status || "نامشخص") + "\\nبرای مشاهده نتیجه از /status و شناسهٔ همان درخواست استفاده کن.");
+      }
+    } catch {
+      await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "release" }).catch(() => {});
+    }
+  }
+}
+
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(runSafeRecovery(env).catch(() => {}));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/setup/manus") {
