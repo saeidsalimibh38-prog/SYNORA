@@ -229,7 +229,7 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
@@ -261,7 +261,7 @@ export class HubState {
         await this.ctx.storage.put("job:" + jobId, job);
         return json({ ok: true, job });
       }
-      if (request.method === "POST" && ["dispatch", "bridge", "failure", "completion", "waiting"].includes(action)) {
+      if (request.method === "POST" && ["dispatch", "bridge", "failure", "completion", "waiting", "verification"].includes(action)) {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         const result = await this.ctx.storage.transaction(async txn => {
@@ -304,16 +304,34 @@ export class HubState {
             job.model = input.model ? String(input.model).slice(0, 160) : null;
             job.attachments = Array.isArray(input.attachments) ? input.attachments : [];
             job.completionEventId = String(input.eventId || "");
+          } else if (action === "verification") {
+            const status = ["passed", "warning", "failed"].includes(input.status) ? input.status : "warning";
+            job.quality = {
+              status,
+              checkedAt: Number(input.checkedAt) || Date.now(),
+              expectedArtifacts: Boolean(input.expectedArtifacts),
+              receivedArtifacts: Math.max(0, Math.min(10, Number(input.receivedArtifacts) || 0)),
+              validatedArtifacts: Math.max(0, Math.min(10, Number(input.validatedArtifacts) || 0)),
+              archiveVerified: Boolean(input.archiveVerified),
+              telegramDelivered: Math.max(0, Math.min(10, Number(input.telegramDelivered) || 0)),
+              artifactError: String(input.artifactError || "").slice(0, 180) || null,
+              deliveryFailures: Array.isArray(input.deliveryFailures) ? input.deliveryFailures.slice(0, 10).map(item => ({
+                fileName: String(item?.fileName || "output").slice(0, 120),
+                reason: String(item?.reason || "unknown").slice(0, 180)
+              })) : [],
+              warnings: Array.isArray(input.warnings) ? input.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : []
+            };
+            job.state = status === "passed" ? "completed" : status === "failed" ? "completed_with_errors" : "completed_with_warnings";
           } else {
             job.state = "waiting";
             job.resultMessage = String(input.message || "");
             job.questionOptions = Array.isArray(input.options) ? input.options : [];
           }
           job.updatedAt = Date.now();
-          if (job.projectId && ["completion", "waiting", "failure"].includes(action)) {
+          if (job.projectId && ["completion", "waiting", "failure", "verification"].includes(action)) {
             const project = await txn.get("project:" + job.projectId);
             if (project) {
-              project.state = action === "completion" ? "completed" : action === "waiting" ? "waiting" : "error";
+              project.state = action === "completion" ? "completed" : action === "waiting" ? "waiting" : action === "verification" ? (job.quality.status === "passed" ? "completed" : job.quality.status === "failed" ? "completed_with_errors" : "completed_with_warnings") : "error";
               project.lastJobId = job.id;
               project.updatedAt = Date.now();
               await txn.put("project:" + project.id, project);
