@@ -3,7 +3,7 @@ const PROVIDERS = Object.freeze({
     id: "manus",
     label: "Manus",
     mode: "agent",
-    capabilities: ["project.build", "code.execute", "files.create", "task.track"],
+    capabilities: ["project.build", "code.execute", "files.create", "media.generate", "task.track"],
     credential: "MANUS_API_KEY"
   }),
   gemini: Object.freeze({
