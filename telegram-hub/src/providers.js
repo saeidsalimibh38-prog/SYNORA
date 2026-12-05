@@ -80,7 +80,14 @@ async function readJson(response, provider) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const status = response.status;
-    throw providerError(status === 429 ? provider.toUpperCase() + "_RATE_LIMITED" : provider.toUpperCase() + "_HTTP_ERROR", status);
+    const code = status === 429
+      ? provider.toUpperCase() + "_RATE_LIMITED"
+      : status === 401 || status === 403
+        ? provider.toUpperCase() + "_AUTH_ERROR_" + status
+        : status === 400 || status === 404
+          ? provider.toUpperCase() + "_MODEL_OR_REQUEST_ERROR_" + status
+          : provider.toUpperCase() + "_HTTP_ERROR_" + status;
+    throw providerError(code, status);
   }
   return data;
 }
