@@ -4,6 +4,7 @@ import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
+import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -732,18 +733,32 @@ async function handleTelegramCallback(query, env) {
     const result = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = result.project;
     if (!project?.taskId) { await telegramSend(env, chatId, "برای پروژه فعال هنوز Task ثبت نشده است."); return; }
+    const jobResult = project.lastJobId
+      ? await stateRequest(env, "/jobs/" + encodeURIComponent(project.lastJobId)).catch(() => null)
+      : null;
+    const job = jobResult?.job || null;
+    if (!job || job.taskId !== project.taskId) {
+      await telegramSend(env, chatId, "برای این Task درخواست مشخصی جهت تطبیق گزارش پیدا نشد؛ گزارش قدیمی نمایش داده نشد تا خطاهای درخواست‌های دیگر با هم قاطی نشوند.");
+      return;
+    }
     const [detailResult, historyResult, webhookResult] = await Promise.allSettled([
       getManusTaskDetail(env, project.taskId),
-      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 50, verbose: true }),
+      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 100, verbose: true }),
       stateRequest(env, "/diagnostics/" + encodeURIComponent(project.taskId))
     ]);
     const detail = detailResult.status === "fulfilled" ? detailResult.value : null;
     const history = historyResult.status === "fulfilled" ? historyResult.value : null;
     const webhookEvents = webhookResult.status === "fulfilled" ? webhookResult.value.events || [] : [];
+    const scoped = scopeDiagnosticsToJob(history?.messages || [], webhookEvents, job);
+    const scopedHistory = { ...(history || {}), messages: scoped.messages };
     const lines = [
       "پروژه: " + String(project.name || "بدون نام").slice(0, 80),
+      "درخواست مبنا: " + safeDiagnosticMessage(job.text || "نامشخص"),
+      "Job ID: " + job.id,
+      "ثبت درخواست: " + diagnosticTimestamp(job.createdAt),
       "Task ID: " + project.taskId,
-      detail ? buildManusDiagnostics(detail, history || {}, webhookEvents) : "خواندن جزئیات Task ناموفق بود.",
+      detail ? buildManusDiagnostics(detail, scopedHistory, scoped.webhookEvents) : "خواندن جزئیات Task ناموفق بود.",
+      "مبنای تطبیق رویدادها: " + scoped.matchedBy + " · تعداد رویدادهای همین درخواست: " + scoped.messages.length,
       ...[["جزئیات", detailResult], ["تاریخچه", historyResult]].filter(([, result]) => result.status === "rejected").map(([label, result]) => {
         const error = result.reason || {};
         return label + " · خطا: " + String(error.code || error.message || "نامشخص").slice(0, 160)
