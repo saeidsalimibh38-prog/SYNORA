@@ -250,6 +250,17 @@ export class HubState {
         });
         return json({ ok: result.found, ...result }, result.found ? 200 : 404);
       }
+      if (request.method === "POST" && action === "progress") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const job = await this.ctx.storage.get("job:" + jobId);
+        if (!job) return json({ ok: false, error: "not_found" }, 404);
+        if (input.statusMessageId !== undefined) job.statusMessageId = Number(input.statusMessageId);
+        if (input.statusText !== undefined) job.statusText = String(input.statusText).slice(0, 3900);
+        job.updatedAt = Date.now();
+        await this.ctx.storage.put("job:" + jobId, job);
+        return json({ ok: true, job });
+      }
       if (request.method === "POST" && ["dispatch", "bridge", "failure", "completion", "waiting"].includes(action)) {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
