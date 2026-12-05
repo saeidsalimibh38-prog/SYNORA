@@ -1,0 +1,68 @@
+name: SYNORA Manus Archive ZIP Builder
+
+on:
+  push:
+    branches:
+      - rebuild/telegram-hub-v1
+    paths:
+      - "artifacts/manus/**/ZIP_REQUESTED.json"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: synora-manus-archive-zip-${{ github.event.after }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Preview archive branch
+        uses: actions/checkout@v4
+        with:
+          ref: rebuild/telegram-hub-v1
+
+      - name: Build ZIP for requested Manus task
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | grep '/ZIP_REQUESTED\.json$' || true)
+          if [ "${#MARKERS[@]}" -ne 1 ]; then
+            echo "Expected exactly one ZIP request marker; found ${#MARKERS[@]}."
+            exit 1
+          fi
+          MARKER="${MARKERS[0]}"
+          TASK_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["taskId"])' "$MARKER")"
+          if [[ ! "$TASK_ID" =~ ^[A-Za-z0-9_-]{8,100}$ ]]; then
+            echo "Invalid task id."
+            exit 1
+          fi
+          TASK_DIR="artifacts/manus/$TASK_ID"
+          ZIP_PATH="$TASK_DIR/$TASK_ID.zip"
+          test -d "$TASK_DIR" || (echo "Task archive directory not found." && exit 1)
+          python3 - "$TASK_DIR" "$ZIP_PATH" <<'PY'
+          import pathlib, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          target = pathlib.Path(sys.argv[2])
+          files = sorted(
+              p for p in root.rglob("*")
+              if p.is_file() and p != target and p.name != "ZIP_REQUESTED.json"
+          )
+          if not files:
+              raise SystemExit("No archived output files found.")
+          with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+              for path in files:
+                  archive.write(path, path.relative_to(root).as_posix())
+          print(f"Packaged {len(files)} files into {target} ({target.stat().st_size} bytes)")
+          PY
+          git add "$ZIP_PATH"
+          if git diff --cached --quiet; then
+            echo "ZIP is already up to date."
+            exit 0
+          fi
+          git config user.name "SYNORA Archive Builder"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Build Manus ZIP archive for task $TASK_ID"
+          git push origin rebuild/telegram-hub-v1
