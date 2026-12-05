@@ -449,6 +449,44 @@ async function handleManusWebhook(request, env) {
   }
 }
 
+function diagnosticFields(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 2) return [];
+  const allowed = /(status|error|fail|stop|reason|code|request.?id|trace.?id|task.?id|event.?type|created.?at|updated.?at|timestamp)/i;
+  const rows = [];
+  for (const [key, item] of Object.entries(value).slice(0, 40)) {
+    if (!allowed.test(key)) continue;
+    if (item === null || ["string", "number", "boolean"].includes(typeof item)) {
+      const rendered = String(item).replace(/[\\r\\n]+/g, " ").slice(0, 180);
+      if (rendered) rows.push(key + "=" + rendered);
+    } else if (depth < 2 && item && typeof item === "object" && !Array.isArray(item)) {
+      rows.push(...diagnosticFields(item, depth + 1));
+    }
+  }
+  return rows.slice(0, 16);
+}
+
+function buildManusDiagnostics(detail, history) {
+  const task = detail?.task || detail?.task_detail || {};
+  const messages = Array.isArray(history?.messages) ? history.messages : [];
+  const eventTypes = [...new Set(messages.map(item => String(item?.type || item?.event_type || "unknown")))].slice(0, 12);
+  const rows = [
+    "گزارش تشخیصی فقط‌خواندنی Manus",
+    "وضعیت Task: " + String(task.status || "نامشخص"),
+    "کلیدهای Task: " + Object.keys(task).slice(0, 24).join(", "),
+    ...diagnosticFields(task).map(item => "Task · " + item),
+    "تعداد پیام‌های بررسی‌شده: " + messages.length,
+    "نوع رویدادها: " + (eventTypes.join(", ") || "رویداد متنی موجود نیست")
+  ];
+  for (const [index, item] of messages.slice(0, 20).entries()) {
+    const payload = item?.assistant_message || item?.user_message || item?.tool_message || item?.message || item;
+    const fields = diagnosticFields(item).concat(diagnosticFields(payload));
+    rows.push("رویداد " + (index + 1) + ": type=" + String(item?.type || item?.event_type || "unknown")
+      + " | keys=" + Object.keys(item || {}).slice(0, 18).join(", ")
+      + (fields.length ? " | " + [...new Set(fields)].slice(0, 8).join("; ") : ""));
+  }
+  return rows.join("\\n").slice(0, 3600);
+}
+
 async function answerTelegramCallback(env, callbackId, text = "") {
   await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/answerCallbackQuery", {
     method: "POST", headers: { "content-type": "application/json" },
@@ -511,7 +549,31 @@ async function handleTelegramCallback(query, env) {
     const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
     const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nTask متصل است؛ پیام بعدی ادامه همین کار خواهد بود." : "\nهنوز Task در Manus ساخته نشده است.";
     await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo,
-      project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }]] } : undefined);
+      project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] } : undefined);
+    return;
+  }
+  if (data === "project:diagnostics") {
+    const result = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = result.project;
+    if (!project?.taskId) { await telegramSend(env, chatId, "برای پروژه فعال هنوز Task ثبت نشده است."); return; }
+    const [detailResult, historyResult] = await Promise.allSettled([
+      getManusTaskDetail(env, project.taskId),
+      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 20 })
+    ]);
+    const detail = detailResult.status === "fulfilled" ? detailResult.value : null;
+    const history = historyResult.status === "fulfilled" ? historyResult.value : null;
+    const lines = [
+      "پروژه: " + String(project.name || "بدون نام").slice(0, 80),
+      "Task ID: " + project.taskId,
+      detail ? buildManusDiagnostics(detail, history || {}) : "خواندن جزئیات Task ناموفق بود.",
+      ...[["جزئیات", detailResult], ["تاریخچه", historyResult]].filter(([, result]) => result.status === "rejected").map(([label, result]) => {
+        const error = result.reason || {};
+        return label + " · خطا: " + String(error.code || error.message || "نامشخص").slice(0, 160)
+          + (error.status ? " · HTTP " + error.status : "")
+          + (error.requestId ? " · Request ID " + error.requestId : "");
+      })
+    ];
+    await telegramSend(env, chatId, lines.join("\\n\\n").slice(0, 3900));
     return;
   }
   if (data === "project:messages") {
