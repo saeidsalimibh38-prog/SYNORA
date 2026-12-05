@@ -55,11 +55,16 @@ test("rejects an unauthorized structured comment while preserving issue-owner co
     configuredActors: "manus-bot"
   }), true);
   assert.equal(isAuthorizedComment({
+    issueAuthor: "owner",
+    repositoryOwner: "owner",
+    commentAuthor: "owner",
+    body
+  }), true);
+  assert.equal(isAuthorizedComment({
     issueAuthor: "other-owner",
     repositoryOwner: "owner",
-    commentAuthor: "manus-bot",
-    body,
-    configuredActors: "manus-bot"
+    commentAuthor: "owner",
+    body
   }), false);
 });
 
