@@ -4,15 +4,15 @@ const MANUS_CAPABILITIES = Object.freeze([
 ]);
 
 const PATTERNS = Object.freeze({
-  question: /^(?:(?:لطفاً|لطفا|خواهشاً|خواهشا)\\s*)?(?:چطور|چگونه|چرا|چیست|یعنی چه|چه تفاوتی|فرقِ?|آیا|میشه توضیح|می\\s*توانی توضیح|راهنمایی کن|how\\s+(?:do|does|can|to)|why\\b|what\\s+is|explain\\b|difference\\s+between)/i,
-  buildAction: /(?:بساز(?:ید)?|ایجاد\\s+کن|طراحی\\s+و\\s+پیاده|پیاده.?سازی\\s+کن|بنویس|توسعه\\s+بده|کدنویسی\\s+کن|برنامه.?نویسی\\s+کن|تولید\\s+کن|اصلاح\\s+کن|تغییر\\s+بده|اضافه\\s+کن|رفع\\s+باگ|دیباگ\\s+کن|build|create|make|develop|implement|write|generate|fix|debug|add|modify|update)/i,
-  buildArtifact: /(?:اپلیکیشن|اپ(?:\\s|$)|وب.?سایت|سایت|ربات|اسکریپت|apk|اندروید|برنامه|پروژه|فایل|repository|repo|website|web\\s*app|mobile\\s*app|android\\s*app|bot|script|application|software|api|package|executable)/i,
-  wantArtifact: /(?:(?:(?:می\\s*خوام|می\\s*خواهم|میخوام|نیاز\\s+دارم|لازم\\s+دارم|i\\s+want|i\\s+need)\\s+(?:برام\\s+)?(?:یک\\s+|یه\\s+|a\\s+|an\\s+)?(?:اپلیکیشن|اپ|سایت|وب.?سایت|ربات|اسکریپت|apk|برنامه|پروژه|فایل|website|app|bot|script|application))|(?:(?:یک\\s+|یه\\s+|a\\s+|an\\s+)?(?:اپلیکیشن|اپ|سایت|وب.?سایت|ربات|اسکریپت|apk|برنامه|پروژه|فایل|website|app|bot|script|application)(?:\\s+\\w+){0,2}\\s+(?:می\\s*خوام|می\\s*خواهم|میخوام|نیاز\\s+دارم|i\\s+want|i\\s+need)))/i,
+  question: /^(?:(?:لطفاً|لطفا|خواهشاً|خواهشا)\s*)?(?:چطور|چگونه|چرا|چیست|یعنی چه|چه تفاوتی|فرقِ?|آیا|میشه توضیح|می\s*توانی توضیح|راهنمایی کن|how\s+(?:do|does|can|to)|why\b|what\s+is|explain\b|difference\s+between)/i,
+  buildAction: /(?:بساز(?:ید)?|ایجاد\s+کن|طراحی\s+و\s+پیاده|پیاده.?سازی\s+کن|بنویس|توسعه\s+بده|کدنویسی\s+کن|برنامه.?نویسی\s+کن|تولید\s+کن|اصلاح\s+کن|تغییر\s+بده|اضافه\s+کن|رفع\s+باگ|دیباگ\s+کن|build|create|make|develop|implement|write|generate|fix|debug|add|modify|update)/i,
+  buildArtifact: /(?:اپلیکیشن|اپ(?:\s|$)|وب.?سایت|سایت|ربات|اسکریپت|apk|اندروید|برنامه|پروژه|فایل|repository|repo|website|web\s*app|mobile\s*app|android\s*app|bot|script|application|software|api|package|executable)/i,
+  wantArtifact: /(?:(?:(?:می\s*خوام|می\s*خواهم|میخوام|نیاز\s+دارم|لازم\s+دارم|i\s+want|i\s+need)\s+(?:برام\s+)?(?:یک\s+|یه\s+|a\s+|an\s+)?(?:اپلیکیشن|اپ|سایت|وب.?سایت|ربات|اسکریپت|apk|برنامه|پروژه|فایل|website|app|bot|script|application))|(?:(?:یک\s+|یه\s+|a\s+|an\s+)?(?:اپلیکیشن|اپ|سایت|وب.?سایت|ربات|اسکریپت|apk|برنامه|پروژه|فایل|website|app|bot|script|application)(?:\s+\w+){0,2}\s+(?:می\s*خوام|می\s*خواهم|میخوام|نیاز\s+دارم|i\s+want|i\s+need)))/i,
   codeArtifact: /(?:کد|code|function|class|component|module|api|endpoint)/i,
-  mediaAction: /(?:بساز|ایجاد\\s+کن|تولید\\s+کن|طراحی\\s+کن|generate|create|make|render|produce)/i,
+  mediaAction: /(?:بساز|ایجاد\s+کن|تولید\s+کن|طراحی\s+کن|generate|create|make|render|produce)/i,
   mediaArtifact: /(?:تصویر|عکس|پوستر|لوگو|ویدئو|ویدیو|انیمیشن|صدا|موزیک|image|photo|logo|poster|video|animation|audio|music)/i,
   research: /(?:تحقیق|جستجو|منابع|منبع|مستندات|اطلاعات به.?روز|research|find sources|documentation|latest information)/i,
-  continuation: /(?:ادامه(?:\\s*بده|\\s*ش\\s*بده|\\s*اش\\s*بده)?|همون\\s+پروژه|همین\\s+پروژه|پروژه\\s+قبلی|روی\\s+(?:همون|همین)\\s+پروژه|به\\s+(?:همون|این)\\s+پروژه|تکمیلش\\s+کن|اصلاحش\\s+کن|اضافه\\s+اش\\s+کن|مرحله\\s+بعد|ادامه\\s+کار|continue|keep\\s+working|same\\s+project|previous\\s+project|continue\\s+with|add\\s+to\\s+(?:the\\s+)?project)/i
+  continuation: /(?:ادامه(?:\s*بده|\s*ش\s*بده|\s*اش\s*بده)?|همون\s+پروژه|همین\s+پروژه|پروژه\s+قبلی|روی\s+(?:همون|همین)\s+پروژه|به\s+(?:همون|این)\s+پروژه|تکمیلش\s+کن|اصلاحش\s+کن|اضافه\s+اش\s+کن|مرحله\s+بعد|ادامه\s+کار|continue|keep\s+working|same\s+project|previous\s+project|continue\s+with|add\s+to\s+(?:the\s+)?project)/i
 });
 
 function hasCapability(provider, capability) {
@@ -119,8 +119,8 @@ export function planRequest({ text, explicitBridge = false, selectedProvider = "
 
 function normalizeProjectText(value) {
   return String(value || "").toLocaleLowerCase("fa")
-    .replace(/[\\u064a]/g, "ی").replace(/[\\u0643]/g, "ک")
-    .replace(/[\\u200c\\s]+/g, " ").replace(/[،؛:,.!?؟]/g, " ").trim();
+    .replace(/[\u064a]/g, "ی").replace(/[\u0643]/g, "ک")
+    .replace(/[\u200c\s]+/g, " ").replace(/[،؛:,.!?؟]/g, " ").trim();
 }
 
 /**
