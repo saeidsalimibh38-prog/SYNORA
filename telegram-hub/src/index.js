@@ -357,9 +357,6 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     else if (["gemini", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
   }
-  if (armedContinuation && !parsed.explicit && !attachmentDocument) {
-    await stateRequest(env, "/projects/" + encodeURIComponent(routedProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
-  }
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
     inputAttachments: attachmentDocument ? [{ fileName: safeTelegramFilename(attachmentDocument.file_name || "telegram-attachment.bin"), mimeType: String(attachmentDocument.mime_type || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Number(attachmentDocument.file_size) || 0) }] : []
@@ -401,6 +398,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     if (!workerOrigin) throw new Error("MANUS_WEBHOOK_ORIGIN_MISSING");
     await registerManusWebhook(env, workerOrigin.replace(/\/$/, "") + "/manus/webhook");
     const job = await submitToManus(saved.job, env, project, attachmentDocument);
+    if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
     await setJobStatus(env, job.id, message.chat.id, "⏳ Manus درخواست را پذیرفت و در حال انجام آن است. به‌محض دریافت نتیجه همین پیام به‌روزرسانی می‌شود.");
     return {
       accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId,
@@ -418,6 +416,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const modelOverride = textProject?.provider === provider ? textProject.model || null : null;
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
   const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride);
+  if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   await setJobStatus(env, job.id, message.chat.id, "✅ پاسخ از " + providerLabel + " دریافت شد.");
   if (textProject) {
     const nextConversation = [...history, { role: "user", content: text }, { role: "assistant", content: String(job.resultMessage || "") }].slice(-40);
