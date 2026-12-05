@@ -1587,53 +1587,97 @@ async function runProjectGuardian(env) {
   const stored = await stateRequest(env, "/guardian" + query);
   if (stored.settings?.enabled !== true) return;
 
+  const previous = stored.snapshot || null;
   const health = {
     githubActions: "ok",
     issueReads: "ok",
     notifications: "ok",
     issueReadFailures: 0,
     notificationFailures: 0,
+    githubTokenConfigured: true,
+    telegramConfigured: true,
+    projectCount: 0,
+    issueCount: 0,
+    workflowRunCount: 0,
+    durationMs: 0,
+    status: "running",
     lastError: null
   };
-  const projectData = await stateRequest(env, "/projects" + query);
-  let workflowRuns = Object.values(stored.snapshot?.runs || {});
+  const startedAt = Date.now();
+
+  const saveHealthWithoutAdvancing = async () => {
+    if (!previous) return;
+    await stateRequest(env, "/guardian", "POST", {
+      action: "snapshot", chatId, ownerId,
+      snapshot: {
+        checkedAt: Number(previous.checkedAt) || 0,
+        issues: previous.issues || {},
+        runs: previous.runs || {},
+        health: {
+          ...health,
+          status: health.githubActions === "error" || health.issueReads === "partial" ? "error" : "partial",
+          durationMs: Date.now() - startedAt
+        }
+      }
+    });
+  };
+
+  let workflowRuns;
   try {
     workflowRuns = await fetchGuardianWorkflowRuns(env);
   } catch (error) {
     health.githubActions = "error";
     health.lastError = String(error?.code || error?.message || "github_actions_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
+    health.status = "error";
+    await saveHealthWithoutAdvancing();
+    console.error("project_guardian_github_read_failed", health.lastError);
+    return;
+  }
+
+  let projectData;
+  try {
+    projectData = await stateRequest(env, "/projects" + query);
+  } catch (error) {
+    health.lastError = String(error?.code || error?.message || "project_state_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
+    health.status = "error";
+    await saveHealthWithoutAdvancing();
+    console.error("project_guardian_project_read_failed", health.lastError);
+    return;
   }
   const projects = (projectData.projects || [])
     .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
     .slice(0, 20);
+  health.projectCount = projects.length;
 
-  const activeIssueNumbers = new Set(projects.map(project => String(Number(project.githubIssueNumber))));
-  const issues = Object.fromEntries(Object.entries(stored.snapshot?.issues || {})
-    .filter(([number]) => activeIssueNumbers.has(number)));
   const issueResults = await Promise.all(projects.map(async project => {
     try {
-      const issue = await fetchGuardianIssue(env, project.githubIssueNumber);
-      return { issue };
+      return { issue: await fetchGuardianIssue(env, project.githubIssueNumber) };
     } catch (error) {
       return { error: String(error?.code || error?.message || "github_issue_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160) };
     }
   }));
-  for (const result of issueResults) {
-    if (result.issue) issues[String(result.issue.number)] = result.issue;
-    else {
-      health.issueReadFailures++;
-      health.issueReads = "partial";
-      health.lastError = health.lastError || result.error;
-    }
+  const issueFailures = issueResults.filter(result => !result.issue);
+  health.issueReadFailures = issueFailures.length;
+  if (issueFailures.length) {
+    health.issueReads = "partial";
+    health.lastError = issueFailures[0].error;
+    health.status = "error";
+    await saveHealthWithoutAdvancing();
+    console.error("project_guardian_issue_read_partial", health.lastError);
+    return;
   }
 
-  const runs = {};
-  for (const run of workflowRuns) runs[run.id] = run;
+  const issues = Object.fromEntries(issueResults.map(result => [String(result.issue.number), result.issue]));
+  const runs = Object.fromEntries(workflowRuns.map(run => [run.id, run]));
+  health.issueCount = Object.keys(issues).length;
+  health.workflowRunCount = workflowRuns.length;
   const current = { checkedAt: Date.now(), issues, runs, health };
-  const events = buildGuardianEvents(stored.snapshot, current);
+  const events = buildGuardianEvents(previous, current);
+  let notificationFailed = false;
 
   for (const event of events) {
     const prefix = event.type === "workflow_failure" ? "🚨 شکست Build" :
+      event.type === "workflow_cancelled" ? "⚪ لغو Build" :
       event.type === "workflow_success" ? "✅ Build موفق" :
       event.type === "issue_state" ? "📌 تغییر وضعیت پروژه" : "💬 فعالیت تازه پروژه";
     const message = [
@@ -1648,17 +1692,28 @@ async function runProjectGuardian(env) {
     try {
       await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard));
     } catch (error) {
+      notificationFailed = true;
       health.notificationFailures++;
       health.notifications = "partial";
       health.lastError = health.lastError || String(error?.code || error?.message || "telegram_notification_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
     }
   }
 
+  health.durationMs = Date.now() - startedAt;
+  health.status = notificationFailed ? "partial" : "ok";
+  if (notificationFailed) {
+    // Keep the previous comparison point. Uncertain Telegram deliveries stay
+    // blocked by the delivery ledger and require review; events are not forgotten.
+    await saveHealthWithoutAdvancing();
+    console.warn("project_guardian_notifications_incomplete", health.lastError || "delivery_failed");
+    return;
+  }
+
   await stateRequest(env, "/guardian", "POST", {
-    action: "snapshot", chatId, ownerId, snapshot: current
+    action: "snapshot", chatId, ownerId,
+    snapshot: { ...current, health }
   });
 }
-
 async function runSafeRecovery(env) {
   if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN) return;
   const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
