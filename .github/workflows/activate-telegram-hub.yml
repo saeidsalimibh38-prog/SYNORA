@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - ".github/workflows/activate-telegram-hub.yml"
+      - "telegram-hub/**"
   workflow_dispatch:
     inputs:
       confirm:
