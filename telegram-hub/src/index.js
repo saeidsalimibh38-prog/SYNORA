@@ -820,8 +820,8 @@ async function handleTelegramCallback(query, env) {
     const jobs = result.jobs || [];
     if (!jobs.length) { await telegramSend(env, chatId, "هنوز درخواستی ثبت نشده است."); return; }
     const labels = { received: "دریافت‌شده", dispatching: "در حال ارسال", running: "در حال اجرا", completed: "تکمیل‌شده", completed_with_warnings: "تکمیل با هشدار", completed_with_errors: "تکمیل با خطا", error: "ناموفق", waiting_review: "در صف بررسی", waiting: "منتظر پاسخ" };
-    const lines = jobs.slice(0, 12).map((job, i) => (i + 1) + ". " + String(job.text || "بدون متن").replace(/\\s+/g, " ").slice(0, 90) + "\\n   " + (labels[job.state] || job.state) + " · " + (job.provider || "خودکار"));
-    await telegramSendLongText(env, chatId, "۱۲ درخواست اخیر SYNORA:\\n\\n" + lines.join("\\n\\n"), "");
+    const lines = jobs.slice(0, 12).map((job, i) => (i + 1) + ". " + String(job.text || "بدون متن").replace(/\s+/g, " ").slice(0, 90) + "\n   " + (labels[job.state] || job.state) + " · " + (job.provider || "خودکار"));
+    await telegramSendLongText(env, chatId, "۱۲ درخواست اخیر SYNORA:\n\n" + lines.join("\n\n"), "");
     return;
   }
   if (data.startsWith("project:select:")) {
