@@ -602,7 +602,6 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
       + (fields.length ? "\n  " + fields.join("; ") : ""));
   }
 
-  rows.push("متن کامل پیام‌های پایانی در پیام‌های جداگانه ارسال می‌شود تا گزارش اصلی باعث بریده‌شدن آن‌ها نشود.");
 
   const userMessages = messages.filter(item => item?.type === "user_message").slice(0, 2).reverse();
   if (userMessages.length) {
@@ -736,10 +735,6 @@ async function handleTelegramCallback(query, env) {
       })
     ];
     await telegramSendLongText(env, chatId, lines.join("\n\n"), "گزارش تشخیصی · ");
-    if (history) {
-      const assistantTail = buildManusAssistantTail(history, 12);
-      for (const message of assistantTail) await telegramSendLongText(env, chatId, message, "");
-    }
     return;
   }
   if (data === "project:messages") {
