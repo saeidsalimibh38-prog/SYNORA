@@ -24,7 +24,19 @@ A clean, private-first Telegram AI hub. This folder is the new implementation bo
 9. Waiting-state notification when Manus asks for additional input.
 10. Automated contract tests for storage, dispatch, webhook event state, and GitHub issue creation.
 
-Not yet implemented: Telegram file intake, interactive replies to Manus questions, binary upload of Manus attachments into Telegram, automatic invocation of ChatGPT from a Telegram message, and production activation.
+Still out of scope: Telegram file intake, interactive replies to Manus questions, binary upload of Manus attachments into Telegram, automatic invocation of ChatGPT from a Telegram message, and production activation.
+
+## Natural-language routing and the GitHub bridge marker
+
+The default provider mode is `auto`; users do not need slash commands for ordinary requests.
+
+- General questions, explanations, translations and summaries go to Google Gemini when configured, otherwise to OpenRouter's free route.
+- Build, code, app, website, repository and file-creation requests are routed to the GitHub inbox so ChatGPT can review them and the approved execution can be handed to Manus.
+- If no text model is configured, general requests fall back to the GitHub inbox rather than a paid provider.
+- The explicit prefixes `پل گیت‌هاب:`, `پل گیتهاب:`, `GitHub Bridge:`, `[github]` and `#github-bridge` force the GitHub path. The prefix is removed before the actual request is stored.
+- Telegram replies identify the selected route. GitHub inbox Issues carry the visible `[GITHUB-BRIDGE]` title marker and `ROUTE: SYNORA_GITHUB_BRIDGE` body marker.
+
+Optional controls remain available: `/use auto`, `/use manus`, `/use gemini`, `/use openrouter`, and `/models`. Automatic routing is the default.
 
 ## GitHub ↔ ChatGPT ↔ Manus relay
 
