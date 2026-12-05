@@ -1,6 +1,6 @@
 import { HubState } from "./state.js";
 import { createManusTask, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
-import { listProviders } from "./providers.js";
+import { listProviders, generateText } from "./providers.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -106,6 +106,28 @@ async function reportStatus(message, env) {
   await telegramSend(env, message.chat.id, output);
 }
 
+async function getSelectedProvider(env) {
+  const setting = await stateRequest(env, "/settings/provider");
+  return setting.provider || "manus";
+}
+
+async function submitToTextProvider(job, provider, env) {
+  const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
+  if (!claim.acquired) return claim.job;
+  try {
+    const result = await generateText(env, provider, job.text);
+    const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
+      eventId: "provider:" + job.id, message: result.text, attachments: []
+    });
+    return { ...saved.job, provider: result.provider, model: result.model };
+  } catch (error) {
+    await stateRequest(env, "/jobs/" + job.id + "/failure", "POST", {
+      errorCode: error.code || provider.toUpperCase() + "_REQUEST_FAILED"
+    }).catch(() => {});
+    throw error;
+  }
+}
+
 async function acceptRequest(message, update, env) {
   const text = cleanRequestText(message.text);
   if (!text) {
@@ -127,7 +149,23 @@ async function acceptRequest(message, update, env) {
     await telegramSend(env, message.chat.id, "این درخواست در حال ارسال به Manus است. شناسه: " + saved.job.id);
     return { accepted: true, duplicate: true, jobId: saved.job.id };
   }
-  const job = await submitToManus(saved.job, env);
+  const selectedProvider = await getSelectedProvider(env);
+  if (selectedProvider === "manus") {
+    const job = await submitToManus(saved.job, env);
+    await telegramSend(env, message.chat.id,
+      "درخواستت به Manus سپرده شد.\\nشناسه SYNORA: " + job.id +
+      "\\nشناسه Manus: " + job.taskId +
+      (job.taskUrl ? "\\nپیگیری: " + job.taskUrl : "") +
+      "\\nبرای بررسی وضعیت: /status " + job.id
+    );
+    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId };
+  }
+  const job = await submitToTextProvider(saved.job, selectedProvider, env);
+  await telegramSend(env, message.chat.id,
+    "پاسخ از " + (selectedProvider === "gemini" ? "Google Gemini" : "OpenRouter") + " دریافت شد.\\nشناسه SYNORA: " + job.id +
+    "\\nمدل: " + (job.model || "پیش‌فرض") + "\\n\\n" + String(job.resultMessage || "").slice(0, 3000)
+  );
+  return { accepted: true, jobId: job.id, provider: selectedProvider, completed: true };
   await telegramSend(env, message.chat.id,
     "درخواستت به Manus سپرده شد.\nشناسه SYNORA: " + job.id +
     "\nشناسه Manus: " + job.taskId +
@@ -309,6 +347,26 @@ export default {
       const newline = String.fromCharCode(10);
       await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "Gemini و OpenRouter برای استفاده به Secretهای جداگانه نیاز دارند. مسیریابی چندمدلی در مرحله بعد فعال می‌شود.");
       return json({ ok: true, models: true });
+    }
+    if (raw === "/use" || raw.startsWith("/use ")) {
+      const selected = raw.slice(4).trim().toLowerCase();
+      if (!selected) {
+        const current = await getSelectedProvider(env);
+        await telegramSend(env, message.chat.id, "عامل فعلی: " + current + "\\nبرای تغییر: /use manus یا /use gemini یا /use openrouter");
+        return json({ ok: true, provider: current });
+      }
+      if (!["manus", "gemini", "openrouter"].includes(selected)) {
+        await telegramSend(env, message.chat.id, "این عامل هنوز قابل انتخاب نیست. گزینه‌ها: manus، gemini، openrouter");
+        return json({ ok: false, error: "provider_not_supported" });
+      }
+      const info = listProviders(env).find(item => item.id === selected);
+      if (!info?.available) {
+        await telegramSend(env, message.chat.id, "این عامل هنوز آماده نیست. ابتدا Secret مربوط به آن را در Worker ثبت کن.");
+        return json({ ok: false, error: "provider_not_configured" });
+      }
+      await stateRequest(env, "/settings/provider", "POST", { provider: selected });
+      await telegramSend(env, message.chat.id, "عامل پیش‌فرض SYNORA تغییر کرد: " + selected);
+      return json({ ok: true, provider: selected });
     }
     if (/^\/(?:start|help)(?:@\w+)?$/i.test(raw)) {
       await telegramSend(env, message.chat.id, "SYNORA آماده است. درخواستت را مستقیم بفرست. برای پیگیری از /status شناسه استفاده کن.");
