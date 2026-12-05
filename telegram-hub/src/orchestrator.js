@@ -140,7 +140,7 @@ export function resolveProjectForRequest({ text, projects = [], activeProject = 
   if (activeProject && !activeProject.taskId && activeProject.state === "new") {
     return { project: activeProject, mode: "start", reason: "explicitly_opened_empty_project" };
   }
-  if (activeProject && activeProject.continuationArmed === true && (activeProject.taskId || activeProject.provider)) {
+  if (activeProject && activeProject.continuationArmed === true && (activeProject.taskId || activeProject.provider || activeProject.githubIssueNumber)) {
     return { project: activeProject, mode: "continue", reason: "continue_button_selected" };
   }
   if (activeProject && (activeProject.taskId || activeProject.provider) && PATTERNS.continuation.test(normalized)) {
