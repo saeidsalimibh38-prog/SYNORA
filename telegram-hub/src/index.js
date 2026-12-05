@@ -552,6 +552,22 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
       + (fields.length ? "\n  " + fields.join("; ") : ""));
   }
 
+  const toolEvents = messages.filter(item => /tool_used|tool_call|tool_result|cascade|execution|step/i.test(String(item?.type || item?.event_type || ""))).slice(0, 12).reverse();
+  if (toolEvents.length) {
+    rows.push("رویدادهای اجرای ابزارها (verbose):");
+    for (const item of toolEvents) {
+      const payload = item?.tool_used || item?.tool_call || item?.tool_result || item?.event || item;
+      const fields = [...new Set(diagnosticFields(item).concat(diagnosticFields(payload)))].slice(0, 12);
+      const body = safeDiagnosticMessage(diagnosticText(payload));
+      const time = diagnosticTimestamp(item?.timestamp || item?.created_at);
+      rows.push("ابزار · " + String(item?.type || item?.event_type || "unknown") + (time ? " · " + time : "")
+        + (fields.length ? "\\n  " + fields.join("; ") : "")
+        + (body ? "\\n  جزئیات: " + body : ""));
+    }
+  } else {
+    rows.push("رویداد اجرای ابزار در خروجی verbose مشاهده نشد؛ ممکن است API برای این Task جزئیات ابزار را ارائه نکند.");
+  }
+
   const assistant = messages.filter(item => item?.type === "assistant_message").slice(0, 7).reverse();
   if (assistant.length) {
     rows.push("متن پیام‌های اخیر Manus:");
@@ -652,7 +668,7 @@ async function handleTelegramCallback(query, env) {
     if (!project?.taskId) { await telegramSend(env, chatId, "برای پروژه فعال هنوز Task ثبت نشده است."); return; }
     const [detailResult, historyResult, webhookResult] = await Promise.allSettled([
       getManusTaskDetail(env, project.taskId),
-      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 20 }),
+      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 50, verbose: true }),
       stateRequest(env, "/diagnostics/" + encodeURIComponent(project.taskId))
     ]);
     const detail = detailResult.status === "fulfilled" ? detailResult.value : null;
