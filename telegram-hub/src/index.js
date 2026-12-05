@@ -254,6 +254,30 @@ async function handleManusWebhook(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/setup/telegram") {
+      const required = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET"];
+      if (required.some(key => !env[key])) return json({ ok: false, error: "not_configured" }, 503);
+      if (request.method === "GET") {
+        const page = `<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SYNORA Telegram Setup</title><body style="font:16px sans-serif;max-width:560px;margin:40px auto;padding:20px;line-height:1.8"><h2>اتصال ربات تلگرام SYNORA</h2><p>برای ثبت Webhook، مقدار <b>TELEGRAM_WEBHOOK_SECRET</b> را که در Cloudflare ذخیره کرده‌ای وارد کن. این مقدار فقط در همین صفحه ارسال می‌شود و در گفتگو نمایش داده نمی‌شود.</p><form method="post" action="/setup/telegram"><label>Webhook Secret <input name="secret" type="password" minlength="32" maxlength="256" required autocomplete="off" style="display:block;width:100%;padding:12px;margin:10px 0"></label><button type="submit" style="padding:12px 20px">ثبت امن Webhook</button></form></body></html>`;
+        return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff" } });
+      }
+      if (request.method === "POST") {
+        if (request.headers.get("origin") !== url.origin) return json({ ok: false, error: "invalid_origin" }, 403);
+        const form = await request.formData();
+        const supplied = String(form.get("secret") || "");
+        if (!constantTimeEqual(supplied, env.TELEGRAM_WEBHOOK_SECRET)) return json({ ok: false, error: "unauthorized" }, 401);
+        const telegramResponse = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setWebhook", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url: url.origin + "/telegram/webhook", secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"], drop_pending_updates: false }),
+          signal: AbortSignal.timeout(10000)
+        });
+        const result = await telegramResponse.json().catch(() => ({}));
+        if (!telegramResponse.ok || result.ok !== true) return json({ ok: false, error: "telegram_webhook_registration_failed", description: String(result.description || "Telegram API error") }, 502);
+        return json({ ok: true, webhook_registered: true, endpoint: url.origin + "/telegram/webhook", telegram: result.description || "Webhook was set" });
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "SYNORA Telegram Hub", version: "1.2.0", mode: "telegram-to-manus-auto-delivery" });
     }
