@@ -165,18 +165,56 @@ async function stateRequest(env, path, method = "GET", body) {
   return data;
 }
 
-async function submitToManus(job, env, project) {
+
+async function uploadTelegramDocumentToManus(env, document) {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  const fileId = String(document?.file_id || "");
+  const filename = safeTelegramFilename(document?.file_name || "telegram-attachment.bin");
+  const declaredSize = Number(document?.file_size || 0);
+  if (!fileId) throw new Error("TELEGRAM_FILE_ID_MISSING");
+  if (declaredSize > 15 * 1024 * 1024) throw new Error("TELEGRAM_ATTACHMENT_TOO_LARGE");
+  if (/\.(?:exe|sh|bat|cmd|com|dmg|msi|apk)$/i.test(filename)) throw new Error("TELEGRAM_ATTACHMENT_TYPE_BLOCKED");
+  const infoResponse = await fetch("https://api.telegram.org/bot" + token + "/getFile?file_id=" + encodeURIComponent(fileId), { signal: AbortSignal.timeout(12000) });
+  const info = await infoResponse.json().catch(() => ({}));
+  const filePath = String(info.result?.file_path || "");
+  if (!infoResponse.ok || info.ok !== true || !filePath || filePath.startsWith("/") || filePath.includes("..")) throw new Error("TELEGRAM_FILE_LOOKUP_FAILED");
+  const download = await fetch("https://api.telegram.org/file/bot" + token + "/" + filePath, { signal: AbortSignal.timeout(25000) });
+  if (!download.ok) throw new Error("TELEGRAM_FILE_DOWNLOAD_FAILED");
+  const bytes = new Uint8Array(await download.arrayBuffer());
+  if (!bytes.byteLength || bytes.byteLength > 15 * 1024 * 1024 || (declaredSize && bytes.byteLength !== declaredSize)) throw new Error("TELEGRAM_ATTACHMENT_SIZE_INVALID");
+  const validation = await validateArtifact({ fileName: filename, mimeType: document.mime_type || "application/octet-stream", bytes });
+  if (!validation.ok) throw new Error("TELEGRAM_ATTACHMENT_VALIDATION_FAILED_" + validation.error);
+  const initResponse = await fetch("https://api.manus.ai/v2/file.upload", {
+    method: "POST", headers: { "x-manus-api-key": env.MANUS_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ filename }), signal: AbortSignal.timeout(15000)
+  });
+  const init = await initResponse.json().catch(() => ({}));
+  const uploadUrl = String(init.upload_url || "");
+  if (!initResponse.ok || init.ok !== true || !init.file?.id || !uploadUrl.startsWith("https://")) throw new Error("MANUS_FILE_UPLOAD_INIT_FAILED_" + String(init.error?.code || initResponse.status || "unknown").slice(0, 80));
+  const put = await fetch(uploadUrl, { method: "PUT", headers: { "content-type": document.mime_type || "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(30000) });
+  if (!put.ok) throw new Error("MANUS_FILE_BYTES_UPLOAD_FAILED_" + put.status);
+  const detailResponse = await fetch("https://api.manus.ai/v2/file.detail?file_id=" + encodeURIComponent(init.file.id), {
+    headers: { "x-manus-api-key": env.MANUS_API_KEY }, signal: AbortSignal.timeout(12000)
+  });
+  const detail = await detailResponse.json().catch(() => ({}));
+  if (!detailResponse.ok || detail.ok !== true || detail.file?.status !== "uploaded") throw new Error("MANUS_FILE_NOT_READY_" + String(detail.file?.status || detail.error?.code || "unknown").slice(0, 80));
+  return { fileId: init.file.id, filename, sizeBytes: bytes.byteLength, validation };
+}
+
+async function submitToManus(job, env, project, attachmentDocument = null) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   try {
+    const uploaded = attachmentDocument ? await uploadTelegramDocumentToManus(env, attachmentDocument) : null;
     if (project?.taskId) {
-      await sendManusTaskMessage(env, project.taskId, job.text);
+      await sendManusTaskMessage(env, project.taskId, job.text, uploaded?.fileId || null);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/followup", "POST", { projectId: project.id });
       return saved.job;
     }
     const created = await createManusTask(env, {
       text: job.text,
-      title: job.text.replace(/\s+/g, " ").slice(0, 100) || "SYNORA task"
+      title: job.text.replace(/\s+/g, " ").slice(0, 100) || "SYNORA task",
+      fileId: uploaded?.fileId || null
     });
     if (!created.task_id) throw new Error("MANUS_TASK_ID_MISSING");
     const saved = await stateRequest(env, "/jobs/" + job.id + "/dispatch", "POST", {
@@ -274,7 +312,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
   throw lastError || new Error("TEXT_PROVIDER_REQUEST_FAILED");
 }
 
-async function acceptRequest(message, update, env, statusRef = {}) {
+async function acceptRequest(message, update, env, statusRef = {}, attachmentDocument = null) {
   const parsed = parseBridgePrefix(cleanRequestText(message.text));
   const text = parsed.text;
   if (!text) {
@@ -286,9 +324,11 @@ async function acceptRequest(message, update, env, statusRef = {}) {
     return { accepted: false, reason: "request_too_long" };
   }
   const selectedProvider = await getSelectedProvider(env);
-  const plan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: listProviders(env) });
+  const basePlan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: listProviders(env) });
+  const plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
   const saved = await stateRequest(env, "/intake", "POST", {
-    updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan
+    updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
+    inputAttachments: attachmentDocument ? [{ fileName: safeTelegramFilename(attachmentDocument.file_name || "telegram-attachment.bin"), mimeType: String(attachmentDocument.mime_type || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Number(attachmentDocument.file_size) || 0) }] : []
   });
   if (saved.duplicate && saved.job?.dispatchState !== "pending") {
     await telegramSend(env, message.chat.id, "درخواستت قبلاً دریافت شده است.");
@@ -309,7 +349,7 @@ async function acceptRequest(message, update, env, statusRef = {}) {
   }
 
   if (route === "manus") {
-    await setJobStatus(env, saved.job.id, message.chat.id, "🟠 در حال ارسال درخواست به Manus...");
+    await setJobStatus(env, saved.job.id, message.chat.id, attachmentDocument ? "📎 فایل دریافت شد؛ در حال اعتبارسنجی و انتقال امن به Manus..." : "🟠 در حال ارسال درخواست به Manus...");
     const query = "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id);
     const [active, listed] = await Promise.all([
       stateRequest(env, "/projects/active" + query),
@@ -332,7 +372,7 @@ async function acceptRequest(message, update, env, statusRef = {}) {
       });
     }
     const continuing = Boolean(project.taskId);
-    const job = await submitToManus(saved.job, env, project);
+    const job = await submitToManus(saved.job, env, project, attachmentDocument);
     await setJobStatus(env, job.id, message.chat.id, "⏳ Manus درخواست را پذیرفت و در حال انجام آن است. به‌محض دریافت نتیجه همین پیام به‌روزرسانی می‌شود.");
     return {
       accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId,
@@ -1040,19 +1080,9 @@ export default {
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || message.caption || "").trim();
     const repliedDocument = message.reply_to_message?.document || null;
-    if (repliedDocument && raw) {
-      const fileMeta = {
-        fileId: String(repliedDocument.file_id || "").slice(0, 512),
-        fileUniqueId: String(repliedDocument.file_unique_id || "").slice(0, 256),
-        fileName: safeTelegramFilename(repliedDocument.file_name || "telegram-attachment.bin"),
-        mimeType: String(repliedDocument.mime_type || "application/octet-stream").slice(0, 120),
-        sizeBytes: Math.max(0, Number(repliedDocument.file_size) || 0),
-        replyToMessageId: Number(message.reply_to_message.message_id) || null
-      };
-      await telegramSend(env, message.chat.id,
-        "فایل «" + fileMeta.fileName + "» از طریق Reply شناسایی شد. اما مسیر انتقال امن فایل باینری به عامل‌ها هنوز در این نسخه پیاده‌سازی نشده؛ بنابراین درخواست را به‌عنوان کار انجام‌شده ثبت یا به مدل ارسال نکردم. فایل و متن با هم قاطی نمی‌شوند.",
-        null);
-      return json({ ok: true, attachmentRecognized: true, attachment: { fileName: fileMeta.fileName, mimeType: fileMeta.mimeType, sizeBytes: fileMeta.sizeBytes }, dispatched: false });
+    if (repliedDocument && !raw) {
+      await telegramSend(env, message.chat.id, "فایل شناسایی شد؛ حالا در پاسخ به همان پیام فایل، دستور انجام کار را هم بنویس.");
+      return json({ ok: true, ignored: true, reason: "attachment_reply_text_required" });
     }
     if (!raw) {
       await telegramSend(env, message.chat.id, "برای اتصال فایل، روی پیام فایل Reply بزن و دستور را در همان پاسخ بنویس. فایلِ بدون متن یا پیام مستقل به درخواست دیگری متصل نمی‌شود.");
@@ -1097,7 +1127,7 @@ export default {
         await reportStatus(message, env);
         return json({ ok: true, status: true });
       }
-      const result = await acceptRequest(message, update, env, statusRef);
+      const result = await acceptRequest(message, update, env, statusRef, repliedDocument);
       return json({ ok: true, ...result });
     } catch (error) {
       const code = error.code || "REQUEST_FAILED";
