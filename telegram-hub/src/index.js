@@ -1643,7 +1643,7 @@ async function runProjectGuardian(env) {
       event.detail,
       event.branch ? "شاخه: " + event.branch : "",
       event.url || ""
-    ].filter(Boolean).join("\\n");
+    ].filter(Boolean).join("\n");
     const keyboard = event.url ? { inline_keyboard: [[{ text: "🔗 مشاهده در GitHub", url: event.url }]] } : null;
     try {
       await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard));
