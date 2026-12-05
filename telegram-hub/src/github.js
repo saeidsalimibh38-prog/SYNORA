@@ -232,6 +232,7 @@ export async function listManusTaskArtifactsFromGitHub(env, taskId, branch) {
   }
   return data
     .filter(item => item?.type === "file" && typeof item.name === "string"
+      && item.name !== "ZIP_REQUESTED.json"
       && typeof item.path === "string" && item.path.startsWith(path + "/")
       && typeof item.html_url === "string")
     .slice(0, 20)
@@ -356,4 +357,73 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
     });
   }
   return saved;
+}
+
+
+/**
+ * Requests a ZIP bundle on the isolated Preview archive branch.
+ * A marker commit triggers the dedicated GitHub Actions builder; no production branch is touched.
+ */
+export async function requestManusArchiveZip(env, taskId, branch) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  if (typeof token !== "string" || !token.trim()) {
+    throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
+  }
+  const safeTaskId = String(taskId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,100}$/.test(safeTaskId)) {
+    throw bridgeError("INVALID_MANUS_TASK_ID");
+  }
+  const safeBranch = String(branch || "").trim();
+  if (safeBranch !== "rebuild/telegram-hub-v1") {
+    throw bridgeError("GITHUB_ARCHIVE_BRANCH_INVALID");
+  }
+
+  const path = "artifacts/manus/" + safeTaskId + "/ZIP_REQUESTED.json";
+  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+  const url = "https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath;
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: "Bearer " + token.trim(),
+    "content-type": "application/json",
+    "user-agent": "SYNORA-Manus-Artifact-Relay",
+    "x-github-api-version": "2022-11-28"
+  };
+
+  const existing = await fetch(url + "?ref=" + encodeURIComponent(safeBranch), {
+    headers,
+    signal: AbortSignal.timeout(12000)
+  });
+  let existingSha = null;
+  if (existing.ok) {
+    const data = await existing.json().catch(() => ({}));
+    existingSha = typeof data.sha === "string" ? data.sha : null;
+    if (!existingSha) throw bridgeError("GITHUB_ARCHIVE_ZIP_MARKER_LOOKUP_FAILED", existing.status);
+  } else if (existing.status !== 404) {
+    throw bridgeError("GITHUB_ARCHIVE_ZIP_MARKER_LOOKUP_FAILED", existing.status);
+  }
+
+  const marker = JSON.stringify({ taskId: safeTaskId, requestedAt: new Date().toISOString() }, null, 2);
+  const response = await fetch(url, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({
+      message: "Request Manus ZIP archive for task " + safeTaskId,
+      content: btoa(marker),
+      branch: safeBranch,
+      ...(existingSha ? { sha: existingSha } : {})
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || typeof result?.content?.path !== "string") {
+    throw bridgeError(response.status === 401 || response.status === 403
+      ? "GITHUB_ARCHIVE_ZIP_PERMISSION_DENIED"
+      : "GITHUB_ARCHIVE_ZIP_REQUEST_FAILED", response.status);
+  }
+  return {
+    taskId: safeTaskId,
+    markerPath: path,
+    commitSha: result.commit?.sha || null,
+    requestedAt: JSON.parse(marker).requestedAt
+  };
 }
