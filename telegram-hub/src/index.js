@@ -264,10 +264,13 @@ async function registerManusWebhook(env, callbackUrl) {
     signal: AbortSignal.timeout(10000)
   });
   const listData = await listResponse.json().catch(() => ({}));
-  if (!listResponse.ok || listData.ok !== true || !Array.isArray(listData.data)) {
+  if (!listResponse.ok || !Array.isArray(listData.data)) {
     const error = new Error("manus_webhook_list_failed");
     error.stage = "list";
     error.upstream_status = listResponse.status;
+    error.upstream_ok = typeof listData.ok === "boolean" ? listData.ok : null;
+    error.upstream_data_type = Array.isArray(listData.data) ? "array" : typeof listData.data;
+    error.upstream_keys = Object.keys(listData).slice(0, 12).join(",").slice(0, 160) || null;
     Object.assign(error, readError(listData));
     throw error;
   }
