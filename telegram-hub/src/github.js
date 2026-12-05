@@ -1,4 +1,5 @@
 // Telegram inbox relay: GitHub is the auditable handoff between ChatGPT review and Manus execution.
+import { validateArtifact } from "./artifact-validation.js";
 const REPOSITORY = "saeidsalimibh38-prog/SYNORA";
 
 function bridgeError(code, status) {
@@ -66,6 +67,15 @@ function safeArtifactName(value) {
   return name && name !== "." && name !== ".." ? name : "manus-output.bin";
 }
 
+async function gitBlobSha(bytes) {
+  const header = new TextEncoder().encode("blob " + bytes.length + "\0");
+  const payload = new Uint8Array(header.length + bytes.length);
+  payload.set(header);
+  payload.set(bytes, header.length);
+  const digest = await crypto.subtle.digest("SHA-1", payload);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function bytesToBase64(bytes) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -122,6 +132,13 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
     if (totalBytes > 40 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENTS_TOTAL_TOO_LARGE");
 
     const filename = safeArtifactName(item.file_name || item.filename);
+    const validation = await validateArtifact({
+      fileName: filename,
+      mimeType: download.headers.get("content-type") || item.mime_type || "application/octet-stream",
+      bytes
+    });
+    if (!validation.ok) throw bridgeError("MANUS_ARTIFACT_VALIDATION_FAILED_" + validation.error.toUpperCase());
+    const expectedBlobSha = await gitBlobSha(bytes);
     const path = "artifacts/manus/" + safeTaskId + "/" + String(index + 1).padStart(2, "0") + "-" + filename;
     const encodedPath = path.split("/").map(encodeURIComponent).join("/");
     const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath, {
@@ -153,18 +170,28 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
       });
       const existingData = await existing.json().catch(() => ({}));
       if (existing.ok && typeof existingData?.html_url === "string") {
-        data = { content: { html_url: existingData.html_url } };
+        data = { content: { html_url: existingData.html_url, sha: existingData.sha, size: existingData.size } };
       }
     }
-    if (!response.ok && typeof data?.content?.html_url !== "string") {
-      throw bridgeError(response.status === 401 || response.status === 403 ? "GITHUB_ARTIFACT_PERMISSION_DENIED" : "GITHUB_ARTIFACT_COMMIT_FAILED", response.status);
+    if ((!response.ok && typeof data?.content?.html_url !== "string")
+      || data?.content?.sha !== expectedBlobSha
+      || Number(data?.content?.size) !== bytes.length) {
+      throw bridgeError(response.status === 401 || response.status === 403
+        ? "GITHUB_ARTIFACT_PERMISSION_DENIED"
+        : "GITHUB_ARTIFACT_INTEGRITY_CHECK_FAILED", response.status);
     }
     saved.push({
       file_name: filename,
       path,
       size_bytes: bytes.length,
       url: data.content.html_url,
-      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/main/" + path.split("/").map(encodeURIComponent).join("/")
+      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/main/" + path.split("/").map(encodeURIComponent).join("/"),
+      verification: {
+        ...validation,
+        githubBlobSha: data.content.sha,
+        githubSizeBytes: Number(data.content.size),
+        githubIntegrity: true
+      }
     });
   }
   return saved;
