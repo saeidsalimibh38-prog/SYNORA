@@ -1,5 +1,5 @@
 import { HubState } from "./state.js";
-import { createManusTask, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
+import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix, resolveRoute } from "./router.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
@@ -26,11 +26,29 @@ function isOwnerMessage(message, env) {
     && ["group", "supergroup"].includes(message.chat.type);
 }
 
-async function telegramSend(env, chatId, text) {
+function mainKeyboard() {
+  return { inline_keyboard: [
+    [{ text: "🧠 انتخاب مدل", callback_data: "menu:models" }, { text: "📁 پروژه‌های من", callback_data: "project:list" }],
+    [{ text: "🆕 پروژه جدید", callback_data: "project:new" }, { text: "📌 پروژه فعال", callback_data: "project:active" }],
+    [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
+    [{ text: "🏠 منوی اصلی", callback_data: "menu:home" }]
+  ] };
+}
+
+function providerKeyboard(env) {
+  const available = listProviders(env).filter(item => item.available && ["manus", "gemini", "openrouter"].includes(item.id));
+  const buttons = available.map(item => ({ text: item.id === "manus" ? "Manus (عامل اصلی)" : item.label, callback_data: "provider:" + item.id }));
+  return { inline_keyboard: [...buttons.map(button => [button]), [{ text: "بازگشت", callback_data: "menu:home" }]] };
+}
+
+async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 3900), disable_web_page_preview: true }),
+    body: JSON.stringify({
+      chat_id: chatId, text: String(text).slice(0, 3900), disable_web_page_preview: true,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+    }),
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
@@ -86,18 +104,22 @@ async function stateRequest(env, path, method = "GET", body) {
   return data;
 }
 
-async function submitToManus(job, env) {
+async function submitToManus(job, env, project) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   try {
+    if (project?.taskId) {
+      await sendManusTaskMessage(env, project.taskId, job.text);
+      const saved = await stateRequest(env, "/jobs/" + job.id + "/followup", "POST", { projectId: project.id });
+      return saved.job;
+    }
     const created = await createManusTask(env, {
       text: job.text,
       title: job.text.replace(/\s+/g, " ").slice(0, 100) || "SYNORA task"
     });
     if (!created.task_id) throw new Error("MANUS_TASK_ID_MISSING");
     const saved = await stateRequest(env, "/jobs/" + job.id + "/dispatch", "POST", {
-      taskId: created.task_id,
-      taskUrl: created.task_url
+      taskId: created.task_id, taskUrl: created.task_url, projectId: project?.id || null, projectName: job.text
     });
     return saved.job;
   } catch (error) {
@@ -219,10 +241,20 @@ async function acceptRequest(message, update, env) {
   }
 
   if (route === "manus") {
-    const job = await submitToManus(saved.job, env);
-    const taskUrl = job.taskUrl ? "\nلینک مستقیم Manus: " + job.taskUrl : "";
-    await telegramSend(env, message.chat.id, "درخواستت دریافت شد. دارم انجامش می‌دهم.");
-    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, taskUrl: job.taskUrl };
+    const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
+    let project = active.project;
+    if (!project) {
+      const createdProject = await stateRequest(env, "/projects/new", "POST", {
+        chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\s+/g, " ").slice(0, 70)
+      });
+      project = createdProject.project;
+    }
+    const continuing = Boolean(project.taskId);
+    const job = await submitToManus(saved.job, env, project);
+    await telegramSend(env, message.chat.id, continuing
+      ? "درخواستت به پروژه «" + project.name + "» اضافه شد و در همان Task ادامه پیدا می‌کند."
+      : "پروژه «" + project.name + "» ساخته شد و Manus کار را شروع کرده است.");
+    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, projectId: project.id, continued: continuing };
   }
 
   const provider = route;
@@ -417,6 +449,72 @@ async function handleManusWebhook(request, env) {
   }
 }
 
+async function answerTelegramCallback(env, callbackId, text = "") {
+  await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/answerCallbackQuery", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ callback_query_id: callbackId, ...(text ? { text: String(text).slice(0, 180) } : {}) }),
+    signal: AbortSignal.timeout(8000)
+  }).catch(() => {});
+}
+
+async function handleTelegramCallback(query, env) {
+  const message = query.message;
+  if (!message?.chat || String(message.chat.id) !== String(env.TELEGRAM_ALLOWED_CHAT_ID)
+      || String(query.from?.id) !== String(env.TELEGRAM_OWNER_USER_ID)
+      || !["group", "supergroup"].includes(message.chat.type)) {
+    await answerTelegramCallback(env, query.id, "دسترسی مجاز نیست.");
+    return;
+  }
+  await answerTelegramCallback(env, query.id);
+  const chatId = message.chat.id, ownerId = query.from.id, data = String(query.data || "");
+  if (data === "menu:home") { await telegramSend(env, chatId, "پنل کنترل SYNORA آماده است."); return; }
+  if (data === "menu:models") {
+    const lines = listProviders(env).map(item => "• " + item.label + " — " + (item.available ? "آماده" : item.mode === "planned" ? "در صف اتصال" : "نیازمند تنظیم"));
+    await telegramSend(env, chatId, "عامل‌های SYNORA:\n" + lines.join("\n") + "\n\nعامل آماده را انتخاب کن:", providerKeyboard(env));
+    return;
+  }
+  if (data.startsWith("provider:")) {
+    const selected = data.slice(9), info = listProviders(env).find(item => item.id === selected);
+    if (!["manus", "gemini", "openrouter"].includes(selected) || !info?.available) { await telegramSend(env, chatId, "این عامل در حال حاضر آماده استفاده نیست."); return; }
+    await stateRequest(env, "/settings/provider", "POST", { provider: selected, mode: "manual" });
+    await telegramSend(env, chatId, "عامل فعال تغییر کرد: " + info.label + (selected === "manus" ? "\nپیام‌های بعدی به پروژه فعال Manus می‌روند." : "\nپیام‌های بعدی مستقل به این مدل متنی ارسال می‌شوند."));
+    return;
+  }
+  if (data === "project:new") {
+    await stateRequest(env, "/projects/new", "POST", { chatId, ownerId, name: "پروژه جدید" });
+    await telegramSend(env, chatId, "فضای کاری تازه ساخته شد. پیام بعدی‌ات شروع پروژه جدید خواهد بود.");
+    return;
+  }
+  if (data === "project:list") {
+    const result = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    if (!result.projects.length) { await telegramSend(env, chatId, "هنوز پروژه‌ای ثبت نشده است. با دکمه «پروژه جدید» شروع کن."); return; }
+    const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const rows = result.projects.slice(0, 12).map(project => [{ text: (active.project?.id === project.id ? "● " : "") + project.name.slice(0, 45), callback_data: "project:select:" + project.id }]);
+    rows.push([{ text: "بازگشت", callback_data: "menu:home" }]);
+    await telegramSend(env, chatId, "برای ادامه، پروژه موردنظر را انتخاب کن:", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("project:select:")) {
+    const projectId = data.slice(15);
+    const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", { chatId, ownerId });
+    await telegramSend(env, chatId, "پروژه فعال شد: " + selected.project.name + "\nپیام بعدی به همان Task در Manus ادامه داده می‌شود.");
+    return;
+  }
+  if (data === "project:active" || data === "project:status") {
+    const result = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = result.project;
+    if (!project) { await telegramSend(env, chatId, "پروژه فعالی وجود ندارد. ابتدا «پروژه جدید» را انتخاب کن."); return; }
+    let status = project.state || "نامشخص";
+    if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
+    const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
+    await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + "\n" + (project.taskId ? "Task متصل است؛ پیام بعدی ادامه همین کار خواهد بود." : "هنوز Task در Manus ساخته نشده است."));
+    return;
+  }
+  if (data === "bridge:help") {
+    await telegramSend(env, chatId, "برای استفاده از پل گیت‌هاب، ابتدای درخواست بنویس:\nپل گیت‌هاب: توضیح کاری که باید از مسیر GitHub پیگیری شود\nاین مسیر فقط با درخواست صریح فعال می‌شود.");
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -466,7 +564,7 @@ export default {
         const telegramResponse = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setWebhook", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ url: url.origin + "/telegram/webhook", secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"], drop_pending_updates: false }),
+          body: JSON.stringify({ url: url.origin + "/telegram/webhook", secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: false }),
           signal: AbortSignal.timeout(10000)
         });
         const result = await telegramResponse.json().catch(() => ({}));
@@ -512,8 +610,13 @@ export default {
     if (!constantTimeEqual(suppliedSecret, env.TELEGRAM_WEBHOOK_SECRET)) return json({ ok: false, error: "unauthorized" }, 401);
     let update;
     try { update = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+    if (!Number.isSafeInteger(Number(update?.update_id))) return json({ ok: true, ignored: true });
+    if (update?.callback_query) {
+      try { await handleTelegramCallback(update.callback_query, env); return json({ ok: true, callback: true }); }
+      catch { return json({ ok: true, callback: true, error: "callback_failed" }); }
+    }
     const message = update?.message;
-    if (!Number.isSafeInteger(Number(update?.update_id)) || !isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
+    if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || "").trim();
     if (!raw) {
       await telegramSend(env, message.chat.id, "فعلاً دریافت درخواست متنی فعال است. پشتیبانی از فایل‌ها در مرحله بعد اضافه می‌شود.");
