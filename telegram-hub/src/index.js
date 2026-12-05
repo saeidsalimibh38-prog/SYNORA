@@ -583,22 +583,7 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
       + (fields.length ? "\n  " + fields.join("; ") : ""));
   }
 
-  const assistant = messages.filter(item => item?.type === "assistant_message").slice(0, 7).reverse();
-  if (assistant.length) {
-    rows.push("متن پیام‌های اخیر Manus:");
-    for (const item of assistant) {
-      const body = safeDiagnosticMessage(diagnosticText(item?.assistant_message?.content ?? item?.assistant_message ?? item?.content ?? item?.message?.content));
-      if (body) rows.push((diagnosticTimestamp(item?.timestamp) || "زمان نامشخص") + " · Manus: " + body);
-      const attachments = item?.assistant_message?.attachments;
-      if (Array.isArray(attachments) && attachments.length) {
-        rows.push("  پیوست‌ها: " + attachments.slice(0, 6).map(file =>
-          String(file?.file_name || file?.filename || "فایل") + (file?.mime_type ? " (" + String(file.mime_type).slice(0, 50) + ")" : "")
-        ).join("، "));
-      }
-    }
-  } else {
-    rows.push("متن پیام دستیار در پاسخ تاریخچه پیدا نشد.");
-  }
+  rows.push("متن کامل پیام‌های پایانی در پیام‌های جداگانه ارسال می‌شود تا گزارش اصلی باعث بریده‌شدن آن‌ها نشود.");
 
   const userMessages = messages.filter(item => item?.type === "user_message").slice(0, 2).reverse();
   if (userMessages.length) {
@@ -610,6 +595,35 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
   }
 
   return rows.join("\n").slice(0, 3700);
+}
+
+
+function buildManusAssistantTail(history, maxMessages = 4) {
+  const messages = (Array.isArray(history?.messages) ? history.messages : [])
+    .filter(item => item?.type === "assistant_message")
+    .slice(0, maxMessages)
+    .reverse();
+  const output = [];
+  for (const item of messages) {
+    const body = String(diagnosticText(item?.assistant_message?.content ?? item?.assistant_message ?? item?.content ?? item?.message?.content) || "")
+      .replace(/(Bearer\\s+)[A-Za-z0-9._~+\\/-]+/gi, "$1[redacted]")
+      .replace(/(api[_ -]?key\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[redacted]")
+      .trim();
+    if (!body) continue;
+    const stamp = diagnosticTimestamp(item?.timestamp || item?.created_at) || "زمان نامشخص";
+    const attachments = Array.isArray(item?.assistant_message?.attachments)
+      ? item.assistant_message.attachments.slice(0, 6).map(file =>
+          String(file?.file_name || file?.filename || "فایل") +
+          (file?.mime_type ? " (" + String(file.mime_type).slice(0, 50) + ")" : "")
+        ).join("، ")
+      : "";
+    const fullText = stamp + " · پیام کامل Manus\\n" + body + (attachments ? "\\nپیوست‌ها: " + attachments : "");
+    for (let offset = 0, part = 1; offset < fullText.length; offset += 3300, part++) {
+      const chunk = fullText.slice(offset, offset + 3300);
+      output.push((fullText.length > 3300 ? "بخش " + part + " از پیام Manus:\\n" : "") + chunk);
+    }
+  }
+  return output;
 }
 
 async function answerTelegramCallback(env, callbackId, text = "") {
@@ -703,6 +717,10 @@ async function handleTelegramCallback(query, env) {
       })
     ];
     await telegramSend(env, chatId, lines.join("\n\n").slice(0, 3900));
+    if (history) {
+      const assistantTail = buildManusAssistantTail(history, 4);
+      for (const message of assistantTail) await telegramSend(env, chatId, message);
+    }
     return;
   }
   if (data === "project:messages") {
