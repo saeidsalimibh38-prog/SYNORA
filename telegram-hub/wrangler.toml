@@ -17,3 +17,7 @@ class_name = "HubState"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["HubState"]
+
+
+[triggers]
+crons = ["*/5 * * * *"]
