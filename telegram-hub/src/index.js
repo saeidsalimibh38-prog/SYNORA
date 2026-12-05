@@ -31,12 +31,45 @@ function isOwnerMessage(message, env) {
     && ["group", "supergroup"].includes(message.chat.type);
 }
 
+function buildCommandsHelp() {
+  return [
+    "📖 راهنمای SYNORA",
+    "",
+    "درخواست عادی: خواسته‌ات را مستقیم بنویس؛ SYNORA مسیر مناسب را انتخاب می‌کند.",
+    "",
+    "فرمان‌های اصلی:",
+    "/start — شروع و نمایش راهنمای کوتاه.",
+    "/commands یا /help — نمایش همین راهنما.",
+    "/models — دیدن عامل‌ها و وضعیت آماده‌بودن آن‌ها.",
+    "/use auto — بازگشت به انتخاب خودکار عامل.",
+    "/use manus — انتخاب Manus برای پاسخ‌گویی متنیِ دستی.",
+    "/use gemini یا /use openrouter — انتخاب مدل متنی، اگر فعال باشد.",
+    "/status JOB_ID — بررسی وضعیت درخواست با شناسه پیگیری.",
+    "",
+    "آرشیو خروجی Manus (فقط Preview؛ بدون ساخت Task تازه):",
+    "/archive_latest — پیدا کردن آخرین Task متوقف‌شده و آرشیو فایل‌هایش.",
+    "/archive_task TASK_ID — آرشیو فایل‌های یک Task مشخص.",
+    "/archive_status TASK_ID — دیدن فایل‌های آرشیوشده؛ فقط GitHub را می‌خواند.",
+    "",
+    "قابلیت‌های دکمه‌ای:",
+    "پروژه‌های من — انتخاب و ادامه پروژه‌های قبلی.",
+    "پروژه جدید — ساخت فضای کاری مستقل.",
+    "پروژه فعال — مشاهده پروژه انتخاب‌شده.",
+    "وضعیت پروژه — مشاهده وضعیت Task و ابزارهای تشخیصی.",
+    "درخواست‌های اخیر — دیدن آخرین درخواست‌ها.",
+    "پل گیت‌هاب — ارسال درخواست به صف بررسی GitHub برای گردش‌کار بازبینی.",
+    "",
+    "نکته: برای آرشیو، Task باید متوقف شده باشد و فایل خروجی قابل دانلود داشته باشد. آرشیو فعلی فقط روی شاخه Preview انجام می‌شود و به Production دست نمی‌زند."
+  ].join("\\n");
+}
+
 function mainKeyboard() {
   return { inline_keyboard: [
     [{ text: "🧠 انتخاب مدل", callback_data: "menu:models" }, { text: "📁 پروژه‌های من", callback_data: "project:list" }],
     [{ text: "🆕 پروژه جدید", callback_data: "project:new" }, { text: "📌 پروژه فعال", callback_data: "project:active" }],
     [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
     [{ text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
+    [{ text: "📖 راهنمای فرمان‌ها", callback_data: "commands:help" }],
     [{ text: "🏠 منوی اصلی", callback_data: "menu:home" }]
   ] };
 }
@@ -1007,7 +1040,11 @@ async function handleTelegramCallback(query, env) {
   }
   await answerTelegramCallback(env, query.id);
   const chatId = message.chat.id, ownerId = query.from.id, data = String(query.data || "");
-  if (data === "menu:home") { await telegramSend(env, chatId, "پنل کنترل SYNORA آماده است."); return; }
+  if (data === "menu:home") { await telegramSend(env, chatId, "پنل کنترل SYNORA آماده است. برای دیدن راهنمای کامل فرمان‌ها، دکمه «راهنمای فرمان‌ها» را بزن یا /commands را بفرست."); return; }
+  if (data === "commands:help") {
+    await telegramSendLongText(env, chatId, buildCommandsHelp(), "");
+    return;
+  }
   if (data === "menu:models") {
     const lines = listProviders(env).map(item => "• " + item.label + " — " + (item.available ? "آماده" : item.mode === "planned" ? "در صف اتصال" : "نیازمند تنظیم"));
     await telegramSend(env, chatId, "عامل‌های SYNORA:\n" + lines.join("\n") + "\n\nعامل آماده را انتخاب کن:", providerKeyboard(env));
@@ -1498,6 +1535,10 @@ export default {
       await telegramSend(env, message.chat.id, "برای اتصال فایل، روی پیام فایل Reply بزن و دستور را در همان پاسخ بنویس. فایلِ بدون متن یا پیام مستقل به درخواست دیگری متصل نمی‌شود.");
       return json({ ok: true, ignored: true, reason: "reply_with_instruction_required" });
     }
+    if (/^\/(?:commands|help)(?:@\w+)?$/i.test(raw)) {
+      await telegramSendLongText(env, message.chat.id, buildCommandsHelp(), "");
+      return json({ ok: true, commands: true });
+    }
     if (raw === "/models" || raw.startsWith("/models@")) {
       const lines = listProviders(env).map(provider => {
         const state = provider.available ? "آماده" : provider.configured ? "نیازمند تکمیل آداپتور" : provider.mode === "planned" ? "در صف اتصال" : "نیازمند Secret";
@@ -1527,8 +1568,8 @@ export default {
       await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
       return json({ ok: true, provider: selected });
     }
-    if (/^\/?(?:start|help)(?:@\w+)?$/i.test(raw)) {
-      await telegramSend(env, message.chat.id, "SYNORA آماده است؛ درخواست را مستقیم بفرست تا Manus انجام دهد. برای استفاده از پل بنویس «پل گیت‌هاب: ...». برای پیگیری از /status شناسه استفاده کن.");
+    if (/^\/?start(?:@\w+)?$/i.test(raw)) {
+      await telegramSendLongText(env, message.chat.id, "SYNORA آماده است. درخواستت را به زبان طبیعی بفرست؛ برای دیدن همه قابلیت‌ها و فرمان‌ها /commands را ارسال کن.", "");
       return json({ ok: true, help: true });
     }
     const statusRef = {};
