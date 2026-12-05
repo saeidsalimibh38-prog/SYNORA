@@ -270,3 +270,28 @@ test("follow-up jobs reuse the active Manus task and update task callback correl
   const projects = await hub.fetch(new Request("https://hub-state/projects?chatId=-5338351363&ownerId=5777213371"));
   assert.equal((await projects.json()).projects[0].taskId, "persistent_task");
 });
+
+
+test("job progress message ID and text are persisted and can be updated", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 105, chatId: -5338351363, ownerId: 5777213371, text: "Explain APIs" })
+  }));
+  const job = (await intake.json()).job;
+  const first = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/progress", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ statusMessageId: 987, statusText: "Gemini در حال پاسخ‌گویی است..." })
+  }));
+  assert.equal(first.status, 200);
+  const updated = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/progress", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ statusText: "پاسخ دریافت شد." })
+  }));
+  const saved = (await updated.json()).job;
+  assert.equal(saved.statusMessageId, 987);
+  assert.equal(saved.statusText, "پاسخ دریافت شد.");
+});
