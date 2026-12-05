@@ -38,6 +38,38 @@ async function telegramSend(env, chatId, text) {
   return result.result;
 }
 
+function safeTelegramFilename(value) {
+  const name = String(value || "manus-output.bin").normalize("NFKC")
+    .replace(/[\\/]/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "").slice(0, 120);
+  return name && name !== "." && name !== ".." ? name : "manus-output.bin";
+}
+
+async function telegramSendManusDocument(env, chatId, attachment) {
+  const source = safeHttpsUrl(attachment?.url);
+  if (!source) throw new Error("manus_attachment_url_invalid");
+  const download = await fetch(source, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(25000) });
+  const finalUrl = new URL(download.url || source);
+  if (!download.ok || finalUrl.protocol !== "https:") throw new Error("manus_attachment_download_failed");
+  const declared = Number(download.headers.get("content-length") || attachment?.size_bytes || 0);
+  if (declared > 15 * 1024 * 1024) throw new Error("manus_attachment_too_large");
+  const bytes = await download.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength > 15 * 1024 * 1024) throw new Error("manus_attachment_size_invalid");
+  const filename = safeTelegramFilename(attachment.file_name || attachment.filename);
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  form.set("document", new File([bytes], filename, {
+    type: download.headers.get("content-type")?.split(";")[0] || "application/octet-stream"
+  }));
+  form.set("caption", "فایل خروجی SYNORA");
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendDocument", {
+    method: "POST", body: form, signal: AbortSignal.timeout(30000)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.ok !== true) throw new Error("telegram_document_delivery_failed");
+  return result.result;
+}
+
 function cleanRequestText(text) {
   return String(text || "").replace(/^@\w+\s+/, "").replace(/^\/(?:ask|start|help|status)(?:@\w+)?\s*/i, "").trim();
 }
@@ -353,19 +385,28 @@ async function handleManusWebhook(request, env) {
       await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
         eventId, message, attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      const files = committedAttachments.map(file =>
-        "• " + file.file_name + " (" + file.size_bytes + " bytes)\n" + file.url + "\nدریافت مستقیم: " + file.raw_url
+      await telegramSend(env, job.chatId, message || "درخواستت انجام شد.");
+      const delivered = new Set();
+      for (const attachment of sourceAttachments.slice(0, 10)) {
+        try {
+          await telegramSendManusDocument(env, job.chatId, attachment);
+          delivered.add(String(attachment.file_name || attachment.filename || ""));
+        } catch {
+          // Continue with remaining files; failed items receive a fallback download link.
+        }
+      }
+      const undelivered = sourceAttachments.filter(file =>
+        !delivered.has(String(file.file_name || file.filename || ""))
       );
-      const sourceLinks = committedAttachments.length ? [] : sourceAttachments.map(file => {
+      const fallbackLinks = undelivered.map(file => {
         const link = safeHttpsUrl(file.url);
-        return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\nلینک موقت Manus: " + link : "";
+        return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\n" + link : "";
       }).filter(Boolean);
-      const output = [
-        message,
-        files.length ? "فایل‌های خروجی:\n" + files.join("\n") : "",
-        sourceLinks.length ? "لینک فایل‌های خروجی:\n" + sourceLinks.join("\n") : ""
-      ].filter(Boolean).join("\n\n");
-      await telegramSend(env, job.chatId, output);
+      if (fallbackLinks.length) {
+        await telegramSend(env, job.chatId, "برخی فایل‌ها به‌صورت پیوست ارسال نشدند؛ لینک دریافت:\n" + fallbackLinks.join("\n"));
+      } else if (sourceAttachments.length && delivered.size === sourceAttachments.length) {
+        await telegramSend(env, job.chatId, "همه فایل‌های خروجی به‌صورت پیوست ارسال شدند.");
+      }
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
