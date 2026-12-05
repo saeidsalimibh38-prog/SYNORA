@@ -25,6 +25,36 @@ paths:
                   ok: { type: boolean }
                   service: { type: string }
                   version: { type: string }
+  /api/telegram/reply:
+    post:
+      operationId: replyToTelegramInbox
+      summary: Send a reviewed GitHub inbox result back to its originating Telegram group
+      description: Use only after ChatGPT has reviewed the corresponding SYNORA-INBOX GitHub issue. This endpoint does not submit work to Manus.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issue_number, message]
+              properties:
+                issue_number: { type: integer, minimum: 1 }
+                message: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        "200":
+          description: Reply delivered to Telegram
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  issue_number: { type: integer }
+                  telegram_message_id: { type: integer }
+        "400":
+          description: Invalid or non-Telegram inbox issue
+        "401":
+          description: Invalid SYNORA API token
   /api/tasks:
     post:
       operationId: createTask
