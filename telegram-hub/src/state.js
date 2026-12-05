@@ -24,7 +24,7 @@ export class HubState {
         const now = Date.now();
         const job = {
           id: crypto.randomUUID(), updateId, chatId, ownerId, text,
-          state: "received", dispatchState: "pending", provider: "manus",
+          state: "received", dispatchState: "pending", provider: "auto",
           taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, errorCode: null, resultMessage: null,
           attachments: [], completionEventId: null,
           createdAt: now, updatedAt: now
@@ -39,13 +39,13 @@ export class HubState {
     if (url.pathname === "/settings/provider") {
       if (request.method === "GET") {
         const provider = await this.ctx.storage.get("setting:provider");
-        return json({ ok: true, provider: provider || "manus" });
+        return json({ ok: true, provider: provider || "auto" });
       }
       if (request.method === "POST") {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         const provider = String(input.provider || "");
-        if (!["manus", "gemini", "openrouter"].includes(provider)) return json({ ok: false, error: "invalid_provider" }, 400);
+        if (!["auto", "manus", "gemini", "openrouter"].includes(provider)) return json({ ok: false, error: "invalid_provider" }, 400);
         await this.ctx.storage.put("setting:provider", provider);
         return json({ ok: true, provider });
       }
