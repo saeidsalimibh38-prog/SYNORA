@@ -305,7 +305,7 @@ async function getSelectedProvider(env) {
   return setting.mode === "manual" ? (setting.provider || "auto") : "auto";
 }
 
-async function submitToTextProvider(job, provider, env, fallbackProvider = null, onProgress = async () => {}) {
+async function submitToTextProvider(job, provider, env, fallbackProvider = null, onProgress = async () => {}, history = [], modelOverride = null) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   const candidates = [...new Set([provider, fallbackProvider].filter(Boolean))];
@@ -313,7 +313,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
   for (const candidate of candidates) {
     try {
       await onProgress("⏳ " + candidate + " در حال پاسخ‌گویی است...").catch(() => {});
-      const result = await generateText(env, candidate, job.text);
+      const result = await generateText(env, candidate, job.text, history, modelOverride);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
         eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: []
       });
@@ -341,17 +341,24 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     return { accepted: false, reason: "request_too_long" };
   }
   const selectedProvider = await getSelectedProvider(env);
+  const query = "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id);
+  const [activeBeforeRoute, projectsBeforeRoute] = await Promise.all([
+    stateRequest(env, "/projects/active" + query),
+    stateRequest(env, "/projects" + query)
+  ]);
+  const projectResolution = resolveProjectForRequest({ text, projects: projectsBeforeRoute.projects || [], activeProject: activeBeforeRoute.project || null });
+  const routedProject = projectResolution.project || null;
+  const armedContinuation = Boolean(routedProject?.continuationArmed === true);
   const basePlan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: listProviders(env) });
-  const plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
-  // A continue button applies to the very next request only. Do not leave a stale
-  // continuation armed when that next request is informational or uses GitHub.
-  if (plan.route !== "manus") {
-    const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
-    if (active.project?.continuationArmed === true) {
-      await stateRequest(env, "/projects/" + encodeURIComponent(active.project.id) + "/select", "POST", {
-        chatId: message.chat.id, ownerId: message.from.id, continueNext: false
-      });
-    }
+  let plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
+  if (armedContinuation && !parsed.explicit && !attachmentDocument) {
+    const pinnedProvider = routedProject.provider || (routedProject.taskId ? "manus" : null);
+    if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
+    else if (["gemini", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
+    else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
+  }
+  if (armedContinuation && !parsed.explicit && !attachmentDocument) {
+    await stateRequest(env, "/projects/" + encodeURIComponent(routedProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   }
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
@@ -377,22 +384,9 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
 
   if (route === "manus") {
     await setJobStatus(env, saved.job.id, message.chat.id, attachmentDocument ? "📎 فایل دریافت شد؛ در حال اعتبارسنجی و انتقال امن به Manus..." : "🟠 در حال ارسال درخواست به Manus...");
-    const query = "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id);
-    const [active, listed] = await Promise.all([
-      stateRequest(env, "/projects/active" + query),
-      stateRequest(env, "/projects" + query)
-    ]);
-    const resolution = resolveProjectForRequest({
-      text,
-      projects: listed.projects || [],
-      activeProject: active.project || null
-    });
+    const active = activeBeforeRoute;
+    const resolution = projectResolution;
     let project = resolution.project;
-    if (resolution.reason === "continue_button_selected" && project?.id) {
-      await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", {
-        chatId: message.chat.id, ownerId: message.from.id, continueNext: false
-      });
-    }
     if (!project) {
       const createdProject = await stateRequest(env, "/projects/new", "POST", {
         chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\s+/g, " ").slice(0, 70)
