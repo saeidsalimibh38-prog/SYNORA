@@ -86,6 +86,10 @@ The owner can archive the output files from any existing Manus task without crea
 
 The Worker verifies that the requested task belongs to the configured Manus account and is in the `stopped` state, collects downloadable attachments from task details and paginated assistant messages, and stores up to 10 validated files under `artifacts/manus/TASK_ID/` on `rebuild/telegram-hub-v1`. Each file is checked against its GitHub blob SHA and SHA-256 digest. Repeating the command for the same task is safe: an existing file is accepted only when GitHub reports the expected blob hash and size. The command is owner/group restricted and never creates a Manus task. Use `/archive_status TASK_ID` to list files already stored for that task; this is a read-only GitHub lookup and does not call Manus. Use `/archive_latest` to select the newest stopped Manus task (excluding tasks with active background jobs) and archive its outputs; it never creates a new task and does not silently fall back to an older task when the latest completed task has no downloadable files. All commands are owner/group restricted and Preview-only.
 
+## In-bot command guide
+
+The Telegram bot exposes `/commands` and `/help` as a Persian command reference, and the main inline keyboard includes a persistent “راهنمای فرمان‌ها” button. The guide describes each supported command, required arguments, archive behavior, Preview-only boundaries, and the project/menu actions. Update this guide whenever a new user-facing command or button is added.
+
 ## Telegram control panel and persistent projects
 
 The owner-only inline keyboard provides:
