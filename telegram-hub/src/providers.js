@@ -64,7 +64,7 @@ export function listProviders(env = {}) {
     available: provider.id === "manus"
       ? isConfigured(env, provider)
       : provider.id === "openrouter"
-        ? isConfigured(env, provider) && Boolean(String(env.OPENROUTER_MODEL || "").trim())
+        ? isConfigured(env, provider)
         : provider.mode === "text" && isConfigured(env, provider)
   }));
 }
@@ -119,8 +119,8 @@ export async function generateText(env, providerId, prompt) {
   if (providerId === "openrouter") {
     const key = env?.OPENROUTER_API_KEY;
     if (typeof key !== "string" || !key.trim()) throw providerError("OPENROUTER_NOT_CONFIGURED");
-    const model = String(env.OPENROUTER_MODEL || "").trim();
-    if (!model) throw providerError("OPENROUTER_MODEL_NOT_CONFIGURED");
+    // Keep routing explicitly on OpenRouter’s free model unless the operator selects another model.
+    const model = String(env.OPENROUTER_MODEL || "openrouter/free").trim();
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
