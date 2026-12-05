@@ -1,0 +1,167 @@
+name: Deploy SYNORA Unified Preview
+
+on:
+  push:
+    branches:
+      - integration/synora-unified
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - '.github/workflows/deploy-synora-unified-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-unified-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the unified integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: integration/synora-unified
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate isolated Preview credentials
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+          PREVIEW_MANUS_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in CF_ACCOUNT_ID CF_API_TOKEN KV_ID PREVIEW_API_TOKEN PREVIEW_MANUS_KEY BRIDGE_SECRET GH_TOKEN; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Preview deployment stopped. Missing required repository secrets: ${missing[*]}"
+            exit 1
+          fi
+          if ! [[ "$KV_ID" =~ ^[a-f0-9]{32}$ ]]; then
+            echo "::error::SYNORA_PREVIEW_KV_NAMESPACE_ID is not a valid 32-character namespace ID."
+            exit 1
+          fi
+
+      - name: Install Worker dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Generate isolated Preview Wrangler configuration
+        env:
+          KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > wrangler.synora-preview.toml <<EOF
+          name = "synora-unified-preview"
+          main = "src/worker.js"
+          compatibility_date = "2026-11-27"
+          workers_dev = true
+
+          [[kv_namespaces]]
+          binding = "SYNORA_HISTORY"
+          id = "$KV_ID"
+
+          [[ratelimits]]
+          name = "SYNORA_RATE_LIMITER"
+          namespace_id = "202612050501"
+
+            [ratelimits.simple]
+            limit = 120
+            period = 60
+
+          [[durable_objects.bindings]]
+          name = "SYNORA_IDEMPOTENCY"
+          class_name = "IdempotencyStore"
+
+          [[migrations]]
+          tag = "v1"
+          new_sqlite_classes = ["IdempotencyStore"]
+
+          [version_metadata]
+          binding = "CF_VERSION_METADATA"
+
+          [ai]
+          binding = "AI"
+
+          [observability]
+          enabled = true
+
+          [observability.logs]
+          enabled = true
+          invocation_logs = true
+          persist = true
+          EOF
+
+      - name: Validate isolated Preview bundle without deploying
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.synora-preview.toml
+
+      - name: Deploy only the isolated SYNORA Preview Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 deploy --config wrangler.synora-preview.toml
+
+      - name: Install Preview-only Worker secrets
+        env:
+          PREVIEW_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_API_TOKEN }}
+          PREVIEW_MANUS_KEY: ${{ secrets.SYNORA_PREVIEW_MANUS_API_KEY }}
+          BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from "node:fs";
+          const values = {
+            SYNORA_API_TOKEN: process.env.PREVIEW_API_TOKEN,
+            MANUS_API_KEY: process.env.PREVIEW_MANUS_KEY,
+            BRIDGE_API_SECRET: process.env.BRIDGE_SECRET,
+            GITHUB_ACTIONS_TOKEN: process.env.GH_TOKEN,
+            GEMINI_API_KEY: process.env.GEMINI_KEY,
+            OPENROUTER_API_KEY: process.env.OPENROUTER_KEY
+          };
+          const configured = Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value === "string" && value.length > 0));
+          writeFileSync("synora-preview-secrets.json", JSON.stringify(configured), { mode: 0o600 });
+          NODE
+          npx --yes wrangler@4 secret bulk synora-preview-secrets.json --config wrangler.synora-preview.toml
+          rm -f synora-preview-secrets.json
+
+      - name: Verify Preview health endpoint
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error --max-time 10 https://synora-unified-preview.saeidsalimissb76.workers.dev/health | jq -e '.ok == true' >/dev/null; then
+              echo "SYNORA unified Preview is healthy."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Preview Worker did not pass the /health smoke test."
+          exit 1
+
+      - name: Confirm deployment target
+        run: |
+          echo "Target: synora-unified-preview"
+          echo "Production Worker synora-web was not targeted."
+          echo "Telegram Inbox Worker and Telegram webhook were not changed."

@@ -20,7 +20,7 @@ ChatGPT is not automatically awakened or polled by this Worker. Reviewing the in
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
 - `TELEGRAM_PAIRING_CODE` (strong random one-time pairing code)
-- `GITHUB_ACTIONS_TOKEN` (repo Issues read/write)
+- `SYNORA_GITHUB_ACTIONS_TOKEN` (repo Issues read/write)
 
 The Worker reuses the existing Preview KV namespace for group pairing, pending button prompts, and update deduplication. No Production Worker, Production binding, or Production secret is changed.
 

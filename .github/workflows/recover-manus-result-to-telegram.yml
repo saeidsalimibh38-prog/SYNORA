@@ -39,7 +39,7 @@ jobs:
 
       - name: Poll existing Manus task and publish its result
         env:
-          SYNORA_WORKER_URL: https://synora-web-gh-preview.saeidsalimissb76.workers.dev
+          SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           REPOSITORY: ${{ github.repository }}

@@ -1,0 +1,169 @@
+openapi: 3.1.0
+info:
+  title: SYNORA AI Collaboration Hub
+  version: 0.1.0
+  description: Secure bridge for creating Manus tasks, reading task events, and sending follow-up messages.
+servers:
+  - url: https://YOUR-SYNORA-HOST
+    description: Replace with the HTTPS address of the deployed SYNORA service.
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Check SYNORA service health
+      security: []
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string }
+                  version: { type: string }
+  /api/tasks:
+    post:
+      operationId: createTask
+      summary: Delegate a task to Manus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, minLength: 1 }
+                title: { type: string, maxLength: 200 }
+                project_id: { type: string }
+      responses:
+        "201":
+          description: Manus task created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  provider: { type: string }
+                  task_id: { type: string }
+                  task_title: { type: string }
+                  task_url: { type: string }
+  /api/tasks/{task_id}/messages:
+    parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9]{22}$'
+    get:
+      operationId: getTaskMessages
+      summary: Read progress and results from a Manus task
+      parameters:
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Task event history
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    post:
+      operationId: sendTaskFollowUp
+      summary: Send a follow-up instruction to a Manus task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Follow-up message accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tasks/{task_id}/result:
+    get:
+      operationId: getTaskResult
+      summary: Read the latest assistant answer and any validated attachments
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9]{22}$' }
+      responses:
+        "200":
+          description: Assistant text and optional media or generic file attachments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  answer: { type: [string, "null"] }
+                  cached: { type: boolean }
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, type, filename, mimeType, size, downloadUrl]
+                      properties:
+                        id: { type: string, pattern: '^[a-f0-9]{32}$' }
+                        type: { type: string, enum: [text, json, zip, apk] }
+                        filename: { type: string }
+                        mimeType: { type: string }
+                        size: { type: integer, minimum: 0 }
+                        downloadUrl: { type: string }
+                        checksum: { type: string, pattern: '^[a-f0-9]{64}$' }
+                        validation: { type: string, enum: [valid_json, invalid_json_downloadable, signature_or_text_validated] }
+                  diagnostics: { type: object, additionalProperties: true }
+  /api/files/{file_id}:
+    get:
+      operationId: downloadTaskFile
+      summary: Download a validated Manus LOG, TXT, JSON, ZIP, or APK attachment
+      parameters:
+        - name: file_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-f0-9]{32}$' }
+      responses:
+        "200":
+          description: File bytes with a safe MIME type and attachment filename
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/zip:
+              schema: { type: string, format: binary }
+            application/json:
+              schema: { type: string, format: binary }
+            text/plain:
+              schema: { type: string, format: binary }
+            application/vnd.android.package-archive:
+              schema: { type: string, format: binary }
+        "404":
+          description: File not found or expired
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

@@ -1,0 +1,2 @@
+This file is a harmless trigger used to verify that Cloudflare Preview Builds are disabled for the synora-web Worker.
+No Worker code, Wrangler configuration, KV binding, or secrets are changed.

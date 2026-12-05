@@ -1,0 +1,106 @@
+name: SYNORA Manus Bridge
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  send-to-manus:
+    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && !contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
+    concurrency:
+      group: synora-bridge-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Create Manus task through SYNORA
+        id: create
+        env:
+          SYNORA_WORKER_URL: https://synora-web.saeidsalimissb76.workers.dev
+          SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          worker_host="$(node -e 'process.stdout.write(new URL(process.env.SYNORA_WORKER_URL).host)')"
+          echo "SYNORA Worker target host: $worker_host"
+          if [ -z "$SYNORA_WORKER_URL" ] || [ -z "$SYNORA_BRIDGE_SECRET" ]; then
+            echo "Required SYNORA repository secrets are missing." >&2
+            exit 1
+          fi
+          if printf '%s' "$ISSUE_BODY" | grep -q '<!-- SYNORA_MANUS_FILE_TEST -->'; then
+            printf '%s\n' 'SYNORA-BINARY-FILE-CHECK: MAPLE-ORBIT-7391' > /tmp/synora-bridge-proof.txt
+            file_response="$(curl --fail-with-body --silent --show-error \
+              -X POST "$SYNORA_WORKER_URL/api/bridge/files/$ISSUE_NUMBER" \
+              -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \
+              -H "X-Synora-Filename: synora-bridge-proof.txt" \
+              -H "Content-Type: text/plain" \
+              --data-binary @/tmp/synora-bridge-proof.txt)"
+            echo "$file_response" | jq -e '.ok == true and (.file.file_id | type == "string")' >/dev/null
+            echo "Binary test file uploaded to Manus through SYNORA."
+          fi
+          payload="$(jq -n \
+            --argjson issue_number "$ISSUE_NUMBER" \
+            --arg title "$ISSUE_TITLE" \
+            --arg body "$ISSUE_BODY" \
+            --arg repository "$REPOSITORY" \
+            '{issue_number:$issue_number,title:$title,body:$body,repository:$repository}')"
+          response="$(curl --fail-with-body --silent --show-error \
+            -X POST "$SYNORA_WORKER_URL/api/bridge/tasks" \
+            -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" \
+            -H "Content-Type: application/json" \
+            --data-binary "$payload")"
+          echo "$response" | jq -e '.ok == true' >/dev/null
+
+      - name: Wait for Manus and publish its answer
+        env:
+          SYNORA_WORKER_URL: https://synora-web.saeidsalimissb76.workers.dev
+          SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 15); do
+            response="$(curl --fail-with-body --silent --show-error \
+              "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/result" \
+              -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
+            answer="$(printf '%s' "$response" | jq -r '.answer // empty')"
+            if [ -n "$answer" ]; then
+              body_json="$(jq -Rn --arg value "$answer" '$value')"
+              existing_comment_id="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" \
+                --jq ".[] | select(.user.login == \"github-actions[bot]\" and .body == $body_json) | .id" | head -n1 || true)"
+              if [ -n "$existing_comment_id" ]; then
+                echo "Matching Manus answer already exists as comment #$existing_comment_id; skipping duplicate publication."
+              else
+                gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+                  -f body="$answer" >/dev/null
+                echo "Manus answer published to issue #$ISSUE_NUMBER."
+              fi
+              exit 0
+            fi
+            if [ "$attempt" -lt 15 ]; then
+              case "$attempt" in
+                1) sleep 15 ;;
+                2) sleep 30 ;;
+                3) sleep 60 ;;
+                *) sleep 120 ;;
+              esac
+            fi
+          done
+          timeout_message="SYNORA: هنوز پاسخ نهایی Manus دریافت نشده است. می‌توانی اجرای این workflow را دوباره بررسی کنی."
+          timeout_json="$(jq -Rn --arg value "$timeout_message" '$value')"
+          existing_timeout_comment="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and .body == $timeout_json) | .id" | head -n1 || true)"
+          if [ -z "$existing_timeout_comment" ]; then
+            gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$timeout_message" >/dev/null
+          else
+            echo "Matching timeout notice already exists as comment #$existing_timeout_comment; skipping duplicate publication."
+          fi
+          exit 1

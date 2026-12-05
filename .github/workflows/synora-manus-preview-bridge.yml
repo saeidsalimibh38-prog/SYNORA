@@ -10,19 +10,21 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send-to-manus-preview:
-    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->')
+    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Validate Preview bridge secret
+      - name: Validate Preview bridge and GitHub comment credentials
         env:
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "$SYNORA_BRIDGE_SECRET" ]; then echo "::error::Repository secret SYNORA_BRIDGE_SECRET is missing."; exit 1; fi
+          if [ -z "$GH_TOKEN" ]; then echo "::error::Repository secret SYNORA_GITHUB_ACTIONS_TOKEN is missing; stopping before creating a Manus task."; exit 1; fi
       - name: Submit issue to isolated Preview Worker
         env:
-          SYNORA_WORKER_URL: https://synora-web-gh-preview.saeidsalimissb76.workers.dev
+          SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
@@ -42,7 +44,7 @@ jobs:
           echo "Manus task accepted by Preview Worker."
       - name: Wait for Manus answer and comment on the issue
         env:
-          SYNORA_WORKER_URL: https://synora-web-gh-preview.saeidsalimissb76.workers.dev
+          SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
