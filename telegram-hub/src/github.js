@@ -59,8 +59,7 @@ function safeArtifactName(value) {
   const name = String(value || "manus-output.bin")
     .normalize("NFKC")
     .replace(/[\\/\\\\]/g, "-")
-    .replace(/[\\u0000-\\u001f\\u007f]/g, "")
-    .replace(/[^\\p{L}\\p{N}._-]+/gu, "-")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 120);
   return name && name !== "." && name !== ".." ? name : "manus-output.bin";
