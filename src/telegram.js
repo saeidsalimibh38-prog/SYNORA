@@ -118,7 +118,7 @@ export async function handleTelegramUpdate(update) {
   }
 
   const replyPrompt = message.reply_to_message;
-  const promptMarker = replyPrompt?.text?.match(/\\[SYNORA_REPLY_PROMPT:(\\d+)\\]/);
+  const promptMarker = replyPrompt?.text?.match(/\[SYNORA_REPLY_PROMPT:(\d+)\]/);
   if (!replyPrompt?.from?.is_bot || !promptMarker || promptMarker[1] !== String(user.id)) return;
   if (!text || text.startsWith("/")) {
     await telegram("sendMessage", { chat_id: chat.id, text: "لطفاً متن درخواست را به‌صورت پیام متنی و در پاسخ به پیام ربات بفرست." });
