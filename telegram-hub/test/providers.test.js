@@ -67,3 +67,19 @@ test("text adapters reject missing credentials without making a network call", a
   await assert.rejects(() => generateText({}, "gemini", "Hello"), error => error.code === "GEMINI_NOT_CONFIGURED");
   await assert.rejects(() => generateText({}, "openrouter", "Hello"), error => error.code === "OPENROUTER_NOT_CONFIGURED");
 });
+
+
+test("Gemini HTTP failures expose status category without leaking response details", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "private provider diagnostic" }
+  }), { status: 403, headers: { "content-type": "application/json" } });
+  try {
+    await assert.rejects(
+      () => generateText({ GEMINI_API_KEY: "secret-test-key" }, "gemini", "Hello"),
+      error => error.code === "GEMINI_AUTH_ERROR_403" && error.status === 403 && !error.message.includes("private")
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
