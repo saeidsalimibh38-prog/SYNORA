@@ -2957,22 +2957,39 @@ async function checkTelegramTask(env, record) {
 }
 
 async function pollPendingTelegramTasks(env) {
-  const summary = { found: 0, checked: 0, completed: 0, failed: 0, last_error: null };
+  const summary = { found: 0, checked: 0, completed: 0, failed: 0, scanned: 0, pages: 0, last_error: null };
   if (!env.SYNORA_HISTORY || !env.TELEGRAM_BOT_TOKEN) {
     summary.last_error = "Telegram polling is not fully configured.";
     return summary;
   }
-  const page = await env.SYNORA_HISTORY.list({ prefix: TELEGRAM_TASK_PREFIX, limit: 100 });
   const pending = [];
-  for (const item of page.keys || []) {
-    if (pending.length >= 8) break;
-    try {
-      const raw = await env.SYNORA_HISTORY.get(item.name);
-      const record = raw ? JSON.parse(raw) : null;
-      if (record && record.status === "pending" && TASK_ID.test(record.task_id || "") && record.chat_id) pending.push(record);
-    } catch (error) {
-      summary.failed++;
-      summary.last_error = sanitizeDiagnosticText(error?.message || "Could not read a pending Telegram task.", 180);
+  let cursor;
+  let listComplete = false;
+  while (!listComplete && pending.length < 8) {
+    const page = await env.SYNORA_HISTORY.list({
+      prefix: TELEGRAM_TASK_PREFIX,
+      limit: 1000,
+      ...(cursor ? { cursor } : {})
+    });
+    summary.pages++;
+    const keys = Array.isArray(page.keys) ? page.keys : [];
+    summary.scanned += keys.length;
+    for (const item of keys) {
+      if (pending.length >= 8) break;
+      try {
+        const raw = await env.SYNORA_HISTORY.get(item.name);
+        const record = raw ? JSON.parse(raw) : null;
+        if (record && record.status === "pending" && TASK_ID.test(record.task_id || "") && record.chat_id) pending.push(record);
+      } catch (error) {
+        summary.failed++;
+        summary.last_error = sanitizeDiagnosticText(error?.message || "Could not read a pending Telegram task.", 180);
+      }
+    }
+    listComplete = page.list_complete === true;
+    cursor = page.cursor || undefined;
+    if (!listComplete && !cursor) {
+      summary.last_error = summary.last_error || "KV pagination returned no cursor before the list was complete.";
+      break;
     }
   }
   summary.found = pending.length;
@@ -3127,6 +3144,7 @@ async function handleTelegramWebhook(request, env, ctx) {
         " | بررسی‌شده: " + Number(pollStatus.checked || 0) +
         " | تحویل‌شده: " + Number(pollStatus.completed || 0) +
         " | خطا: " + Number(pollStatus.failed || 0) +
+        "\nرکوردهای اسکن‌شده: " + Number(pollStatus.scanned || 0) + " | صفحات KV: " + Number(pollStatus.pages || 0) +
         (pollStatus.last_error ? "\nشرح خطا: " + sanitizeDiagnosticText(pollStatus.last_error, 140) : "")
       : "\nهنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.";
     await telegramSend(env, chatId, "پل تلگرام متصل است. ارائه‌دهندهٔ پیش‌فرض: Manus." + pollText);
