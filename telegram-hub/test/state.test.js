@@ -77,3 +77,40 @@ test("invalid intake is rejected without creating a job", async () => {
   assert.equal(response.status, 400);
   assert.equal([...storage.data.keys()].filter(key => key.startsWith("job:")).length, 0);
 });
+
+
+test("dispatch claim is atomic and only acquired once", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 99, chatId: -1001, ownerId: 42, text: "Create a project" })
+  }));
+  const job = (await intake.json()).job;
+  const claimRequest = () => new Request("https://hub-state/jobs/" + job.id + "/claim", { method: "POST" });
+  const first = await (await hub.fetch(claimRequest())).json();
+  const second = await (await hub.fetch(claimRequest())).json();
+  assert.equal(first.acquired, true);
+  assert.equal(second.acquired, false);
+  assert.equal(second.job.dispatchState, "dispatching");
+});
+
+test("dispatch result is persisted and readable", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 100, chatId: -1001, ownerId: 42, text: "Create a project" })
+  }));
+  const job = (await intake.json()).job;
+  const response = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "manus_task_123", taskUrl: "https://manus.im/app/manus_task_123" })
+  }));
+  const saved = await response.json();
+  assert.equal(saved.job.state, "running");
+  assert.equal(saved.job.dispatchState, "submitted");
+  assert.equal(saved.job.taskId, "manus_task_123");
+});
