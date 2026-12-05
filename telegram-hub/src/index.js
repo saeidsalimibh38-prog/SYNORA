@@ -168,20 +168,54 @@ async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
 }
 
 async function startJobStatus(env, job, text) {
-  const message = await telegramSend(env, job.chatId, text, null);
-  await stateRequest(env, "/jobs/" + job.id + "/progress", "POST", { statusMessageId: message.message_id, statusText: text });
-  return message;
+  if (!job) return null;
+  try {
+    const message = await telegramSend(env, job.chatId, text, null);
+    await stateRequest(env, "/jobs/" + job.id + "/progress", "POST", { statusMessageId: message.message_id, statusText: text });
+    return message;
+  } catch {
+    // Progress UI is best-effort. A Telegram outage must never block dispatch.
+    await stateRequest(env, "/jobs/" + job.id + "/progress", "POST", { statusText: text }).catch(() => {});
+    return null;
+  }
 }
 
 async function setJobStatus(env, jobId, chatId, text) {
-  const found = await stateRequest(env, "/jobs/" + jobId);
-  const job = found.job;
-  if (job?.statusMessageId) {
-    await telegramEdit(env, chatId || job.chatId, job.statusMessageId, text);
-    await stateRequest(env, "/jobs/" + jobId + "/progress", "POST", { statusText: text });
-  } else {
-    await startJobStatus(env, job, text);
+  const found = await stateRequest(env, "/jobs/" + jobId).catch(() => null);
+  const job = found?.job;
+  if (!job) return null;
+  if (job.statusMessageId) {
+    try {
+      await telegramEdit(env, chatId || job.chatId, job.statusMessageId, text);
+      await stateRequest(env, "/jobs/" + jobId + "/progress", "POST", { statusText: text }).catch(() => {});
+      return true;
+    } catch {
+      // If editing the previous progress message fails, try a fresh message;
+      // failure to show progress still must not interrupt execution.
+      return await startJobStatus(env, job, text);
+    }
   }
+  return await startJobStatus(env, job, text);
+}
+
+async function deliverTelegramTextOnce(env, chatId, deliveryKey, value) {
+  const text = String(value || "");
+  const max = 3400;
+  const chunks = [];
+  let remaining = text;
+  while (remaining.length > max) {
+    let splitAt = remaining.lastIndexOf("\n", max);
+    if (splitAt < max * 0.55) splitAt = remaining.lastIndexOf(" ", max);
+    if (splitAt < max * 0.55) splitAt = max;
+    chunks.push(remaining.slice(0, splitAt));
+    remaining = remaining.slice(splitAt).replace(/^\n|^\s+/, "");
+  }
+  if (remaining || !chunks.length) chunks.push(remaining);
+  for (let index = 0; index < chunks.length; index++) {
+    await deliverTelegramOnce(env, deliveryKey + ":part:" + index, () =>
+      telegramSend(env, chatId, (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index], null));
+  }
+  return { deliveredParts: chunks.length };
 }
 
 async function telegramSendLongText(env, chatId, value, prefix = "") {
@@ -371,6 +405,11 @@ async function reportStatus(message, env) {
     await telegramSend(env, message.chat.id, "درخواستی با این شناسه پیدا نشد.");
     return;
   }
+  if (job.resultMessage && ["completed", "completed_with_warnings", "completed_with_errors"].includes(job.state)) {
+    const attribution = formatProviderAttribution(job.provider || "unknown", job.model);
+    await telegramSendLongText(env, message.chat.id, String(job.resultMessage) + "\n\n" + attribution);
+    return;
+  }
   if (job.githubIssueUrl) {
     await telegramSend(env, message.chat.id, "درخواستت ثبت شد و برای بررسی ارسال شد.");
     return;
@@ -399,7 +438,7 @@ async function getSelectedProvider(env) {
   return setting.mode === "manual" ? (setting.provider || "auto") : "auto";
 }
 
-async function submitToTextProvider(job, provider, env, fallbackProvider = null, onProgress = async () => {}, history = [], modelOverride = null) {
+async function submitToTextProvider(job, provider, env, fallbackProvider = null, onProgress = async () => {}, history = [], modelOverride = null, projectId = null) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   const candidates = [...new Set([provider, fallbackProvider].filter(Boolean))];
@@ -409,7 +448,8 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
       await onProgress("⏳ " + candidate + " در حال پاسخ‌گویی است...").catch(() => {});
       const result = await generateText(env, candidate, job.text, history, modelOverride);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
-        eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: []
+        eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: [],
+        projectId
       });
       return { ...saved.job, provider: result.provider, model: result.model };
     } catch (error) {
@@ -514,7 +554,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const history = textProject.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
-  const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride);
+  const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id);
   if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   await setJobStatus(env, job.id, message.chat.id, "✅ پاسخ از " + providerLabel + " دریافت شد.");
   if (textProject) {
@@ -525,7 +565,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     });
   }
   const attribution = formatProviderAttribution(job.provider || provider, job.model);
-  await telegramSend(env, message.chat.id, String(job.resultMessage || "درخواستت انجام شد.").slice(0, 3300) + "\n\n" + attribution);
+  await deliverTelegramTextOnce(env, message.chat.id, "provider:" + job.id + ":result", String(job.resultMessage || "درخواستت انجام شد.") + "\n\n" + attribution);
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
 
