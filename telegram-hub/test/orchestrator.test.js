@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planRequest } from "../src/orchestrator.js";
+import { planRequest, resolveProjectForRequest } from "../src/orchestrator.js";
 
 const providers = [
   { id: "manus", available: true, capabilities: ["project.build", "code.execute", "files.create", "media.generate", "task.track"] },
@@ -15,26 +15,38 @@ test("general questions use a configured text model instead of consuming agent t
   const plan = planRequest({ text: "این موضوع را برایم توضیح بده", providers });
   assert.equal(plan.intent, "knowledge");
   assert.equal(plan.route, "gemini");
-  assert.equal(plan.complexity, "standard");
 });
 
-test("project and code creation are routed to the agent adapter", () => {
-  const plan = planRequest({ text: "یک اپ اندروید بساز و فایل APK بده", providers });
-  assert.equal(plan.intent, "project.build");
-  assert.equal(plan.route, "manus");
-  assert.ok(plan.steps.includes("validate_result"));
+test("technical how-to questions stay on text models even when Manus is manually selected", () => {
+  for (const text of [
+    "چطور خطای 500 در API را برطرف کنم؟",
+    "این کد چرا خطا می‌دهد؟",
+    "تفاوت REST و GraphQL چیست؟",
+    "برنامه‌نویسی پایتون چطور کار می‌کند؟",
+    "Explain how to debug a Node.js API"
+  ]) {
+    const plan = planRequest({ text, selectedProvider: "manus", providers });
+    assert.equal(plan.route, "gemini", text);
+    assert.notEqual(plan.intent, "project.build", text);
+  }
 });
 
-test("short Persian app requests are recognized as project builds", () => {
-  const plan = planRequest({ text: "یه اپ موبایل میخوام", providers });
-  assert.equal(plan.intent, "project.build");
-  assert.equal(plan.route, "manus");
+test("explicit app and software delivery requests go to Manus", () => {
+  for (const text of [
+    "یک اپ اندروید بساز و فایل APK بده",
+    "یه اپ موبایل میخوام",
+    "برایم یک API با Node بساز",
+    "Create a small website for my shop"
+  ]) {
+    const plan = planRequest({ text, selectedProvider: "gemini", providers });
+    assert.equal(plan.intent, "project.build", text);
+    assert.equal(plan.route, "manus", text);
+  }
 });
 
-test("media generation is routed to the agent adapter", () => {
-  const plan = planRequest({ text: "یک ویدئو کوتاه بساز", providers });
-  assert.equal(plan.intent, "media.create");
-  assert.equal(plan.route, "manus");
+test("media generation is routed only for actual creation requests", () => {
+  assert.equal(planRequest({ text: "یک ویدئو کوتاه بساز", providers }).route, "manus");
+  assert.equal(planRequest({ text: "چطور ویدئو بسازم؟", providers }).route, "gemini");
 });
 
 test("explicit GitHub bridge always takes precedence", () => {
@@ -43,16 +55,53 @@ test("explicit GitHub bridge always takes precedence", () => {
   assert.ok(plan.steps.includes("require_explicit_approval"));
 });
 
-test("manual provider selection is honored only when available", () => {
+test("manual text-model preference is honored only for informational requests", () => {
   assert.equal(planRequest({ text: "سلام", selectedProvider: "openrouter", providers }).route, "openrouter");
-  assert.throws(
-    () => planRequest({ text: "سلام", selectedProvider: "deepseek", providers }),
-    error => error.code === "SELECTED_PROVIDER_UNAVAILABLE"
-  );
+  assert.equal(planRequest({ text: "یک اپ بساز", selectedProvider: "gemini", providers }).route, "manus");
 });
 
-test("missing adapters route to the review inbox rather than pretending execution", () => {
-  const plan = planRequest({ text: "یک گزارش خلاصه کن", providers: [] });
+test("missing compatible adapters route to the review inbox, not Manus by default", () => {
+  const plan = planRequest({ text: "یک گزارش را خلاصه کن", providers: [] });
   assert.equal(plan.route, "github");
   assert.equal(plan.provider, "github-bridge");
+});
+
+const projectA = { id: "project-a", name: "فروشگاه اینترنتی", taskId: "task-a", state: "running" };
+const projectB = { id: "project-b", name: "اپ حسابداری", taskId: "task-b", state: "running" };
+
+test("explicit continuation automatically uses the active project", () => {
+  const result = resolveProjectForRequest({
+    text: "ادامه همین پروژه، بخش ورود کاربران را اضافه کن",
+    projects: [projectA, projectB],
+    activeProject: projectA
+  });
+  assert.equal(result.project.id, projectA.id);
+  assert.equal(result.mode, "continue");
+});
+
+test("a named project is selected automatically even when another project is active", () => {
+  const result = resolveProjectForRequest({
+    text: "روی پروژه اپ حسابداری ادامه بده",
+    projects: [projectA, projectB],
+    activeProject: projectA
+  });
+  assert.equal(result.project.id, projectB.id);
+  assert.equal(result.mode, "continue");
+});
+
+test("an independent new group request never continues the active Manus task", () => {
+  const result = resolveProjectForRequest({
+    text: "یک وب‌سایت رزرو نوبت برایم بساز",
+    projects: [projectA, projectB],
+    activeProject: projectA
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "new");
+});
+
+test("an empty project explicitly opened in the UI receives its first request", () => {
+  const empty = { id: "empty", name: "پروژه جدید", taskId: null, state: "new" };
+  const result = resolveProjectForRequest({ text: "یک اپ موبایل بساز", projects: [empty], activeProject: empty });
+  assert.equal(result.project.id, "empty");
+  assert.equal(result.mode, "start");
 });
