@@ -381,7 +381,7 @@ async function handleManusWebhook(request, env) {
       taskStatus: String(detail.status || detail.agent_status || "").slice(0, 80),
       stopReason: String(detail.stop_reason || detail.reason || "").slice(0, 160),
       errorCode: String(detail.error_code || detail.code || detail.error?.code || "").slice(0, 120),
-      errorMessage: String(detail.error_message || detail.error?.message || detail.message || "").replace(/[\\r\\n]+/g, " ").slice(0, 500),
+      errorMessage: String(detail.error_message || detail.error?.message || detail.message || "").replace(/[\r\n]+/g, " ").slice(0, 500),
       requestId: String(event.request_id || detail.request_id || "").slice(0, 120),
       toolName: String(detail.tool_name || detail.tool || "").slice(0, 120),
       attachments: Array.isArray(detail.attachments) ? detail.attachments.slice(0, 10).map(file => ({
