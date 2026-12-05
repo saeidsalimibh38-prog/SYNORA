@@ -1255,7 +1255,7 @@ async function handleTelegramCallback(query, env) {
     const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = (listed.projects || []).find(item => item.id === projectId);
     if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
-    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست SYNORA حذف شود؟\\nTask و فایل‌های GitHub دست‌نخورده می‌مانند.", {
+    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست فعال SYNORA خارج شود؟\\nIssue اصلی GitHub بسته می‌شود؛ مخزن، فایل‌ها و Task حذف نمی‌شوند.", {
       inline_keyboard: [[{ text: "بله، حذف شود", callback_data: "project:delete-confirm:" + project.id }, { text: "انصراف", callback_data: "project:list" }]]
     });
     return;
