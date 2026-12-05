@@ -65,3 +65,31 @@ test("Manus message polling and follow-up use task-scoped endpoints", async () =
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Manus task listing requests the newest stopped tasks without creating a task", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options = {}) => {
+    captured = { url: String(url), options };
+    return new Response(JSON.stringify({
+      ok: true,
+      data: [{ id: "task_newest_123", status: "stopped", title: "Latest output" }],
+      has_more: false
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const { getManusTasks } = await import("../src/manus.js");
+    const result = await getManusTasks({ MANUS_API_KEY: "test-secret" }, {
+      limit: 50, order: "desc", sort: "last_activity", status: ["stopped"]
+    });
+    assert.equal(result.data[0].id, "task_newest_123");
+    assert.match(captured.url, /^https:\/\/api\.manus\.ai\/v2\/task\.list\?/);
+    assert.match(captured.url, /sort=last_activity/);
+    assert.match(captured.url, /status=stopped/);
+    assert.equal(captured.options.method, undefined);
+    assert.equal(captured.options.headers["x-manus-api-key"], "test-secret");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
