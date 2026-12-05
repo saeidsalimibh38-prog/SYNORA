@@ -1170,8 +1170,11 @@ async function runSafeRecovery(env) {
         const result = await deliverRecoveredManusTask(env, job, job.taskId, detail);
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "waiting", detail: "Existing Manus task is waiting for user input." });
       } else if (["stopped", "completed", "complete", "failed", "error"].includes(status)) {
-        await deliverRecoveredManusTask(env, job, job.taskId, detail);
-        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "completed", detail: "Recovered final result from the existing Manus task." });
+        const result = await deliverRecoveredManusTask(env, job, job.taskId, detail);
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+          action: result.state === "waiting" ? "waiting" : "completed",
+          detail: result.state === "waiting" ? "Existing Manus task is waiting for user input." : "Recovered final result from the existing Manus task."
+        });
       } else {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Unrecognized Manus task status requires review: " + status : "Manus task status unavailable." });
         await telegramSend(env, job.chatId, "⚠️ SYNORA وضعیت Task قبلی را تشخیص نداد و برای جلوگیری از اجرای تکراری آن را به بررسی دستی سپرد. وضعیت Manus: " + (status || "نامشخص"));
