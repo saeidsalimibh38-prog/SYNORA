@@ -29,9 +29,19 @@ jobs:
           printf 'Telegram bot identity: @%s (id %s)\n' "$(printf '%s' "$me" | jq -r '.result.username')" "$(printf '%s' "$me" | jq -r '.result.id')"
           url="$(printf '%s' "$info" | jq -r '.result.url // empty')"
           pending="$(printf '%s' "$info" | jq -r '.result.pending_update_count // 0')"
+          last_error_date="$(printf '%s' "$info" | jq -r '.result.last_error_date // empty')"
+          last_error_message="$(printf '%s' "$info" | jq -r '.result.last_error_message // empty')"
+          ip_address="$(printf '%s' "$info" | jq -r '.result.ip_address // empty')"
+          max_connections="$(printf '%s' "$info" | jq -r '.result.max_connections // empty')"
+          allowed_updates="$(printf '%s' "$info" | jq -c '.result.allowed_updates // []')"
           echo "CURRENT_WEBHOOK_URL=$url" >> "$GITHUB_OUTPUT"
           echo "Telegram webhook URL: ${url:-NOT_SET}"
           echo "Pending updates: $pending"
+          echo "Webhook IP address: ${ip_address:-NOT_REPORTED}"
+          echo "Webhook max connections: ${max_connections:-DEFAULT}"
+          echo "Webhook allowed updates: $allowed_updates"
+          echo "Last delivery error timestamp: ${last_error_date:-NONE_REPORTED}"
+          echo "Last delivery error: ${last_error_message:-NONE_REPORTED}"
         id: webhook
 
       - name: Inspect matching Cloudflare Worker metadata (read-only)
