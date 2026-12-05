@@ -6,6 +6,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
 });
 
+let manusPublicKeyCache = { value: null, expiresAt: 0 };
+
 function constantTimeEqual(actual, expected) {
   if (typeof actual !== "string" || typeof expected !== "string" || !actual || actual.length !== expected.length) return false;
   let mismatch = 0;
@@ -25,7 +27,7 @@ async function telegramSend(env, chatId, text) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 3900) }),
+    body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 3900), disable_web_page_preview: true }),
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
@@ -93,11 +95,12 @@ async function reportStatus(message, env) {
   const task = detail.task || {};
   const latest = (events.messages || []).find(item => item.type === "assistant_message");
   const latestText = latest?.content || latest?.message?.content || "";
-  const statusText = ({ running: "در حال اجرا", waiting: "منتظر پاسخ یا تأیید", stopped: "متوقف‌شده / نتیجه آماده بررسی", error: "خطا" })[task.status] || task.status || "نامشخص";
+  const statusText = ({ running: "در حال اجرا", waiting: "منتظر پاسخ یا تأیید", stopped: "متوقف‌شده / نتیجه آماده بررسی", error: "خطا" })[task.status] || task.status || job.state || "نامشخص";
   const output = [
     "وضعیت درخواست " + job.id + ": " + statusText,
     task.task_url || job.taskUrl || "",
-    latestText ? "\nآخرین پیام Manus:\n" + String(latestText).slice(0, 2500) : ""
+    job.resultMessage ? "\nنتیجه:\n" + job.resultMessage : "",
+    latestText ? "\nآخرین پیام Manus:\n" + String(latestText).slice(0, 1800) : ""
   ].filter(Boolean).join("\n");
   await telegramSend(env, message.chat.id, output);
 }
@@ -133,11 +136,129 @@ async function acceptRequest(message, update, env) {
   return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId };
 }
 
+function pemToBytes(pem) {
+  const base64 = pem.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, "");
+  const binary = atob(base64);
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
+async function getManusWebhookPublicKey(env) {
+  if (manusPublicKeyCache.value && Date.now() < manusPublicKeyCache.expiresAt) return manusPublicKeyCache.value;
+  const response = await fetch("https://api.manus.ai/v2/webhook.publicKey", {
+    headers: { "x-manus-api-key": env.MANUS_API_KEY },
+    signal: AbortSignal.timeout(8000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.public_key) throw new Error("manus_webhook_key_unavailable");
+  manusPublicKeyCache = { value: data.public_key, expiresAt: Date.now() + 3600000 };
+  return data.public_key;
+}
+
+async function verifyManusWebhook(request, rawBody, env) {
+  const signature = request.headers.get("x-webhook-signature") || "";
+  const timestamp = request.headers.get("x-webhook-timestamp") || "";
+  if (!signature || !/^\d+$/.test(timestamp)) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
+
+  const bodyBytes = new TextEncoder().encode(rawBody);
+  const digest = await crypto.subtle.digest("SHA-256", bodyBytes);
+  const bodyHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  const signedContent = new TextEncoder().encode(timestamp + "." + request.url + "." + bodyHash);
+  let signatureBytes;
+  try {
+    signatureBytes = Uint8Array.from(atob(signature), char => char.charCodeAt(0));
+    const publicKey = await getManusWebhookPublicKey(env);
+    const imported = await crypto.subtle.importKey(
+      "spki", pemToBytes(publicKey),
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false, ["verify"]
+    );
+    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5", imported, signatureBytes, signedContent);
+  } catch {
+    return false;
+  }
+}
+
+function safeHttpsUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleManusWebhook(request, env) {
+  if (!env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN || !env.HUB_STATE) {
+    return json({ ok: false, error: "not_configured" }, 503);
+  }
+  const rawBody = await request.text();
+  if (rawBody.length > 256000) return json({ ok: false, error: "payload_too_large" }, 413);
+  if (!await verifyManusWebhook(request, rawBody, env)) {
+    return json({ ok: false, error: "unauthorized" }, 401);
+  }
+  let event;
+  try { event = JSON.parse(rawBody); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  if (event.event_type !== "task_stopped") return json({ ok: true, ignored: true });
+  const detail = event.task_detail || {};
+  const eventId = String(event.event_id || "");
+  const taskId = String(detail.task_id || "");
+  if (!eventId || !taskId) return json({ ok: false, error: "invalid_event" }, 400);
+
+  const claim = await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/claim", "POST", {});
+  if (!claim.acquired) return json({ ok: true, duplicate: true });
+
+  try {
+    const lookup = await stateRequest(env, "/tasks/" + encodeURIComponent(taskId));
+    const job = lookup.job;
+    const taskUrl = safeHttpsUrl(detail.task_url) || safeHttpsUrl(job.taskUrl);
+    const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
+    if (detail.stop_reason === "ask") {
+      const options = Array.isArray(detail.question_expectation?.options) ? detail.question_expectation.options : [];
+      await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message, options });
+      const prompt = [
+        "Manus برای ادامهٔ این درخواست به پاسخ تو نیاز دارد.",
+        "درخواست SYNORA: " + job.id,
+        message,
+        options.length ? "گزینه‌ها:\n" + options.map((item, index) => (index + 1) + ". " + String(item)).join("\n") : "",
+        taskUrl ? "ادامه در Manus: " + taskUrl : ""
+      ].filter(Boolean).join("\n\n");
+      await telegramSend(env, job.chatId, prompt);
+    } else {
+      const attachments = Array.isArray(detail.attachments) ? detail.attachments : [];
+      await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
+        eventId, message, attachments
+      });
+      const files = attachments.map(file => {
+        const link = safeHttpsUrl(file.url);
+        return link ? "• " + String(file.file_name || "فایل خروجی") + "\n" + link : "";
+      }).filter(Boolean);
+      const output = [
+        "SYNORA: نتیجهٔ درخواست آماده است.",
+        "شناسه درخواست: " + job.id,
+        message,
+        files.length ? "فایل‌های خروجی:\n" + files.join("\n") : "",
+        taskUrl ? "مشاهده در Manus: " + taskUrl : ""
+      ].filter(Boolean).join("\n\n");
+      await telegramSend(env, job.chatId, output);
+    }
+    await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
+    return json({ ok: true, delivered: true, jobId: job.id });
+  } catch (error) {
+    await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/release", "POST", {}).catch(() => {});
+    if (error?.message === "hub_state_request_failed") return json({ ok: false, error: "job_not_found" }, 404);
+    return json({ ok: false, error: "delivery_failed" }, 500);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "SYNORA Telegram Hub", version: "1.1.0", mode: "telegram-to-manus-preview" });
+      return json({ ok: true, service: "SYNORA Telegram Hub", version: "1.2.0", mode: "telegram-to-manus-auto-delivery" });
+    }
+    if (request.method === "POST" && url.pathname === "/manus/webhook") {
+      return handleManusWebhook(request, env);
     }
     if (request.method !== "POST" || url.pathname !== "/telegram/webhook") {
       return json({ ok: false, error: "not_found" }, 404);
