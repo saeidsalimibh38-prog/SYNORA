@@ -139,3 +139,14 @@ test("continue button pins any project to its own provider, including text-model
     assert.equal(result.reason, "continue_button_selected");
   }
 });
+
+
+test("armed continuation resolves for Gemini and OpenRouter projects without Manus task IDs", () => {
+  for (const provider of ["gemini", "openrouter"]) {
+    const project = { id: "p-" + provider, name: "project " + provider, taskId: null, provider, state: "running", continuationArmed: true };
+    const result = resolveProjectForRequest({ text: "فقط پیام را دریافت کن", projects: [project], activeProject: project });
+    assert.equal(result.project.id, project.id);
+    assert.equal(result.mode, "continue");
+    assert.equal(result.reason, "continue_button_selected");
+  }
+});
