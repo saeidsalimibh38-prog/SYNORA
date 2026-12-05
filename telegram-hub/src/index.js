@@ -1,7 +1,8 @@
 import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
-import { parseBridgePrefix, resolveRoute } from "./router.js";
+import { parseBridgePrefix } from "./router.js";
+import { planRequest } from "./orchestrator.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -240,22 +241,23 @@ async function acceptRequest(message, update, env) {
     await telegramSend(env, message.chat.id, "متن درخواست بیش از حد طولانی است. لطفاً آن را کوتاه‌تر یا به چند بخش تقسیم کن.");
     return { accepted: false, reason: "request_too_long" };
   }
+  const selectedProvider = await getSelectedProvider(env);
+  const plan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: listProviders(env) });
   const saved = await stateRequest(env, "/intake", "POST", {
-    updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text
+    updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan
   });
   if (saved.duplicate && saved.job?.dispatchState !== "pending") {
     await telegramSend(env, message.chat.id, "درخواستت قبلاً دریافت شده است.");
-    return { accepted: true, duplicate: true, jobId: saved.job.id };
+    return { accepted: true, duplicate: true, jobId: saved.job.id, plan: saved.job.plan || null };
   }
 
-  const selectedProvider = await getSelectedProvider(env);
-  const route = resolveRoute(parsed.explicit, selectedProvider);
+  const route = plan.route;
   if (route === "github") {
     const job = await submitToGitHubInbox(saved.job, message, env);
     await telegramSend(env, message.chat.id, "درخواستت برای بررسی و انجام ارسال شد.");
     return {
       accepted: true, jobId: job.id, provider: "github-bridge",
-      githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason: "explicit_bridge"
+      githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason: plan.reason, intent: plan.intent, plan
     };
   }
 
@@ -273,14 +275,13 @@ async function acceptRequest(message, update, env) {
     await telegramSend(env, message.chat.id, continuing
       ? "درخواستت به پروژه «" + project.name + "» اضافه شد و در همان Task ادامه پیدا می‌کند."
       : "پروژه «" + project.name + "» ساخته شد و Manus کار را شروع کرده است.");
-    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, projectId: project.id, continued: continuing };
+    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, projectId: project.id, continued: continuing, intent: plan.intent, plan };
   }
 
   const provider = route;
   const job = await submitToTextProvider(saved.job, provider, env);
-  const providerLabel = provider === "gemini" ? "Google Gemini" : "OpenRouter (رایگان)";
   await telegramSend(env, message.chat.id, String(job.resultMessage || "درخواستت انجام شد.").slice(0, 3500));
-  return { accepted: true, jobId: job.id, provider, completed: true, routeReason: "manual_provider" };
+  return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
 
 function pemToBytes(pem) {
