@@ -42,6 +42,21 @@ async function manusRequest(env, path, options = {}) {
   return data;
 }
 
+export async function getManusTasks(env, { limit = 20, cursor, order = "desc", status = "stopped", sort = "last_activity" } = {}) {
+  const query = new URLSearchParams({
+    limit: String(Math.min(100, Math.max(1, Number(limit) || 20))),
+    order,
+    sort
+  });
+  if (cursor) query.set("cursor", String(cursor));
+  if (status) {
+    for (const value of (Array.isArray(status) ? status : [status])) {
+      query.append("status", String(value));
+    }
+  }
+  return manusRequest(env, "/v2/task.list?" + query.toString());
+}
+
 export async function createManusTask(env, { text, title, fileId = null } = {}) {
   const message = String(text || "").trim();
   if (!message) throw new TypeError("A non-empty Manus task message is required.");
