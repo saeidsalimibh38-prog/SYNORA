@@ -36,6 +36,36 @@ export class HubState {
       return json({ ok: false, error: "method_not_allowed" }, 405);
     }
 
+
+    const deliveryMatch = url.pathname.match(/^\/deliveries\/([^/]+)\/(claim|done|review)$/);
+    if (deliveryMatch) {
+      const deliveryId = decodeURIComponent(deliveryMatch[1]).slice(0, 240);
+      const action = deliveryMatch[2];
+      if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
+      let input = {};
+      if (action === "review") {
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      }
+      const result = await this.ctx.storage.transaction(async txn => {
+        const key = "delivery:" + deliveryId;
+        const previous = await txn.get(key);
+        if (action === "claim") {
+          if (previous) return { acquired: false, state: previous.state };
+          await txn.put(key, { state: "sending", claimedAt: Date.now() });
+          return { acquired: true, state: "sending" };
+        }
+        if (!previous) return { updated: false, state: "missing" };
+        if (previous.state === "done" || previous.state === "review") return { updated: false, state: previous.state };
+        if (action === "done") {
+          await txn.put(key, { state: "done", completedAt: Date.now() });
+          return { updated: true, state: "done" };
+        }
+        await txn.put(key, { state: "review", reviewedAt: Date.now(), detail: String(input.detail || "uncertain_delivery").slice(0, 180) });
+        return { updated: true, state: "review" };
+      });
+      return json({ ok: true, ...result });
+    }
+
     if (request.method === "POST" && url.pathname === "/intake") {
       let input;
       try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
