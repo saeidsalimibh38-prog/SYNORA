@@ -202,13 +202,29 @@ async function uploadTelegramDocumentToManus(env, document) {
   return { fileId: init.file.id, filename, sizeBytes: bytes.byteLength, validation };
 }
 
+function buildAttachmentTaskPrompt(text, filename) {
+  const request = String(text || "").trim();
+  const safeName = safeTelegramFilename(filename || "attachment");
+  return [
+    request,
+    "",
+    "راهنمای تحویل فایل برای SYNORA:",
+    "- فایل پیوست‌شده با نام «" + safeName + "» ورودی اصلی این درخواست است؛ محتوای آن را واقعاً باز کن و بر اساس دستور کاربر عمل کن.",
+    "- اگر کاربر اصلاح، ویرایش، تبدیل، تکمیل یا ساخت نسخه جدید خواسته است، نسخه نهایی را به‌صورت یک فایل واقعی و قابل دانلود تولید کن و آن را به‌عنوان پیوست خروجی همین Task ضمیمه کن؛ صرفاً توضیح متنی یا لینک داخلی کافی نیست.",
+    "- فایل اصلی را حفظ کن و خروجی اصلاح‌شده را با نامی روشن و پسوند متناسب با قالب واقعی فایل جداگانه ارائه بده.",
+    "- اگر درخواست فقط بررسی یا گزارش است و تغییر فایل نخواسته، فایل جدید نساز؛ گزارش را متنی ارائه کن.",
+    "- در پایان، نام و قالب هر فایل خروجی را اعلام کن و مطمئن شو پیوست خروجی در نتیجه Task موجود است."
+  ].join("\n");
+}
+
 async function submitToManus(job, env, project, attachmentDocument = null) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   try {
     const uploaded = attachmentDocument ? await uploadTelegramDocumentToManus(env, attachmentDocument) : null;
+    const taskText = uploaded ? buildAttachmentTaskPrompt(job.text, uploaded.filename) : job.text;
     if (project?.taskId) {
-      await sendManusTaskMessage(env, project.taskId, job.text, uploaded?.fileId || null);
+      await sendManusTaskMessage(env, project.taskId, taskText, uploaded?.fileId || null);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/followup", "POST", { projectId: project.id });
       return saved.job;
     }
