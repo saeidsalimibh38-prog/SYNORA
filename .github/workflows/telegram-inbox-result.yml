@@ -32,7 +32,7 @@ jobs:
             echo "No Telegram destination marker; skipping."
             exit 0
           fi
-          text="$(printf '%s' "$COMMENT_BODY" | head -c 3500)"
+          text="$(printf '%s' "$COMMENT_BODY" | sed '/<!--[[:space:]]*SYNORA_[A-Z_:-]*[[:space:]]*-->/d' | head -c 3500)"
           if [ -z "$text" ]; then
             echo "Empty issue comment; skipping."
             exit 0
