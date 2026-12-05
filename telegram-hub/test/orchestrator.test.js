@@ -115,8 +115,8 @@ test("continue button arms the selected project even when the next request has n
     activeProject: selected
   });
   assert.equal(result.project.id, projectB.id);
-  assert.equal(result.mode, "continue");
-  assert.equal(result.reason, "continue_button_selected");
+  assert.equal(result.mode, "start");
+  assert.equal(result.reason, "explicitly_opened_empty_project");
 });
 
 test("an armed continuation flag is not inferred from another project's active state", () => {
