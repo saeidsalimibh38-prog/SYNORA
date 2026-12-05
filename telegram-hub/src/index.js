@@ -252,6 +252,31 @@ function safeHttpsUrl(value) {
   }
 }
 
+async function registerManusWebhook(env, callbackUrl) {
+  const headers = { "x-manus-api-key": env.MANUS_API_KEY };
+  const listResponse = await fetch("https://api.manus.ai/v2/webhook.list", {
+    headers,
+    signal: AbortSignal.timeout(10000)
+  });
+  const listData = await listResponse.json().catch(() => ({}));
+  if (!listResponse.ok || listData.ok !== true || !Array.isArray(listData.data)) {
+    throw new Error("manus_webhook_list_failed");
+  }
+  const existing = listData.data.find(item => item.url === callbackUrl && item.status === "active");
+  if (existing) return { created: false, status: "already_active" };
+  const createResponse = await fetch("https://api.manus.ai/v2/webhook.create", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ url: callbackUrl }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const createData = await createResponse.json().catch(() => ({}));
+  if (!createResponse.ok || createData.ok !== true || !createData.webhook?.id) {
+    throw new Error("manus_webhook_create_failed");
+  }
+  return { created: true, status: createData.webhook.status || "active" };
+}
+
 async function handleManusWebhook(request, env) {
   if (!env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN || !env.HUB_STATE) {
     return json({ ok: false, error: "not_configured" }, 503);
@@ -335,6 +360,27 @@ async function handleManusWebhook(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/setup/manus") {
+      const required = ["MANUS_API_KEY", "TELEGRAM_WEBHOOK_SECRET"];
+      if (required.some(key => !env[key])) return json({ ok: false, error: "not_configured" }, 503);
+      if (request.method === "GET") {
+        const page = `<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SYNORA Manus Setup</title><body style="font:16px sans-serif;max-width:560px;margin:40px auto;padding:20px;line-height:1.8"><h2>اتصال نتیجه Manus به تلگرام</h2><p>برای ثبت امن Webhook، مقدار <b>TELEGRAM_WEBHOOK_SECRET</b> ذخیره‌شده در Cloudflare را وارد کن. این مقدار فقط برای تأیید مالکیت همین Worker استفاده می‌شود و در گفتگو نمایش داده نمی‌شود.</p><form method="post" action="/setup/manus"><label>Webhook Secret <input name="secret" type="password" minlength="32" maxlength="256" required autocomplete="off" style="display:block;width:100%;padding:12px;margin:10px 0"></label><button type="submit" style="padding:12px 20px">اتصال Manus به تلگرام</button></form></body></html>`;
+        return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff" } });
+      }
+      if (request.method === "POST") {
+        if (request.headers.get("origin") !== url.origin) return json({ ok: false, error: "invalid_origin" }, 403);
+        const form = await request.formData();
+        const supplied = String(form.get("secret") || "");
+        if (!constantTimeEqual(supplied, env.TELEGRAM_WEBHOOK_SECRET)) return json({ ok: false, error: "unauthorized" }, 401);
+        try {
+          const result = await registerManusWebhook(env, url.origin + "/manus/webhook");
+          return json({ ok: true, webhook_registered: true, ...result });
+        } catch {
+          return json({ ok: false, error: "manus_webhook_registration_failed" }, 502);
+        }
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
     if (url.pathname === "/setup/telegram") {
       const required = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET"];
       if (required.some(key => !env[key])) return json({ ok: false, error: "not_configured" }, 503);
