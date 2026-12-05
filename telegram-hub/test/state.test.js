@@ -457,3 +457,34 @@ test("recovery lease is atomic and preserves the existing Manus task without red
   }));
   assert.equal((await secondClaim.json()).acquired, false);
 });
+
+
+test("safe recovery records waiting and completed outcomes without changing the Manus task ID", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 8301, chatId: "-5338351363", ownerId: "5777213371", text: "Recover an existing task" })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "keep-existing-task-8301" })
+  }));
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/recovery", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "waiting", detail: "Awaiting user input" })
+  }));
+  let current = (await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json()).job;
+  assert.equal(current.recoveryStatus, "waiting");
+  assert.equal(current.recoveryLeaseUntil, null);
+  assert.equal(current.taskId, "keep-existing-task-8301");
+
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/recovery", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "completed", detail: "Recovered final result" })
+  }));
+  current = (await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json()).job;
+  assert.equal(current.recoveryStatus, "completed");
+  assert.equal(current.recoveryLeaseUntil, null);
+  assert.equal(current.taskId, "keep-existing-task-8301");
+});
