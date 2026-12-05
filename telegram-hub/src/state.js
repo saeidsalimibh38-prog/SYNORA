@@ -268,6 +268,15 @@ export class HubState {
             job.questionOptions = Array.isArray(input.options) ? input.options : [];
           }
           job.updatedAt = Date.now();
+          if (job.projectId && ["completion", "waiting", "failure"].includes(action)) {
+            const project = await txn.get("project:" + job.projectId);
+            if (project) {
+              project.state = action === "completion" ? "completed" : action === "waiting" ? "waiting" : "error";
+              project.lastJobId = job.id;
+              project.updatedAt = Date.now();
+              await txn.put("project:" + project.id, project);
+            }
+          }
           await txn.put("job:" + jobId, job);
           return job;
         });
