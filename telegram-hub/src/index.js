@@ -1567,8 +1567,8 @@ export default {
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || message.caption || "").trim();
 
-    if (/^\/archive_status(?:@\w+)?(?:\s|$)/i.test(raw)) {
-      const match = raw.match(/^\/archive_status(?:@\w+)?\s+([a-zA-Z0-9_-]{8,100})$/i);
+    if (/^\/archive_status(?:@[^\s]+)?(?:\s|$)/i.test(raw)) {
+      const match = raw.match(/^\/archive_status(?:@[^\s]+)?\s+([a-zA-Z0-9_-]{8,100})\s*$/i);
       if (!match) {
         await telegramSend(env, message.chat.id, "برای دیدن فایل‌های آرشیوشده، شناسه Task را بفرست:\n/archive_status TASK_ID");
         return json({ ok: false, error: "MANUS_TASK_ID_REQUIRED" }, 400);
