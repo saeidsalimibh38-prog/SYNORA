@@ -150,3 +150,15 @@ test("armed continuation resolves for Gemini and OpenRouter projects without Man
     assert.equal(result.reason, "continue_button_selected");
   }
 });
+
+test("an explicitly selected GitHub-linked project can receive its first Manus request", () => {
+  const project = { id: "github-project", name: "پروژه متصل", githubIssueNumber: 145, taskId: null, provider: null, state: "new", continuationArmed: true };
+  const result = resolveProjectForRequest({
+    text: "یک اپ جدید برای این پروژه بساز",
+    projects: [project],
+    activeProject: project
+  });
+  assert.equal(result.project.id, project.id);
+  assert.equal(result.mode, "start");
+  assert.equal(result.reason, "explicitly_opened_empty_project");
+});
