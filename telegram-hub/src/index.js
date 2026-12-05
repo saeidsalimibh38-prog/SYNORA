@@ -85,7 +85,8 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "archive_latest", description: "دریافت آخرین خروجی Manus در Preview" },
     { command: "archive_task", description: "آرشیو یک Task با شناسه آن" },
     { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
-    { command: "status", description: "پیگیری درخواست با شناسه آن" }
+    { command: "status", description: "پیگیری درخواست با شناسه آن" },
+    { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" }
   ];
   const scopes = [
     { type: "all_group_chats" },
@@ -104,6 +105,17 @@ async function telegramSetCommands(env, groupChatId) {
     if (!response.ok || result.ok !== true) throw new Error("telegram_commands_registration_failed_" + scope.type);
   }
   return true;
+}
+
+async function telegramGetCommands(env, scope) {
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/getMyCommands", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ scope }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.ok !== true) throw new Error("telegram_commands_read_failed_" + scope.type);
+  return Array.isArray(result.result) ? result.result.map(item => item.command) : [];
 }
 
 async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
@@ -1640,9 +1652,34 @@ export default {
       await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
       return json({ ok: true, provider: selected });
     }
+    if (/^\/commands_check(?:@\w+)?$/i.test(raw)) {
+      const chatScope = { type: "chat", chat_id: String(message.chat.id) };
+      const checks = [];
+      try {
+        await telegramSetCommands(env, message.chat.id);
+        checks.push("ثبت فرمان‌ها: موفق");
+      } catch (error) {
+        checks.push("ثبت فرمان‌ها: ناموفق (" + String(error.message || "unknown").replace(/[^a-zA-Z0-9_ -]/g, "").slice(0, 90) + ")");
+      }
+      for (const scope of [chatScope, { type: "all_group_chats" }, { type: "default" }]) {
+        try {
+          const commands = await telegramGetCommands(env, scope);
+          checks.push(scope.type + ": " + (commands.length ? commands.map(command => "/" + command).join("، ") : "فهرست خالی"));
+        } catch (error) {
+          checks.push(scope.type + ": خواندن ناموفق");
+        }
+      }
+      await telegramSend(env, message.chat.id, "گزارش بررسی فرمان‌های تلگرام در همین گروه:\n" + checks.join("\n"), mainKeyboard());
+      return json({ ok: true, commands_check: true });
+    }
     if (/^\/?start(?:@\w+)?$/i.test(raw)) {
-      await telegramSetCommands(env, message.chat.id).catch(() => {});
-      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
+      let registration = "ثبت فرمان‌ها انجام شد.";
+      try {
+        await telegramSetCommands(env, message.chat.id);
+      } catch (error) {
+        registration = "ثبت فرمان‌ها ناموفق بود؛ برای بررسی /commands_check را بفرست.";
+      }
+      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. " + registration + " از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
       return json({ ok: true, help: true });
     }
     const statusRef = {};
