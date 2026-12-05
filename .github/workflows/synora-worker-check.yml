@@ -3,6 +3,8 @@ name: SYNORA Worker Check
 on:
   push:
     branches:
+      - main
+      - integration/synora-unified
       - synora-web-worker
       - synora-image-integration-20261202
       - fix/video-template-newline-stage-1
@@ -12,6 +14,8 @@ on:
       - '.github/workflows/synora-worker-check.yml'
   pull_request:
     branches:
+      - main
+      - integration/synora-unified
       - synora-web-worker
     paths:
       - 'src/worker.js'
