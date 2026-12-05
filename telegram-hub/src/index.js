@@ -1129,6 +1129,49 @@ async function sendProjectStatus(env, chatId, project, isActive) {
   await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo, keyboard);
 }
 
+async function fetchTelegramGitHubProjectIssue(env, issueNumber, withComments = false) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  const number = Number(issueNumber);
+  if (typeof token !== "string" || !token.trim()) throw new Error("GITHUB_PROJECTS_NOT_CONFIGURED");
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error("GITHUB_PROJECT_NUMBER_INVALID");
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: "Bearer " + token.trim(),
+    "user-agent": "SYNORA-Telegram-Hub",
+    "x-github-api-version": "2022-11-28"
+  };
+  const base = "https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/issues/" + number;
+  const response = await fetch(base, { headers, signal: AbortSignal.timeout(12000) });
+  const issue = await response.json().catch(() => ({}));
+  if (!response.ok || issue.pull_request) throw new Error("GITHUB_PROJECT_ISSUE_LOOKUP_FAILED");
+  let comments = [];
+  if (withComments) {
+    const commentResponse = await fetch(base + "/comments?per_page=100", { headers, signal: AbortSignal.timeout(12000) });
+    const data = await commentResponse.json().catch(() => []);
+    if (!commentResponse.ok || !Array.isArray(data)) throw new Error("GITHUB_PROJECT_COMMENTS_LOOKUP_FAILED");
+    comments = data.slice(-8).map(item => ({
+      user: String(item.user?.login || "unknown").slice(0, 60),
+      createdAt: String(item.created_at || ""),
+      body: String(item.body || "").slice(0, 700)
+    }));
+  }
+  return { issue, comments };
+}
+
+async function listTelegramGitHubProjects(env, chatId, ownerId) {
+  const result = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+  const projects = (result.projects || []).filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0);
+  const items = await Promise.all(projects.slice(0, 30).map(async project => {
+    try {
+      const { issue } = await fetchTelegramGitHubProjectIssue(env, project.githubIssueNumber);
+      return { project, issue, available: true };
+    } catch (error) {
+      return { project, issue: null, available: false, error: String(error?.message || "lookup_failed") };
+    }
+  }));
+  return items;
+}
+
 async function handleTelegramCallback(query, env) {
   const message = query.message;
   if (!message?.chat || String(message.chat.id) !== String(env.TELEGRAM_ALLOWED_CHAT_ID)
@@ -1165,11 +1208,69 @@ async function handleTelegramCallback(query, env) {
     return;
   }
   if (data === "menu:tools") {
-    await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل هوش مصنوعی را بررسی یا انتخاب کن، یا اگر لازم است درخواست را از مسیر بازبینی GitHub بفرست.", sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل‌ها، پروژه‌های متصل به GitHub و راهنمای SYNORA.", sectionKeyboard([
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
+      [{ text: "🐙 پروژه‌های GitHub", callback_data: "github-projects:list" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
     ]));
+    return;
+  }
+  if (data === "github-projects:list" || data === "github-projects:refresh") {
+    const items = await listTelegramGitHubProjects(env, chatId, ownerId);
+    if (!items.length) {
+      await telegramEdit(env, chatId, message.message_id, "🐙 هنوز پروژه‌ای با Issue متصل در GitHub ثبت نشده است.\n\nوقتی یک پروژه از SYNORA اجرا شود، Issue اصلی آن اینجا نمایش داده می‌شود.", sectionKeyboard([
+        [{ text: "🔄 به‌روزرسانی فهرست", callback_data: "github-projects:refresh" }]
+      ]));
+      return;
+    }
+    const rows = items.slice(0, 12).map(({ project, issue, available }) => [{
+      text: (available ? (issue.state === "open" ? "🟢 " : "⚪ ") : "⚠️ ") + String(issue?.title || project.name).slice(0, 48),
+      callback_data: "github-projects:detail:" + project.id
+    }]);
+    rows.push([{ text: "🔄 به‌روزرسانی فهرست", callback_data: "github-projects:refresh" }]);
+    rows.push([{ text: "↩️ بازگشت به ابزارها", callback_data: "menu:tools" }]);
+    const openCount = items.filter(item => item.available && item.issue.state === "open").length;
+    await telegramEdit(env, chatId, message.message_id, "🐙 پروژه‌های متصل به GitHub\n\nتعداد: " + items.length + " · باز: " + openCount + "\nپروژه را برای مشاهده جزئیات و مدیریت انتخاب کن.", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("github-projects:detail:")) {
+    const projectId = data.slice("github-projects:detail:".length);
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listed.projects || []).find(item => item.id === projectId && item.githubIssueNumber);
+    if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا به این حساب تعلق ندارد."); return; }
+    const { issue, comments } = await fetchTelegramGitHubProjectIssue(env, project.githubIssueNumber, true);
+    const lines = [
+      "🐙 " + String(issue.title || project.name),
+      "مخزن: saeidsalimibh38-prog/SYNORA",
+      "شماره Issue: #" + issue.number,
+      "وضعیت: " + (issue.state === "open" ? "باز" : "بسته"),
+      "درخواست‌ها/Commentها: " + Number(issue.comments || 0),
+      "آخرین به‌روزرسانی: " + String(issue.updated_at || "نامشخص"),
+      "",
+      "آخرین فعالیت‌ها:"
+    ];
+    if (comments.length) for (const comment of comments.slice(-5)) lines.push("• @" + comment.user + ": " + comment.body.replace(/\s+/g, " ").slice(0, 180));
+    else lines.push("هنوز Comment دیگری ثبت نشده است.");
+    const rows = [
+      [{ text: "🔗 باز کردن پروژه در GitHub", url: issue.html_url }],
+      [{ text: "➕ افزودن مسیر / ادامه پروژه", callback_data: "github-projects:continue:" + project.id }],
+      [{ text: "🔎 بررسی دوباره وضعیت", callback_data: "github-projects:detail:" + project.id }],
+      [{ text: "🗑 حذف از فهرست SYNORA", callback_data: "project:delete:" + project.id }],
+      [{ text: "↩️ بازگشت به فهرست GitHub", callback_data: "github-projects:list" }]
+    ];
+    await telegramSendLongText(env, chatId, lines.join("\n"), "");
+    await telegramSend(env, chatId, "مدیریت پروژه:", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("github-projects:continue:")) {
+    const projectId = data.slice("github-projects:continue:".length);
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listed.projects || []).find(item => item.id === projectId && item.githubIssueNumber);
+    if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا به این حساب تعلق ندارد."); return; }
+    await fetchTelegramGitHubProjectIssue(env, project.githubIssueNumber);
+    await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: true });
+    await telegramSend(env, chatId, "مسیر پروژه فعال شد: " + project.name + "\nدرخواست بعدی و فایل‌های پیوست‌شده به همین پروژه متصل می‌شوند و در همان Issue اصلی GitHub ثبت خواهند شد. حالا درخواستت را بفرست.");
     return;
   }
   if (data === "commands:help") {
@@ -1237,8 +1338,8 @@ async function handleTelegramCallback(query, env) {
     const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", {
       chatId, ownerId, continueNext: true
     });
-    if (!selected.project?.taskId && !selected.project?.provider) {
-      await telegramSend(env, chatId, "این پروژه هنوز عامل یا نشست فعالی ندارد؛ ابتدا یک درخواست در همین پروژه اجرا کن.");
+    if (!selected.project?.taskId && !selected.project?.provider && !selected.project?.githubIssueNumber) {
+      await telegramSend(env, chatId, "این پروژه هنوز عامل، نشست یا Issue متصل ندارد؛ ابتدا یک درخواست در همین پروژه اجرا کن.");
       return;
     }
     await telegramSend(env, chatId, "ادامه پروژه فعال شد: " + selected.project.name + "\nحالا درخواست بعدی‌ات را بفرست؛ SYNORA آن را به همان عامل و تاریخچه همین پروژه می‌فرستد.");
