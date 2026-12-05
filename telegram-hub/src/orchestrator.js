@@ -140,10 +140,10 @@ export function resolveProjectForRequest({ text, projects = [], activeProject = 
   if (activeProject && !activeProject.taskId && activeProject.state === "new") {
     return { project: activeProject, mode: "start", reason: "explicitly_opened_empty_project" };
   }
-  if (activeProject?.taskId && activeProject.continuationArmed === true) {
+  if (activeProject && activeProject.continuationArmed === true && (activeProject.taskId || activeProject.provider)) {
     return { project: activeProject, mode: "continue", reason: "continue_button_selected" };
   }
-  if (activeProject?.taskId && PATTERNS.continuation.test(normalized)) {
+  if (activeProject && (activeProject.taskId || activeProject.provider) && PATTERNS.continuation.test(normalized)) {
     return { project: activeProject, mode: "continue", reason: "explicit_continuation_reference" };
   }
   return { project: null, mode: "new", reason: "independent_request" };
