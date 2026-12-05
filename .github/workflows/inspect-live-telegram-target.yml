@@ -18,12 +18,12 @@ jobs:
     steps:
       - name: Read current Telegram webhook destination (read-only)
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SYNORA_MAIN_TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
-          info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
-          me="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe")"
+          test -n "$SYNORA_MAIN_TELEGRAM_BOT_TOKEN" || { echo "::error::Missing SYNORA_MAIN_TELEGRAM_BOT_TOKEN"; exit 1; }
+          info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${SYNORA_MAIN_TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          me="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${SYNORA_MAIN_TELEGRAM_BOT_TOKEN}/getMe")"
           printf '%s' "$info" | jq -e '.ok == true' >/dev/null
           printf '%s' "$me" | jq -e '.ok == true' >/dev/null
           printf 'Telegram bot identity: @%s (id %s)\n' "$(printf '%s' "$me" | jq -r '.result.username')" "$(printf '%s' "$me" | jq -r '.result.id')"
