@@ -24,7 +24,7 @@ export function formatProviderAttribution(provider, model = null) {
     lines.push("🔖 وضعیت: مسیر بررسی و ارجاع؛ نه تولید پاسخ مدل");
     lines.push("✍️ امضا: " + entry.signature);
   } else {
-    if (model) lines.push("🔖 مدل واقعی: " + String(model).replace(/[\\r\\n]+/g, " ").slice(0, 160));
+    if (model) lines.push("🔖 مدل واقعی: " + String(model).replace(/[\r\n]+/g, " ").slice(0, 160));
     lines.push("✍️ امضای مدل: " + entry.signature);
   }
   return lines.join("\n");
