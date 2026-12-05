@@ -105,3 +105,26 @@ test("an empty project explicitly opened in the UI receives its first request", 
   assert.equal(result.project.id, "empty");
   assert.equal(result.mode, "start");
 });
+
+
+test("continue button arms the selected project even when the next request has no continuation wording", () => {
+  const selected = { ...projectB, continuationArmed: true };
+  const result = resolveProjectForRequest({
+    text: "صفحه تنظیمات را هم اضافه کن",
+    projects: [projectA, selected],
+    activeProject: selected
+  });
+  assert.equal(result.project.id, projectB.id);
+  assert.equal(result.mode, "continue");
+  assert.equal(result.reason, "continue_button_selected");
+});
+
+test("an armed continuation flag is not inferred from another project's active state", () => {
+  const result = resolveProjectForRequest({
+    text: "یک اپ تازه بساز",
+    projects: [projectA, projectB],
+    activeProject: projectA
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "new");
+});
