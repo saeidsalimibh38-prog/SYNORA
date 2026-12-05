@@ -3,6 +3,7 @@ import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTask
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
+import { formatProviderAttribution } from "./attribution.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -200,7 +201,8 @@ async function reportStatus(message, env) {
   const latestText = latest?.assistant_message?.content || latest?.content || latest?.message?.content || "";
   const statusText = ({ running: "در حال اجرا", waiting: "منتظر پاسخ یا تأیید", stopped: "متوقف‌شده / نتیجه آماده بررسی", error: "خطا" })[task.status] || task.status || job.state || "نامشخص";
   const output = latestText || job.resultMessage || (task.status === "running" ? "درخواستت هنوز در حال انجام است." : "هنوز پاسخ متنی جدیدی دریافت نشده است.");
-  await telegramSend(env, message.chat.id, String(output).slice(0, 3500));
+  const attribution = formatProviderAttribution(job.provider || "manus", job.model);
+  await telegramSend(env, message.chat.id, String(output).slice(0, 3300) + "\n\n" + attribution);
 }
 
 async function getSelectedProvider(env) {
@@ -217,7 +219,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null)
     try {
       const result = await generateText(env, candidate, job.text);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
-        eventId: "provider:" + job.id, message: result.text, attachments: []
+        eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: []
       });
       return { ...saved.job, provider: result.provider, model: result.model };
     } catch (error) {
@@ -296,7 +298,8 @@ async function acceptRequest(message, update, env) {
 
   const provider = route;
   const job = await submitToTextProvider(saved.job, provider, env);
-  await telegramSend(env, message.chat.id, String(job.resultMessage || "درخواستت انجام شد.").slice(0, 3500));
+  const attribution = formatProviderAttribution(job.provider || provider, job.model);
+  await telegramSend(env, message.chat.id, String(job.resultMessage || "درخواستت انجام شد.").slice(0, 3300) + "\n\n" + attribution);
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
 
@@ -442,12 +445,12 @@ async function handleManusWebhook(request, env) {
     const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
     if (detail.stop_reason === "ask") {
       const options = Array.isArray(detail.question_expectation?.options) ? detail.question_expectation.options : [];
-      await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message, options });
+      await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message, options, provider: "manus" });
       const prompt = [
         message,
         options.length ? "گزینه‌ها:\n" + options.map((item, index) => (index + 1) + ". " + String(item)).join("\n") : ""
       ].filter(Boolean).join("\n\n");
-      await telegramSend(env, job.chatId, prompt);
+      await telegramSend(env, job.chatId, prompt + "\n\n" + formatProviderAttribution("manus"));
     } else {
       let sourceAttachments = Array.isArray(detail.attachments) ? detail.attachments : [];
       if (sourceAttachments.length === 0) {
@@ -470,9 +473,10 @@ async function handleManusWebhook(request, env) {
         }
       }
       await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
-        eventId, message, attachments: committedAttachments.length ? committedAttachments : sourceAttachments
+        eventId, message, provider: "manus", model: null,
+        attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      await telegramSend(env, job.chatId, message || "درخواستت انجام شد.");
+      await telegramSend(env, job.chatId, (message || "درخواستت انجام شد.") + "\n\n" + formatProviderAttribution("manus"));
       const delivered = new Set();
       for (const attachment of sourceAttachments.slice(0, 10)) {
         try {
