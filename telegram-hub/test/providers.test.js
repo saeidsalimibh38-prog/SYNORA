@@ -71,7 +71,7 @@ test("OpenRouter defaults to the explicitly free model when no model variable is
     const result = await generateText({ OPENROUTER_API_KEY: "test-key" }, "openrouter", "Hello");
     assert.equal(result.text, "Free route response");
     assert.equal(captured.options.headers.authorization, "Bearer test-key");
-    assert.match(captured.options.body, /"model":"openrouter\\/free"/);
+    assert.ok(captured.options.body.includes('"model":"openrouter/free"'));
   } finally {
     globalThis.fetch = originalFetch;
   }
