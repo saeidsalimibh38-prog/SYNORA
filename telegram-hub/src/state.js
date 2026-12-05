@@ -8,6 +8,34 @@ export class HubState {
 
   async fetch(request) {
     const url = new URL(request.url);
+    const diagnosticMatch = url.pathname.match(/^\\/diagnostics\\/([^/]+)$/);
+    if (diagnosticMatch) {
+      const taskId = decodeURIComponent(diagnosticMatch[1]).slice(0, 160);
+      const key = "diagnostics:" + taskId;
+      if (request.method === "GET") return json({ ok: true, events: (await this.ctx.storage.get(key)) || [] });
+      if (request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const events = await this.ctx.storage.get(key) || [];
+        const eventId = String(input.eventId || "");
+        if (eventId && events.some(item => item.eventId === eventId)) return json({ ok: true, duplicate: true });
+        events.push({
+          eventId, eventType: String(input.eventType || "unknown").slice(0, 100),
+          timestamp: input.timestamp || Date.now(),
+          taskStatus: String(input.taskStatus || "").slice(0, 80),
+          stopReason: String(input.stopReason || "").slice(0, 160),
+          errorCode: String(input.errorCode || "").slice(0, 120),
+          errorMessage: String(input.errorMessage || "").replace(/[\\r\\n]+/g, " ").slice(0, 500),
+          requestId: String(input.requestId || "").slice(0, 120),
+          toolName: String(input.toolName || "").slice(0, 120),
+          attachments: Array.isArray(input.attachments) ? input.attachments.slice(0, 10) : []
+        });
+        await this.ctx.storage.put(key, events.slice(-30));
+        return json({ ok: true, stored: true });
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
+
     if (request.method === "POST" && url.pathname === "/intake") {
       let input;
       try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
