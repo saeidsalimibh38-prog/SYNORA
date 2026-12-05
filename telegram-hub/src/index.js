@@ -55,7 +55,7 @@ function buildCommandsHelp() {
     "/archive_zip TASK_ID — ساخت بسته ZIP از همه فایل‌های Task.",
     "",
     "این فرمان‌های آرشیو Task جدید نمی‌سازند و به Production دست نمی‌زنند. Task باید متوقف شده و فایل قابل دانلود داشته باشد."
-  ].join("\\n");
+  ].join("\n");
 }
 
 function mainKeyboard() {
@@ -576,7 +576,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   let textProject = routedProject && (armedContinuation || projectResolution.reason === "explicitly_opened_empty_project" || projectResolution.reason === "project_name_match") ? routedProject : null;
   if (!textProject) {
     const createdProject = await stateRequest(env, "/projects/new", "POST", {
-      chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\\s+/g, " ").slice(0, 70)
+      chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\s+/g, " ").slice(0, 70)
     });
     textProject = createdProject.project;
   } else if (activeBeforeRoute.project?.id !== textProject.id) {
@@ -1101,8 +1101,8 @@ function buildManusAssistantTail(history, maxMessages = 4) {
   const output = [];
   for (const item of messages) {
     const body = String(diagnosticText(item?.assistant_message?.content ?? item?.assistant_message ?? item?.content ?? item?.message?.content) || "")
-      .replace(/(Bearer\\s+)[A-Za-z0-9._~+\\/-]+/gi, "$1[redacted]")
-      .replace(/(api[_ -]?key\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[redacted]")
+      .replace(/(Bearer\s+)[A-Za-z0-9._~+\\/-]+/gi, "$1[redacted]")
+      .replace(/(api[_ -]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
       .trim();
     if (!body) continue;
     const stamp = diagnosticTimestamp(item?.timestamp || item?.created_at) || "زمان نامشخص";
@@ -1112,10 +1112,10 @@ function buildManusAssistantTail(history, maxMessages = 4) {
           (file?.mime_type ? " (" + String(file.mime_type).slice(0, 50) + ")" : "")
         ).join("، ")
       : "";
-    const fullText = stamp + " · پیام کامل Manus\\n" + body + (attachments ? "\\nپیوست‌ها: " + attachments : "");
+    const fullText = stamp + " · پیام کامل Manus\n" + body + (attachments ? "\nپیوست‌ها: " + attachments : "");
     for (let offset = 0, part = 1; offset < fullText.length; offset += 3300, part++) {
       const chunk = fullText.slice(offset, offset + 3300);
-      output.push((fullText.length > 3300 ? "بخش " + part + " از پیام Manus:\\n" : "") + chunk);
+      output.push((fullText.length > 3300 ? "بخش " + part + " از پیام Manus:\n" : "") + chunk);
     }
   }
   return output;
@@ -1379,8 +1379,8 @@ async function handleTelegramCallback(query, env) {
       await telegramSend(env, chatId, "هنوز گفتگویی در این پروژه ذخیره نشده است.");
       return;
     }
-    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\\n\\n");
-    await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\\n\\n" + transcript, "");
+    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\n" + String(item.content || "")).join("\n\n");
+    await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\n\n" + transcript, "");
     return;
   }
   if (data.startsWith("project:continue:")) {
@@ -1406,7 +1406,7 @@ async function handleTelegramCallback(query, env) {
     const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = (listed.projects || []).find(item => item.id === projectId);
     if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
-    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست فعال SYNORA خارج شود؟\\nIssue اصلی GitHub بسته می‌شود؛ مخزن، فایل‌ها و Task حذف نمی‌شوند.", {
+    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست فعال SYNORA خارج شود؟\nIssue اصلی GitHub بسته می‌شود؛ مخزن، فایل‌ها و Task حذف نمی‌شوند.", {
       inline_keyboard: [[{ text: "بله، حذف شود", callback_data: "project:delete-confirm:" + project.id }, { text: "انصراف", callback_data: "project:list" }]]
     });
     return;
@@ -1919,7 +1919,7 @@ export default {
         "",
         "فرمان‌ها: /guardian on و /guardian off",
         "این نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد."
-      ].filter(Boolean).join("\\n");
+      ].filter(Boolean).join("\n");
       await telegramSend(env, message.chat.id, report);
       return json({ ok: true, guardian: enabled, checkedAt: snapshot?.checkedAt || null, health });
     }
@@ -1960,8 +1960,8 @@ export default {
         return json({ ok: false, error: code }, 502);
       }
     }
-    if (/^\/archive_zip(?:@\w+)?(?:\\s+|$)/i.test(normalizedCommandText)) {
-      const zipTokens = normalizedCommandText.split(/\\s+/);
+    if (/^\/archive_zip(?:@\w+)?(?:\s+|$)/i.test(normalizedCommandText)) {
+      const zipTokens = normalizedCommandText.split(/\s+/);
       const taskId = zipTokens[1] || "";
       if (zipTokens.length !== 2 || !/^[a-zA-Z0-9_-]{8,100}$/.test(taskId)) {
         await telegramSend(env, message.chat.id, "شناسه Task معتبر نیست. فرمان را دقیقاً به این شکل بفرست:\n/archive_zip TASK_ID");
@@ -1974,7 +1974,7 @@ export default {
           + "\nپس از پایان بسته‌بندی، فایل ZIP در آرشیو همین Task ظاهر می‌شود.\nبرای دریافت لینک، دوباره /archive_status " + taskId + " را بفرست.");
         return json({ ok: true, taskId, zipRequested: true, commitSha: requested.commitSha });
       } catch (error) {
-        const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_ZIP_REQUEST_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+        const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_ZIP_REQUEST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ درخواست ساخت ZIP ثبت نشد.\nعلت: " + code);
         return json({ ok: false, error: code }, 502);
       }
@@ -2071,7 +2071,7 @@ export default {
       const selected = raw.slice(4).trim().toLowerCase();
       if (!selected) {
         const current = await getSelectedProvider(env);
-        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
+        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
         return json({ ok: true, provider: current });
       }
       if (!["auto", "manus", "gemini", "openrouter"].includes(selected)) {
