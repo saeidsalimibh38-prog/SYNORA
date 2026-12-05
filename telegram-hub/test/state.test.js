@@ -295,3 +295,32 @@ test("job progress message ID and text are persisted and can be updated", async 
   assert.equal(saved.statusMessageId, 987);
   assert.equal(saved.statusText, "پاسخ دریافت شد.");
 });
+
+test("artifact quality verification is persisted and changes the job outcome", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 106, chatId: -5338351363, ownerId: 5777213371, text: "Build an app and deliver the APK" })
+  }));
+  const job = (await intake.json()).job;
+  const response = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/verification", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      status: "warning",
+      expectedArtifacts: true,
+      receivedArtifacts: 1,
+      validatedArtifacts: 1,
+      archiveVerified: true,
+      telegramDelivered: 0,
+      warnings: ["Telegram delivery was not confirmed."]
+    })
+  }));
+  const saved = (await response.json()).job;
+  assert.equal(response.status, 200);
+  assert.equal(saved.state, "completed_with_warnings");
+  assert.equal(saved.quality.status, "warning");
+  assert.equal(saved.quality.archiveVerified, true);
+  assert.equal(saved.quality.telegramDelivered, 0);
+});
