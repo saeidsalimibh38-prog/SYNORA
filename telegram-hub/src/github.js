@@ -76,12 +76,11 @@ export async function appendTelegramProjectIssueUpdate(env, { project, job, chat
   if (!issueNumber) {
     // Recover a previously-created Issue if the original create response was lost.
     const search = new URL("https://api.github.com/search/issues");
-    search.searchParams.set("q", "repo:" + REPOSITORY + " is:issue " + projectMarker);
+    search.searchParams.set("q", "repo:" + REPOSITORY + " is:issue " + project.id);
     const lookup = await fetch(search, { headers, signal: AbortSignal.timeout(12000) });
     const found = await lookup.json().catch(() => ({}));
-    const match = lookup.ok && Array.isArray(found.items)
-      ? found.items.find(item => String(item.body || "").includes(projectMarker))
-      : null;
+    if (!lookup.ok || !Array.isArray(found.items)) throw bridgeError("GITHUB_PROJECT_ISSUE_LOOKUP_FAILED", lookup.status);
+    const match = found.items.find(item => String(item.body || "").includes(projectMarker));
     if (match) {
       issueNumber = Number(match.number);
       issueUrl = match.html_url;
@@ -119,8 +118,8 @@ export async function appendTelegramProjectIssueUpdate(env, { project, job, chat
       headers, signal: AbortSignal.timeout(12000)
     });
     const comments = await commentsResponse.json().catch(() => []);
-    const alreadyAdded = commentsResponse.ok && Array.isArray(comments)
-      && comments.some(comment => String(comment.body || "").includes(marker));
+    if (!commentsResponse.ok || !Array.isArray(comments)) throw bridgeError("GITHUB_PROJECT_COMMENTS_LOOKUP_FAILED", commentsResponse.status);
+    const alreadyAdded = comments.some(comment => String(comment.body || "").includes(marker));
     if (!alreadyAdded) {
       const commentBody = [
         marker,
