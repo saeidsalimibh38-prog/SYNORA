@@ -25,7 +25,19 @@ function detectType(bytes) {
   if (ascii(bytes, 0, 6) === "GIF87a" || ascii(bytes, 0, 6) === "GIF89a") return "gif";
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WEBP") return "webp";
   if (ascii(bytes, 0, 5) === "%PDF-") return "pdf";
-  if (starts(bytes, [0x50, 0x4b, 0x03, 0x04]) || starts(bytes, [0x50, 0x4b, 0x05, 0x06]) || starts(bytes, [0x50, 0x4b, 0x07, 0x08])) return "zip";
+  // ZIP may be a self-extracting archive or contain a short prepended stub.
+  // Recognize the local-file header near the start, or the central-directory /
+  // end-of-central-directory records near the end (including empty ZIP files).
+  const zipLocalLimit = Math.min(bytes.length - 4, 4096);
+  for (let offset = 0; offset <= zipLocalLimit; offset++) {
+    if (starts(bytes, [0x50, 0x4b, 0x03, 0x04], offset)
+      || starts(bytes, [0x50, 0x4b, 0x07, 0x08], offset)) return "zip";
+  }
+  const zipTailStart = Math.max(0, bytes.length - 65557);
+  for (let offset = zipTailStart; offset <= bytes.length - 4; offset++) {
+    if (starts(bytes, [0x50, 0x4b, 0x01, 0x02], offset)
+      || starts(bytes, [0x50, 0x4b, 0x05, 0x06], offset)) return "zip";
+  }
   if (bytes.length >= 12 && ascii(bytes, 4, 8) === "ftyp") return "mp4";
   if (ascii(bytes, 0, 3) === "ID3" || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) return "mp3";
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WAVE") return "wav";
