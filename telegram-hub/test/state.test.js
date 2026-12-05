@@ -216,3 +216,57 @@ test("GitHub bridge issue is persisted on the SYNORA job", async () => {
   assert.equal(result.githubIssueNumber, 456);
   assert.equal(result.githubIssueUrl, "https://github.com/saeidsalimibh38-prog/SYNORA/issues/456");
 });
+
+
+test("projects are isolated by owner and can be selected as active", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const create = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-5338351363", ownerId: "5777213371", name: "Calculator app" })
+  }));
+  const project = (await create.json()).project;
+  assert.equal(create.status, 200);
+  const active = await hub.fetch(new Request("https://hub-state/projects/active?chatId=-5338351363&ownerId=5777213371"));
+  assert.equal((await active.json()).project.id, project.id);
+  const forbidden = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/select", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-5338351363", ownerId: "other-user" })
+  }));
+  assert.equal(forbidden.status, 403);
+});
+
+test("follow-up jobs reuse the active Manus task and update task callback correlation", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const createProject = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-5338351363", ownerId: "5777213371", name: "Persistent project" })
+  }));
+  const project = (await createProject.json()).project;
+  const firstIntake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 9001, chatId: "-5338351363", ownerId: "5777213371", text: "Create the app" })
+  }));
+  const firstJob = (await firstIntake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + firstJob.id + "/dispatch", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "persistent_task", taskUrl: "https://manus.im/app/persistent_task", projectId: project.id, projectName: firstJob.text })
+  }));
+  const secondIntake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 9002, chatId: "-5338351363", ownerId: "5777213371", text: "Now add dark mode" })
+  }));
+  const secondJob = (await secondIntake.json()).job;
+  const followed = await hub.fetch(new Request("https://hub-state/jobs/" + secondJob.id + "/followup", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ projectId: project.id })
+  }));
+  const result = await followed.json();
+  assert.equal(result.ok, true);
+  assert.equal(result.job.taskId, "persistent_task");
+  assert.equal(result.job.projectId, project.id);
+  const lookup = await hub.fetch(new Request("https://hub-state/tasks/persistent_task"));
+  assert.equal((await lookup.json()).job.id, secondJob.id);
+  const projects = await hub.fetch(new Request("https://hub-state/projects?chatId=-5338351363&ownerId=5777213371"));
+  assert.equal((await projects.json()).projects[0].taskId, "persistent_task");
+});
