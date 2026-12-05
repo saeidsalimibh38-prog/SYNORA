@@ -57,7 +57,7 @@ export async function createManusTask(env, { text, title } = {}) {
   });
 }
 
-export async function getManusTaskMessages(env, taskId, { order = "desc", limit = 50, cursor } = {}) {
+export async function getManusTaskMessages(env, taskId, { order = "desc", limit = 50, cursor, verbose = false, startEventId } = {}) {
   if (!taskId || typeof taskId !== "string") throw new TypeError("A Manus task ID is required.");
   const query = new URLSearchParams({
     task_id: taskId,
@@ -65,6 +65,8 @@ export async function getManusTaskMessages(env, taskId, { order = "desc", limit 
     limit: String(Math.min(100, Math.max(1, Number(limit) || 50)))
   });
   if (cursor) query.set("cursor", String(cursor));
+  if (verbose) query.set("verbose", "true");
+  if (startEventId) query.set("start_event_id", String(startEventId));
   return manusRequest(env, "/v2/task.listMessages?" + query.toString());
 }
 
