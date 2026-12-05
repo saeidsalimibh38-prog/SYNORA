@@ -6,12 +6,19 @@ on:
 
 permissions:
   issues: read
+  contents: read
 
 jobs:
   deliver:
-    if: github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && ((contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->')) || (contains(github.event.issue.title, '[SYNORA-INBOX]') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_INBOX -->'))) && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
+    if: github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && ((contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->')) || (contains(github.event.issue.title, '[SYNORA-INBOX]') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_INBOX -->'))) && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
     runs-on: ubuntu-latest
     steps:
+      - name: Check out comment validator
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
       - name: Validate Telegram result delivery secrets
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -20,12 +27,25 @@ jobs:
             echo "::error::TELEGRAM_BOT_TOKEN is missing."
             exit 1
           fi
+
+      - name: Validate comment author and structured status
+        id: authorize
+        env:
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          SYNORA_MANUS_ALLOWED_ACTORS: ${{ secrets.SYNORA_MANUS_ALLOWED_ACTORS }}
+        run: node scripts/validate-manus-comment.mjs
+
       - name: Send result comment to originating Telegram group
+        if: steps.authorize.outputs.authorized == 'true'
         env:
           SYNORA_WORKER_URL: https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev
           BRIDGE_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           set -euo pipefail
           chat_id="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\(-*[0-9][0-9]*\) -->.*/\1/p' | head -n1)"
@@ -38,7 +58,7 @@ jobs:
             exit 1
           fi
 
-          text="$(printf '%s' "$COMMENT_BODY" | sed '/<!--[[:space:]]*SYNORA_[A-Z_:-]*[[:space:]]*-->/d' | head -c 3500)"
+          text="$(node scripts/format-manus-comment.mjs)"
           if [ -z "$text" ]; then
             echo "Empty issue comment; skipping."
             exit 0
@@ -59,4 +79,4 @@ jobs:
             exit 1
           fi
 
-          echo "Result comment delivered to the configured SYNORA Telegram group."
+          echo "Authorized result comment delivered to the configured SYNORA Telegram group."

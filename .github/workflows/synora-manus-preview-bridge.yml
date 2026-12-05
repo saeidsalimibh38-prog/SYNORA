@@ -1,19 +1,39 @@
 name: SYNORA Manus Preview Bridge
+
 on:
   issues:
     types: [opened]
+
 permissions:
   issues: write
   contents: read
+
 concurrency:
   group: synora-manus-preview-issue-${{ github.event.issue.number }}
   cancel-in-progress: false
+
 jobs:
   send-to-manus-preview:
     if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      REPOSITORY: ${{ github.repository }}
+      STATUS_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out status reporter
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Record received event
+        run: |
+          set -euo pipefail
+          event="$(jq -nc --arg issue "$ISSUE_NUMBER" '{schema:"synora-status/v1",event_id:("issue-"+$issue+"-received"),project_id:("issue-"+$issue),status:"received",phase:"دریافت",summary:"Issue اجرایی توسط Preview Bridge دریافت شد؛ اجرای Production آغاز نمی‌شود.",next_step:"ارسال به Worker ایزوله Preview"}')"
+          node scripts/publish-manus-status.mjs "$event"
+
       - name: Validate Preview bridge and GitHub comment credentials
         env:
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
@@ -22,6 +42,7 @@ jobs:
           set -euo pipefail
           if [ -z "$SYNORA_BRIDGE_SECRET" ]; then echo "::error::Repository secret SYNORA_BRIDGE_SECRET is missing."; exit 1; fi
           if [ -z "$GH_TOKEN" ]; then echo "::error::Repository secret SYNORA_GITHUB_ACTIONS_TOKEN is missing; stopping before creating a Manus task."; exit 1; fi
+
       - name: Submit issue to isolated Preview Worker
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
@@ -41,7 +62,10 @@ jobs:
             echo "::error::Preview bridge rejected request: ${error_message:-unexpected response}"
             exit 1
           fi
-          echo "Manus task accepted by Preview Worker."
+          task_id="$(jq -r '.task_id' "$response_file")"
+          event="$(jq -nc --arg issue "$ISSUE_NUMBER" --arg task "$task_id" '{schema:"synora-status/v1",event_id:("issue-"+$issue+"-planning"),project_id:("issue-"+$issue),status:"planning",phase:"بررسی و برنامه‌ریزی",summary:"Worker ایزوله Preview درخواست را پذیرفت و شناسه اجرای واقعی صادر کرد.",next_step:("دریافت پاسخ اجرای Preview؛ task="+$task)}')"
+          node scripts/publish-manus-status.mjs "$event"
+
       - name: Wait for Manus answer and comment on the issue
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
@@ -64,6 +88,8 @@ jobs:
             rm -f "$response_file"
             if [ -n "$answer" ]; then
               gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
+              event="$(jq -nc --arg issue "$ISSUE_NUMBER" '{schema:"synora-status/v1",event_id:("issue-"+$issue+"-completed"),project_id:("issue-"+$issue),status:"completed",phase:"تکمیل",summary:"پاسخ نهایی واقعی Manus از Worker ایزوله Preview دریافت و در Issue ثبت شد."}')"
+              node scripts/publish-manus-status.mjs "$event"
               echo "Manus answer published on issue #$ISSUE_NUMBER."
               exit 0
             fi
@@ -71,3 +97,10 @@ jobs:
           done
           echo "::error::Timed out waiting for Manus final answer."
           exit 1
+
+      - name: Record observed Preview bridge failure
+        if: failure()
+        run: |
+          set -euo pipefail
+          event="$(jq -nc --arg issue "$ISSUE_NUMBER" '{schema:"synora-status/v1",event_id:("issue-"+$issue+"-error"),project_id:("issue-"+$issue),status:"error",phase:"توقف اجرای Preview",summary:"یک خطای واقعی در workflow یا Worker ایزوله Preview مشاهده شد؛ وضعیت ساختگی تولید نشد.",error:"GitHub Actions failure/timeout؛ جزئیات در لاگ همین اجرای workflow است.",next_step:"بررسی لاگ اجرای Preview و ادامه از آخرین رویداد ثبت‌شده"}')"
+          node scripts/publish-manus-status.mjs "$event" || echo "::warning::Could not publish the failure status event."
