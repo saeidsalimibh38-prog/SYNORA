@@ -142,11 +142,11 @@ async function acceptRequest(message, update, env) {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text
   });
   if (saved.duplicate && saved.job?.taskId) {
-    await telegramSend(env, message.chat.id, "این درخواست قبلاً به Manus سپرده شده است. شناسه: " + saved.job.id);
+    await telegramSend(env, message.chat.id, "این درخواست قبلاً دریافت و ثبت شده است. شناسه: " + saved.job.id);
     return { accepted: true, duplicate: true, jobId: saved.job.id };
   }
   if (saved.duplicate && saved.job?.dispatchState === "dispatching") {
-    await telegramSend(env, message.chat.id, "این درخواست در حال ارسال به Manus است. شناسه: " + saved.job.id);
+    await telegramSend(env, message.chat.id, "این درخواست در حال پردازش است. شناسه: " + saved.job.id);
     return { accepted: true, duplicate: true, jobId: saved.job.id };
   }
   const selectedProvider = await getSelectedProvider(env);
@@ -166,13 +166,6 @@ async function acceptRequest(message, update, env) {
     "\\nمدل: " + (job.model || "پیش‌فرض") + "\\n\\n" + String(job.resultMessage || "").slice(0, 3000)
   );
   return { accepted: true, jobId: job.id, provider: selectedProvider, completed: true };
-  await telegramSend(env, message.chat.id,
-    "درخواستت به Manus سپرده شد.\nشناسه SYNORA: " + job.id +
-    "\nشناسه Manus: " + job.taskId +
-    (job.taskUrl ? "\nپیگیری: " + job.taskUrl : "") +
-    "\nبرای بررسی وضعیت: /status " + job.id
-  );
-  return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId };
 }
 
 function pemToBytes(pem) {
@@ -345,7 +338,7 @@ export default {
         return "• " + provider.label + " — " + state;
       });
       const newline = String.fromCharCode(10);
-      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "Gemini و OpenRouter برای استفاده به Secretهای جداگانه نیاز دارند. مسیریابی چندمدلی در مرحله بعد فعال می‌شود.");
+      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "برای انتخاب عامل پیش‌فرض از /use manus یا /use gemini یا /use openrouter استفاده کن.");
       return json({ ok: true, models: true });
     }
     if (raw === "/use" || raw.startsWith("/use ")) {
