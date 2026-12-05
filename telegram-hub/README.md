@@ -88,11 +88,12 @@ The Worker verifies that the requested task belongs to the configured Manus acco
 
 ## In-bot navigation
 
-The Telegram home keyboard is intentionally limited to four sections:
+The Telegram home keyboard provides four main sections plus a direct shortcut for Project Guardian:
 
 - **انجام کار و گفت‌وگو** — send a normal-language request; optionally choose an AI agent.
 - **پروژه‌های من** — create, select, continue, or inspect a project.
 - **پیگیری و دریافت خروجی** — review recent requests and project status; artifact archive commands are explained here.
+- **🛡 نگهبان هوشمند** — open the Guardian status report and enable/disable controls.
 - **ابزارها و تنظیمات** — inspect/select agents, open the GitHub bridge instructions, or view advanced commands.
 
 The advanced command reference is available through `/commands` or `/help`, but ordinary use does not require slash commands. Keep the home screen short; place secondary actions inside their relevant section. Every new user-facing capability must be added to the appropriate section with a concise explanation.
@@ -113,7 +114,7 @@ Telegram webhook updates include both `message` and `callback_query`. After depl
 
 Project Guardian is an opt-in, read-only monitor for the private owner's linked GitHub projects.
 
-- Enable or inspect it with `/guardian`, `/guardian on`, or `/guardian off`, or from the Tracking menu.
+- Enable or inspect it with `/guardian`, `/guardian on`, or `/guardian off`, or from the dedicated **🛡 نگهبان هوشمند** home-keyboard button.
 - The existing five-minute Cron trigger runs the monitor; no new Cron, Durable Object class, binding, KV namespace, or secret is introduced.
 - It checks linked GitHub Issue state/activity and recent GitHub Actions workflow results, then sends deduplicated Telegram alerts.
 - The first run establishes a baseline and does not send alerts for old activity.
