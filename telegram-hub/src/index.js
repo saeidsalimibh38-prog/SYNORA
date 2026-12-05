@@ -1114,7 +1114,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     || assistantMessages.find(item => String(item.assistant_message?.content || item.content || item.message?.content || "").trim());
   const message = String(task.message || task.result || resultMessage?.assistant_message?.content || resultMessage?.content || resultMessage?.message?.content || job.resultMessage || "").trim();
   const sourceAttachments = collectManusAttachments(task.attachments, messages);
-  const updated = String(task.updated_at || task.completed_at || task.finished_at || task.created_at || status || "terminal").slice(0, 100);
+  const updated = String(task.updated_at || task.completed_at || task.finished_at || task.created_at || "terminal").slice(0, 100);
   const eventId = "recovery:" + taskId + ":" + updated;
   const deliveryBase = "manus:" + taskId + ":" + updated;
 
