@@ -62,6 +62,7 @@ function mainKeyboard() {
     [{ text: "💬 انجام کار و گفت‌وگو", callback_data: "menu:work" }],
     [{ text: "📁 پروژه‌های من", callback_data: "menu:projects" }],
     [{ text: "📊 پیگیری و دریافت خروجی", callback_data: "menu:tracking" }],
+    [{ text: "🛡 نگهبان هوشمند", callback_data: "guardian:status" }],
     [{ text: "⚙️ ابزارها و تنظیمات", callback_data: "menu:tools" }]
   ] };
 }
