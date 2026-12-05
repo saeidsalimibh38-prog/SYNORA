@@ -1595,7 +1595,7 @@ async function runProjectGuardian(env) {
     workflowRuns = await fetchGuardianWorkflowRuns(env);
   } catch (error) {
     health.githubActions = "error";
-    health.lastError = String(error?.code || error?.message || "github_actions_read_failed").replace(/[\\r\\n]+/g, " ").slice(0, 160);
+    health.lastError = String(error?.code || error?.message || "github_actions_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
   }
   const projects = (projectData.projects || [])
     .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
@@ -1609,7 +1609,7 @@ async function runProjectGuardian(env) {
       const issue = await fetchGuardianIssue(env, project.githubIssueNumber);
       return { issue };
     } catch (error) {
-      return { error: String(error?.code || error?.message || "github_issue_read_failed").replace(/[\\r\\n]+/g, " ").slice(0, 160) };
+      return { error: String(error?.code || error?.message || "github_issue_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160) };
     }
   }));
   for (const result of issueResults) {
@@ -1644,7 +1644,7 @@ async function runProjectGuardian(env) {
     } catch (error) {
       health.notificationFailures++;
       health.notifications = "partial";
-      health.lastError = health.lastError || String(error?.code || error?.message || "telegram_notification_failed").replace(/[\\r\\n]+/g, " ").slice(0, 160);
+      health.lastError = health.lastError || String(error?.code || error?.message || "telegram_notification_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
     }
   }
 
@@ -1921,7 +1921,7 @@ export default {
           "✅ آرشیو Preview تأیید شد\nTask: " + result.taskId + "\nTask status: " + result.taskStatus + "\n\n" + lines.join("\n\n"));
         return json({ ok: true, taskId: result.taskId, archived: result.archived.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
       } catch (error) {
-        const code = String(error?.code || error?.message || "MANUS_PREVIEW_ARCHIVE_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+        const code = String(error?.code || error?.message || "MANUS_PREVIEW_ARCHIVE_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ آرشیو انجام نشد؛ هیچ Task تازه‌ای ساخته نشد.\nعلت: " + code);
         return json({ ok: false, error: code }, 502);
       }
