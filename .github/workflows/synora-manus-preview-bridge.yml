@@ -20,7 +20,7 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       REPOSITORY: ${{ github.repository }}
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
     steps:
       - name: Check out status reporter
         uses: actions/checkout@v4
