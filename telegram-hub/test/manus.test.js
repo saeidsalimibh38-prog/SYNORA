@@ -53,7 +53,9 @@ test("Manus message polling and follow-up use task-scoped endpoints", async () =
     await getManusTaskMessages({ MANUS_API_KEY: "test-secret" }, "task_123", { limit: 20, verbose: true, startEventId: "event_abc" });
     await sendManusTaskMessage({ MANUS_API_KEY: "test-secret" }, "task_123", "Please continue");
     assert.match(calls[0].url, /task\.listMessages\?/);
-    assert.match(calls[0].url, /task_id=task_123/);\n    assert.match(calls[0].url, /verbose=true/);\n    assert.match(calls[0].url, /start_event_id=event_abc/);
+    assert.match(calls[0].url, /task_id=task_123/);
+    assert.match(calls[0].url, /verbose=true/);
+    assert.match(calls[0].url, /start_event_id=event_abc/);
     assert.equal(calls[1].url, "https://api.manus.ai/v2/task.sendMessage");
     assert.deepEqual(JSON.parse(calls[1].options.body), {
       task_id: "task_123",
