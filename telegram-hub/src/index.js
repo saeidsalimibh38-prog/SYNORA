@@ -482,7 +482,8 @@ async function handleTelegramCallback(query, env) {
   }
   if (data === "project:new") {
     await stateRequest(env, "/projects/new", "POST", { chatId, ownerId, name: "پروژه جدید" });
-    await telegramSend(env, chatId, "فضای کاری تازه ساخته شد. پیام بعدی‌ات شروع پروژه جدید خواهد بود.");
+    await stateRequest(env, "/settings/provider", "POST", { provider: "manus", mode: "manual" });
+    await telegramSend(env, chatId, "فضای کاری تازه ساخته شد و Manus انتخاب شد. پیام بعدی‌ات شروع پروژه جدید خواهد بود.");
     return;
   }
   if (data === "project:list") {
@@ -497,7 +498,8 @@ async function handleTelegramCallback(query, env) {
   if (data.startsWith("project:select:")) {
     const projectId = data.slice(15);
     const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", { chatId, ownerId });
-    await telegramSend(env, chatId, "پروژه فعال شد: " + selected.project.name + "\nپیام بعدی به همان Task در Manus ادامه داده می‌شود.");
+    await stateRequest(env, "/settings/provider", "POST", { provider: "manus", mode: "manual" });
+    await telegramSend(env, chatId, "پروژه فعال شد: " + selected.project.name + "\nManus انتخاب شد؛ پیام بعدی به همان Task ادامه داده می‌شود.");
     return;
   }
   if (data === "project:active" || data === "project:status") {
