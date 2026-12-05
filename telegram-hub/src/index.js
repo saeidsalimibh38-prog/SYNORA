@@ -123,8 +123,10 @@ async function reportStatus(message, env) {
     getManusTaskMessages(env, job.taskId, { order: "desc", limit: 20 })
   ]);
   const task = detail.task || {};
-  const latest = (events.messages || []).find(item => item.type === "assistant_message");
-  const latestText = latest?.content || latest?.message?.content || "";
+  const assistantMessages = (events.messages || []).filter(item => item.type === "assistant_message");
+  const latest = assistantMessages.find(item => item.assistant_message?.delivery_kind === "result")
+    || assistantMessages.find(item => String(item.assistant_message?.content || item.content || item.message?.content || "").trim());
+  const latestText = latest?.assistant_message?.content || latest?.content || latest?.message?.content || "";
   const statusText = ({ running: "در حال اجرا", waiting: "منتظر پاسخ یا تأیید", stopped: "متوقف‌شده / نتیجه آماده بررسی", error: "خطا" })[task.status] || task.status || job.state || "نامشخص";
   const output = [
     "وضعیت درخواست " + job.id + ": " + statusText,
