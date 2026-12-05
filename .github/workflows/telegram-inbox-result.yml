@@ -22,7 +22,8 @@ jobs:
           fi
       - name: Send result comment to originating Telegram group
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SYNORA_WORKER_URL: https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev
+          BRIDGE_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
@@ -32,6 +33,10 @@ jobs:
             echo "No Telegram destination marker; skipping."
             exit 0
           fi
+          if [ -z "${BRIDGE_TOKEN:-}" ]; then
+            echo "::error::SYNORA_GITHUB_ACTIONS_TOKEN is missing."
+            exit 1
+          fi
 
           text="$(printf '%s' "$COMMENT_BODY" | sed '/<!--[[:space:]]*SYNORA_[A-Z_:-]*[[:space:]]*-->/d' | head -c 3500)"
           if [ -z "$text" ]; then
@@ -39,18 +44,19 @@ jobs:
             exit 0
           fi
 
-          payload="$(jq -n --arg chat_id "$chat_id" --arg text "$text" '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
+          payload="$(jq -n --arg chat_id "$chat_id" --arg text "$text" '{chat_id:$chat_id,text:$text}')"
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
           http_code="$(curl --silent --show-error --max-time 20 -o "$response_file" -w "%{http_code}" \
+            -X POST "$SYNORA_WORKER_URL/internal/telegram/send" \
+            -H "Authorization: Bearer $BRIDGE_TOKEN" \
             -H 'Content-Type: application/json' \
-            -d "$payload" \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage")"
+            --data-binary "$payload")"
 
           if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true' "$response_file" >/dev/null 2>&1; then
-            description="$(jq -r '.description // .error_code // empty' "$response_file" 2>/dev/null || true)"
-            echo "::error::Telegram sendMessage failed (HTTP $http_code): ${description:-Telegram returned an unreadable error response}"
+            error_code="$(jq -r '.error // empty' "$response_file" 2>/dev/null || true)"
+            echo "::error::SYNORA Telegram relay failed (HTTP $http_code): ${error_code:-unexpected response}"
             exit 1
           fi
 
-          echo "Result comment delivered to Telegram chat $chat_id."
+          echo "Result comment delivered to the configured SYNORA Telegram group."
