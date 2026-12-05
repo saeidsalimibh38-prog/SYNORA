@@ -5,7 +5,7 @@ import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
-import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
+import { createTelegramInboxIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 
@@ -1391,6 +1391,28 @@ export default {
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || message.caption || "").trim();
 
+    if (/^\\/archive_status(?:@\\w+)?(?:\\s|$)/i.test(raw)) {
+      const match = raw.match(/^\\/archive_status(?:@\\w+)?\\s+([a-zA-Z0-9_-]{8,100})$/i);
+      if (!match) {
+        await telegramSend(env, message.chat.id, "برای دیدن فایل‌های آرشیوشده، شناسه Task را بفرست:\\n/archive_status TASK_ID");
+        return json({ ok: false, error: "MANUS_TASK_ID_REQUIRED" }, 400);
+      }
+      try {
+        const files = await listManusTaskArtifactsFromGitHub(env, match[1], MANUS_ARCHIVE_PREVIEW_BRANCH);
+        if (!files.length) {
+          await telegramSend(env, message.chat.id, "برای این Task در آرشیو Preview فایلی پیدا نشد. این فرمان فقط GitHub را می‌خواند و Manus را فراخوانی نمی‌کند.");
+          return json({ ok: true, taskId: match[1], archived: 0, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
+        }
+        const lines = files.map(file => "• " + file.file_name + " — " + file.size_bytes + " بایت\\n" + file.url);
+        await telegramSendLongText(env, message.chat.id,
+          "📁 فایل‌های آرشیوشده در Preview\\nTask: " + match[1] + "\\nتعداد فایل: " + files.length + "\\nشاخه: " + MANUS_ARCHIVE_PREVIEW_BRANCH + "\\n\\n" + lines.join("\\n\\n"));
+        return json({ ok: true, taskId: match[1], archived: files.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
+      } catch (error) {
+        const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_LIST_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+        await telegramSend(env, message.chat.id, "❌ خواندن آرشیو انجام نشد.\\nعلت: " + code);
+        return json({ ok: false, error: code }, 502);
+      }
+    }
     if (/^\/archive_task(?:@\w+)?(?:\s|$)/i.test(raw)) {
       const match = raw.match(/^\/archive_task(?:@\w+)?\s+([a-zA-Z0-9_-]{8,100})$/i);
       if (!match) {
