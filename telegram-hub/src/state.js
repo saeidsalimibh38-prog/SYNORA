@@ -50,8 +50,20 @@ export class HubState {
         const key = "delivery:" + deliveryId;
         const previous = await txn.get(key);
         if (action === "claim") {
-          if (previous) return { acquired: false, state: previous.state };
-          await txn.put(key, { state: "sending", claimedAt: Date.now() });
+          const now = Date.now();
+          if (previous) {
+            // A Worker may terminate after Telegram accepted a send but before
+            // the durable "done" write. Never resend that message automatically.
+            if (previous.state === "sending" && now - Number(previous.claimedAt || now) >= 2 * 60 * 1000) {
+              await txn.put(key, {
+                state: "review", reviewedAt: now,
+                detail: "Delivery lease expired; Telegram acceptance is uncertain."
+              });
+              return { acquired: false, state: "review", stale: true };
+            }
+            return { acquired: false, state: previous.state };
+          }
+          await txn.put(key, { state: "sending", claimedAt: now });
           return { acquired: true, state: "sending" };
         }
         if (!previous) return { updated: false, state: "missing" };
@@ -437,6 +449,7 @@ export class HubState {
             job.provider = String(input.provider || job.provider || "unknown").slice(0, 80);
             job.model = input.model ? String(input.model).slice(0, 160) : null;
             job.attachments = Array.isArray(input.attachments) ? input.attachments : [];
+            if (input.projectId) job.projectId = String(input.projectId);
             job.completionEventId = String(input.eventId || "");
             job.finishedAt = now;
             job.lastProgressAt = now;
@@ -476,8 +489,13 @@ export class HubState {
           }
           if (job.projectId && ["completion", "waiting", "failure", "verification"].includes(action)) {
             const project = await txn.get("project:" + job.projectId);
-            if (project) {
+            if (project && project.chatId === job.chatId && project.ownerId === job.ownerId) {
               project.state = action === "completion" ? "completed" : action === "waiting" ? "waiting" : action === "verification" ? (job.quality.status === "passed" ? "completed" : job.quality.status === "failed" ? "completed_with_errors" : "completed_with_warnings") : "error";
+              if (action === "completion") {
+                project.provider = job.provider;
+                project.lastAgent = job.provider;
+                project.model = job.model;
+              }
               project.lastJobId = job.id;
               project.updatedAt = Date.now();
               await txn.put("project:" + project.id, project);
