@@ -324,3 +324,45 @@ test("artifact quality verification is persisted and changes the job outcome", a
   assert.equal(saved.quality.archiveVerified, true);
   assert.equal(saved.quality.telegramDelivered, 0);
 });
+
+
+test("project deletion removes only the workspace record and clears active pointer", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const created = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-5338351363", ownerId: "5777213371", name: "Keep task" })
+  }));
+  const project = (await created.json()).project;
+  await storage.put("project:" + project.id, { ...project, taskId: "keep-this-task" });
+  const denied = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/delete", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-5338351363", ownerId: "wrong-owner" })
+  }));
+  assert.equal(denied.status, 403);
+  const deleted = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/delete", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-5338351363", ownerId: "5777213371" })
+  }));
+  assert.equal((await deleted.json()).deleted, true);
+  assert.equal(await storage.get("project:" + project.id), undefined);
+  assert.equal(await storage.get("activeProject:-5338351363:5777213371"), undefined);
+  assert.equal(await storage.get("task:keep-this-task"), undefined);
+});
+
+test("recent jobs are listed only for the matching chat and owner", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 701, chatId: "-5338351363", ownerId: "5777213371", text: "Gemini question" })
+  }));
+  await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 702, chatId: "-5338351363", ownerId: "other", text: "Private request" })
+  }));
+  const response = await hub.fetch(new Request("https://hub-state/jobs?chatId=-5338351363&ownerId=5777213371"));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].text, "Gemini question");
+});
