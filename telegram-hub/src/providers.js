@@ -100,7 +100,7 @@ export async function generateText(env, providerId, prompt) {
   if (providerId === "gemini") {
     const key = env?.GEMINI_API_KEY;
     if (typeof key !== "string" || !key.trim()) throw providerError("GEMINI_NOT_CONFIGURED");
-    const configuredModel = String(env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+    const configuredModel = String(modelOverride || env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
     // Gemini 2.5 Flash generation access ended on 2026-12-01; keep older Preview envs working via a safe model alias.
     const model = configuredModel === "gemini-2.5-flash" ? "gemini-3.5-flash-lite" : configuredModel;
     const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
@@ -120,7 +120,7 @@ export async function generateText(env, providerId, prompt) {
     const key = env?.OPENROUTER_API_KEY;
     if (typeof key !== "string" || !key.trim()) throw providerError("OPENROUTER_NOT_CONFIGURED");
     // Keep routing explicitly on OpenRouter’s free model unless the operator selects another model.
-    const model = String(env.OPENROUTER_MODEL || "openrouter/free").trim();
+    const model = String(modelOverride || env.OPENROUTER_MODEL || "openrouter/free").trim();
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
