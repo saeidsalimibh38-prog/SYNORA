@@ -59,4 +59,4 @@ All v1 work stays on `rebuild/telegram-hub-v1` under `telegram-hub/`. Legacy `sr
 
 ## Preview deployment
 
-Every commit that changes `telegram-hub/**` on `rebuild/telegram-hub-v1` automatically runs the Preview-only deployment workflow from the default branch (push events bypass the manual confirmation input). The workflow validates all tests, deploys only `synora-telegram-hub-preview`, and provisions the GitHub Issues token from the repository secret. It does not target Production.
+Every commit that changes `telegram-hub/**` on `rebuild/telegram-hub-v1` automatically runs the Preview-only deployment workflow from the default branch (push events bypass the manual confirmation input). The workflow validates all tests, deploys only `synora-telegram-hub-preview`, and provisions the GitHub Issues token from the repository secret. The branch-local workflow dispatcher is kept in sync with `main`. It does not target Production.
