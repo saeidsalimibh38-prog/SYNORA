@@ -36,6 +36,22 @@ export class HubState {
       return json({ ok: true, ...result }, result.job ? 200 : 500);
     }
 
+    if (url.pathname === "/settings/provider") {
+      if (request.method === "GET") {
+        const provider = await this.ctx.storage.get("setting:provider");
+        return json({ ok: true, provider: provider || "manus" });
+      }
+      if (request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const provider = String(input.provider || "");
+        if (!["manus", "gemini", "openrouter"].includes(provider)) return json({ ok: false, error: "invalid_provider" }, 400);
+        await this.ctx.storage.put("setting:provider", provider);
+        return json({ ok: true, provider });
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
+
     const taskMatch = url.pathname.match(/^\/tasks\/([^/]+)$/);
     if (request.method === "GET" && taskMatch) {
       const jobId = await this.ctx.storage.get("task:" + decodeURIComponent(taskMatch[1]));
