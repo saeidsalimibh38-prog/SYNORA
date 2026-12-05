@@ -32,15 +32,25 @@ jobs:
             echo "No Telegram destination marker; skipping."
             exit 0
           fi
+
           text="$(printf '%s' "$COMMENT_BODY" | sed '/<!--[[:space:]]*SYNORA_[A-Z_:-]*[[:space:]]*-->/d' | head -c 3500)"
           if [ -z "$text" ]; then
             echo "Empty issue comment; skipping."
             exit 0
           fi
+
           payload="$(jq -n --arg chat_id "$chat_id" --arg text "$text" '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
-          response="$(curl --fail --silent --show-error --max-time 20 \
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          http_code="$(curl --silent --show-error --max-time 20 -o "$response_file" -w "%{http_code}" \
             -H 'Content-Type: application/json' \
             -d "$payload" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage")"
-          printf '%s' "$response" | jq -e '.ok == true' >/dev/null
-          echo "Result comment delivered to Telegram chat."
+
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true' "$response_file" >/dev/null 2>&1; then
+            description="$(jq -r '.description // .error_code // empty' "$response_file" 2>/dev/null || true)"
+            echo "::error::Telegram sendMessage failed (HTTP $http_code): ${description:-Telegram returned an unreadable error response}"
+            exit 1
+          fi
+
+          echo "Result comment delivered to Telegram chat $chat_id."
