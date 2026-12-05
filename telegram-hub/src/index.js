@@ -371,10 +371,29 @@ async function handleManusWebhook(request, env) {
   }
   let event;
   try { event = JSON.parse(rawBody); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
-  if (event.event_type !== "task_stopped") return json({ ok: true, ignored: true });
   const detail = event.task_detail || {};
+  const taskId = String(detail.task_id || event.task_id || "");
+  if (taskId) {
+    const safeEvent = {
+      eventId: String(event.event_id || "").slice(0, 120),
+      eventType: String(event.event_type || "unknown").slice(0, 100),
+      timestamp: event.timestamp || event.created_at || detail.updated_at || null,
+      taskStatus: String(detail.status || detail.agent_status || "").slice(0, 80),
+      stopReason: String(detail.stop_reason || detail.reason || "").slice(0, 160),
+      errorCode: String(detail.error_code || detail.code || detail.error?.code || "").slice(0, 120),
+      errorMessage: String(detail.error_message || detail.error?.message || detail.message || "").replace(/[\\r\\n]+/g, " ").slice(0, 500),
+      requestId: String(event.request_id || detail.request_id || "").slice(0, 120),
+      toolName: String(detail.tool_name || detail.tool || "").slice(0, 120),
+      attachments: Array.isArray(detail.attachments) ? detail.attachments.slice(0, 10).map(file => ({
+        name: String(file.file_name || file.filename || "").slice(0, 120),
+        mimeType: String(file.mime_type || file.content_type || "").slice(0, 100),
+        size: Number(file.size_bytes || file.size || 0) || null
+      })) : []
+    };
+    await stateRequest(env, "/diagnostics/" + encodeURIComponent(taskId), "POST", safeEvent).catch(() => {});
+  }
+  if (event.event_type !== "task_stopped") return json({ ok: true, ignored: true });
   const eventId = String(event.event_id || "");
-  const taskId = String(detail.task_id || "");
   if (!eventId || !taskId) return json({ ok: false, error: "invalid_event" }, 400);
 
   const claim = await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/claim", "POST", {});
@@ -491,10 +510,24 @@ function safeDiagnosticMessage(value) {
     .slice(0, 620);
 }
 
-function buildManusDiagnostics(detail, history) {
+function buildManusDiagnostics(detail, history, webhookEvents = []) {
   const task = detail?.task || detail?.task_detail || {};
   const messages = Array.isArray(history?.messages) ? history.messages : [];
   const eventTypes = [...new Set(messages.map(item => String(item?.type || item?.event_type || "unknown")))].slice(0, 12);
+  const webhookRows = (Array.isArray(webhookEvents) ? webhookEvents : []).slice(-10).map((event, index) => {
+    const fields = [
+      "event=" + String(event.eventType || "unknown"),
+      event.timestamp ? "time=" + diagnosticTimestamp(event.timestamp) : "",
+      event.taskStatus ? "status=" + event.taskStatus : "",
+      event.stopReason ? "stop_reason=" + event.stopReason : "",
+      event.errorCode ? "error_code=" + event.errorCode : "",
+      event.errorMessage ? "message=" + safeDiagnosticMessage(event.errorMessage) : "",
+      event.requestId ? "request_id=" + event.requestId : "",
+      event.toolName ? "tool=" + event.toolName : "",
+      event.attachments?.length ? "attachments=" + event.attachments.map(file => file.name + (file.mimeType ? " (" + file.mimeType + ")" : "")).join(", ") : ""
+    ].filter(Boolean);
+    return "Webhook " + (index + 1) + " · " + fields.join("; ");
+  });
   const rows = [
     "گزارش تشخیصی تکمیلی Manus (فقط‌خواندنی)",
     "وضعیت Task: " + String(task.status || detail?.status || "نامشخص"),
@@ -503,6 +536,8 @@ function buildManusDiagnostics(detail, history) {
     "کلیدهای Task: " + Object.keys(task).slice(0, 28).join(", "),
     ...diagnosticFields(detail).map(item => "پاسخ API · " + item),
     ...diagnosticFields(task).map(item => "Task · " + item),
+    "Webhookهای ذخیره‌شده: " + (Array.isArray(webhookEvents) ? webhookEvents.length : 0),
+    ...webhookRows,
     "تعداد رویدادهای بررسی‌شده: " + messages.length,
     "انواع رویدادها: " + (eventTypes.join(", ") || "موجود نیست")
   ];
@@ -615,16 +650,18 @@ async function handleTelegramCallback(query, env) {
     const result = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = result.project;
     if (!project?.taskId) { await telegramSend(env, chatId, "برای پروژه فعال هنوز Task ثبت نشده است."); return; }
-    const [detailResult, historyResult] = await Promise.allSettled([
+    const [detailResult, historyResult, webhookResult] = await Promise.allSettled([
       getManusTaskDetail(env, project.taskId),
-      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 20 })
+      getManusTaskMessages(env, project.taskId, { order: "desc", limit: 20 }),
+      stateRequest(env, "/diagnostics/" + encodeURIComponent(project.taskId))
     ]);
     const detail = detailResult.status === "fulfilled" ? detailResult.value : null;
     const history = historyResult.status === "fulfilled" ? historyResult.value : null;
+    const webhookEvents = webhookResult.status === "fulfilled" ? webhookResult.value.events || [] : [];
     const lines = [
       "پروژه: " + String(project.name || "بدون نام").slice(0, 80),
       "Task ID: " + project.taskId,
-      detail ? buildManusDiagnostics(detail, history || {}) : "خواندن جزئیات Task ناموفق بود.",
+      detail ? buildManusDiagnostics(detail, history || {}, webhookEvents) : "خواندن جزئیات Task ناموفق بود.",
       ...[["جزئیات", detailResult], ["تاریخچه", historyResult]].filter(([, result]) => result.status === "rejected").map(([label, result]) => {
         const error = result.reason || {};
         return label + " · خطا: " + String(error.code || error.message || "نامشخص").slice(0, 160)
