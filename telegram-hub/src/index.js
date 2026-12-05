@@ -73,7 +73,7 @@ function providerKeyboard(env) {
   return { inline_keyboard: [...buttons.map(button => [button]), [{ text: "بازگشت", callback_data: "menu:home" }]] };
 }
 
-async function telegramSetCommands(env) {
+async function telegramSetCommands(env, groupChatId) {
   const commands = [
     { command: "start", description: "نمایش منوی اصلی SYNORA" },
     { command: "help", description: "راهنمای استفاده از SYNORA" },
@@ -87,13 +87,22 @@ async function telegramSetCommands(env) {
     { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
     { command: "status", description: "پیگیری درخواست با شناسه آن" }
   ];
-  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setMyCommands", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ commands, scope: { type: "all_group_chats" } }),
-    signal: AbortSignal.timeout(10000)
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok !== true) throw new Error("telegram_commands_registration_failed");
+  const scopes = [
+    { type: "all_group_chats" },
+    { type: "default" }
+  ];
+  if (groupChatId && String(groupChatId).startsWith("-")) {
+    scopes.unshift({ type: "chat", chat_id: String(groupChatId) });
+  }
+  for (const scope of scopes) {
+    const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setMyCommands", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ commands, scope }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.ok !== true) throw new Error("telegram_commands_registration_failed_" + scope.type);
+  }
   return true;
 }
 
@@ -1632,7 +1641,7 @@ export default {
       return json({ ok: true, provider: selected });
     }
     if (/^\/?start(?:@\w+)?$/i.test(raw)) {
-      await telegramSetCommands(env).catch(() => {});
+      await telegramSetCommands(env, message.chat.id).catch(() => {});
       await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
       return json({ ok: true, help: true });
     }
