@@ -484,7 +484,7 @@ function buildManusDiagnostics(detail, history) {
       + " | keys=" + Object.keys(item || {}).slice(0, 18).join(", ")
       + (fields.length ? " | " + [...new Set(fields)].slice(0, 8).join("; ") : ""));
   }
-  return rows.join("\\n").slice(0, 3600);
+  return rows.join("\n").slice(0, 3600);
 }
 
 async function answerTelegramCallback(env, callbackId, text = "") {
@@ -569,11 +569,13 @@ async function handleTelegramCallback(query, env) {
       ...[["جزئیات", detailResult], ["تاریخچه", historyResult]].filter(([, result]) => result.status === "rejected").map(([label, result]) => {
         const error = result.reason || {};
         return label + " · خطا: " + String(error.code || error.message || "نامشخص").slice(0, 160)
+          + (error.stage ? " · مرحله " + error.stage : "")
           + (error.status ? " · HTTP " + error.status : "")
+          + (error.upstreamCode ? " · کد Manus " + error.upstreamCode : "")
           + (error.requestId ? " · Request ID " + error.requestId : "");
       })
     ];
-    await telegramSend(env, chatId, lines.join("\\n\\n").slice(0, 3900));
+    await telegramSend(env, chatId, lines.join("\n\n").slice(0, 3900));
     return;
   }
   if (data === "project:messages") {
