@@ -393,6 +393,10 @@ async function verifyManusWebhook(request, rawBody, env) {
   }
 }
 
+function requestExpectsArtifact(text) {
+  return /(?:فایل|خروجی|دانلود|apk|mp4|zip|pdf|png|jpe?g|تصویر|عکس|ویدئو|ویدیو|اپ(?:لیکیشن)?|برنامه|سایت|وب.?سایت|ربات|پروژه|اسکریپت|کد|file|download|artifact|apk|mp4|zip|pdf|image|video|app|website|bot|project|script|source code)/i.test(String(text || ""));
+}
+
 function safeHttpsUrl(value) {
   try {
     const url = new URL(String(value || ""));
@@ -511,6 +515,8 @@ async function handleManusWebhook(request, env) {
           sourceAttachments = [];
         }
       }
+
+      await setJobStatus(env, job.id, job.chatId, "🔍 نتیجه آماده شد؛ در حال کنترل کیفیت متن و فایل‌های خروجی...");
       let committedAttachments = [];
       let artifactError = null;
       if (sourceAttachments.length) {
@@ -524,30 +530,70 @@ async function handleManusWebhook(request, env) {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      await setJobStatus(env, job.id, job.chatId, "📦 Manus نتیجه را آماده کرد؛ در حال تحویل خروجی...");
       await telegramSend(env, job.chatId, (message || "درخواستت انجام شد.") + "\n\n" + formatProviderAttribution("manus"));
-      const delivered = new Set();
-      for (const attachment of sourceAttachments.slice(0, 10)) {
+
+      const deliveredIndices = new Set();
+      const deliveryFailures = [];
+      for (let index = 0; index < sourceAttachments.slice(0, 10).length; index++) {
+        const attachment = sourceAttachments[index];
         try {
-          await telegramSendManusDocument(env, job.chatId, attachment);
-          delivered.add(String(attachment.file_name || attachment.filename || ""));
-        } catch {
-          // Continue with remaining files; failed items receive a fallback download link.
+          const result = await telegramSendManusDocument(env, job.chatId, attachment);
+          if (result?.validation?.ok) deliveredIndices.add(index);
+          else deliveryFailures.push({ fileName: String(attachment.file_name || attachment.filename || "output"), reason: "artifact_validation_not_confirmed" });
+        } catch (error) {
+          deliveryFailures.push({
+            fileName: String(attachment.file_name || attachment.filename || "output"),
+            reason: String(error.code || error.message || "telegram_delivery_failed").slice(0, 160)
+          });
         }
       }
-      const undelivered = sourceAttachments.filter(file =>
-        !delivered.has(String(file.file_name || file.filename || ""))
-      );
+
+      const undelivered = sourceAttachments.filter((file, index) => !deliveredIndices.has(index));
       const fallbackLinks = undelivered.map(file => {
         const link = safeHttpsUrl(file.url);
         return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\n" + link : "";
       }).filter(Boolean);
       if (fallbackLinks.length) {
-        await telegramSend(env, job.chatId, "برخی فایل‌ها به‌صورت پیوست ارسال نشدند؛ لینک دریافت:\n" + fallbackLinks.join("\n"));
-      } else if (sourceAttachments.length && delivered.size === sourceAttachments.length) {
-        await telegramSend(env, job.chatId, "همه فایل‌های خروجی به‌صورت پیوست ارسال شدند.");
+        await telegramSend(env, job.chatId, "برخی فایل‌ها به‌صورت پیوست ارسال نشدند؛ لینک دریافت مستقیم:\n" + fallbackLinks.join("\n"));
       }
-      await setJobStatus(env, job.id, job.chatId, "✅ کار Manus تمام شد؛ نتیجه و فایل‌های موجود تحویل داده شدند.");
+
+      const expectsArtifact = requestExpectsArtifact(job.text);
+      const archiveVerified = sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
+        && committedAttachments.every(item => item.verification?.githubIntegrity === true);
+      const deliveryVerified = sourceAttachments.length > 0 && deliveredIndices.size === sourceAttachments.length;
+      const invalidArtifact = Boolean(artifactError && /VALIDATION_FAILED|INTEGRITY_CHECK_FAILED/.test(artifactError));
+      const warnings = [];
+      if (expectsArtifact && sourceAttachments.length === 0) warnings.push("فایل خروجی مورد انتظار بود اما هیچ پیوستی از عامل دریافت نشد.");
+      if (artifactError) warnings.push("آرشیو GitHub تأیید نشد: " + artifactError);
+      if (sourceAttachments.length && !deliveryVerified) warnings.push("تحویل پیوست تلگرام برای " + (sourceAttachments.length - deliveredIndices.size) + " فایل تأیید نشد.");
+      if (sourceAttachments.length && !archiveVerified) warnings.push("یکپارچگی نسخه آرشیوشده در GitHub تأیید نشد.");
+      if (!String(message || "").trim() && sourceAttachments.length === 0) warnings.push("نه متن نتیجه دریافت شد و نه فایل خروجی.");
+
+      const qualityStatus = invalidArtifact || (!String(message || "").trim() && sourceAttachments.length === 0)
+        ? "failed"
+        : warnings.length ? "warning" : "passed";
+      const qualityReport = {
+        status: qualityStatus,
+        checkedAt: Date.now(),
+        expectedArtifacts: expectsArtifact,
+        receivedArtifacts: sourceAttachments.length,
+        validatedArtifacts: committedAttachments.filter(item => item.verification?.ok).length,
+        archiveVerified,
+        telegramDelivered: deliveredIndices.size,
+        artifactError,
+        deliveryFailures: deliveryFailures.slice(0, 10),
+        warnings
+      };
+      await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
+
+      if (qualityStatus === "passed" && sourceAttachments.length) {
+        await setJobStatus(env, job.id, job.chatId, "✅ کنترل کیفیت موفق: " + sourceAttachments.length + " فایل بررسی شد؛ صحت آرشیو و تحویل تلگرام تأیید شد.");
+      } else if (qualityStatus === "passed") {
+        await setJobStatus(env, job.id, job.chatId, "✅ پاسخ متنی دریافت و تحویل شد؛ برای این درخواست فایل پیوستی لازم نبود.");
+      } else {
+        const headline = qualityStatus === "failed" ? "❌ کنترل کیفیت خروجی ناموفق بود." : "⚠️ کار انجام شد، اما کنترل کیفیت کامل نشد.";
+        await setJobStatus(env, job.id, job.chatId, headline + "\n" + warnings.join("\n"));
+      }
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
