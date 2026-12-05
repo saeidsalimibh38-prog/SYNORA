@@ -420,3 +420,40 @@ test("stale jobs endpoint lists only active jobs owned by the requesting chat", 
   const forbidden = await hub.fetch(new Request("https://hub-state/jobs/stale?chatId=-5338351363&ownerId=someone-else"));
   assert.equal((await forbidden.json()).jobs.length, 0);
 });
+
+
+test("recovery lease is atomic and preserves the existing Manus task without redispatch", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 8201, chatId: "-5338351363", ownerId: "5777213371", text: "Existing task recovery" })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "existing-manus-task-8201" })
+  }));
+  const stored = await hub.ctx.storage.get("job:" + job.id);
+  stored.lastProgressAt = Date.now() - 6 * 60 * 1000;
+  await hub.ctx.storage.put("job:" + job.id, stored);
+  const claimReq = () => hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/recovery", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim" })
+  }));
+  const results = await Promise.all([claimReq(), claimReq()]).then(items => Promise.all(items.map(x => x.json())));
+  assert.equal(results.filter(x => x.acquired).length, 1);
+  const claimed = results.find(x => x.acquired).job;
+  assert.equal(claimed.taskId, "existing-manus-task-8201");
+  assert.equal(claimed.dispatchState, "submitted");
+  assert.equal(claimed.state, "running");
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/recovery", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "review", detail: "Manus task state needs manual review" })
+  }));
+  const final = (await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json()).job;
+  assert.equal(final.taskId, "existing-manus-task-8201");
+  assert.equal(final.recoveryStatus, "review");
+  assert.equal(final.recoveryLeaseUntil, null);
+  const secondClaim = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/recovery", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim" })
+  }));
+  assert.equal((await secondClaim.json()).acquired, false);
+});
