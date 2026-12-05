@@ -3,6 +3,7 @@ name: Deploy SYNORA Unified Preview
 on:
   push:
     branches:
+      - main
       - integration/synora-unified
     paths:
       - 'src/**'
@@ -22,10 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout the unified integration branch
+      - name: Checkout the selected branch revision
         uses: actions/checkout@v4
-        with:
-          ref: integration/synora-unified
 
       - uses: actions/setup-node@v4
         with:
