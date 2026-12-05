@@ -8,7 +8,7 @@ export class HubState {
 
   async fetch(request) {
     const url = new URL(request.url);
-    const diagnosticMatch = url.pathname.match(/^\\/diagnostics\\/([^/]+)$/);
+    const diagnosticMatch = url.pathname.match(/^\/diagnostics\/([^/]+)$/);
     if (diagnosticMatch) {
       const taskId = decodeURIComponent(diagnosticMatch[1]).slice(0, 160);
       const key = "diagnostics:" + taskId;
@@ -25,7 +25,7 @@ export class HubState {
           taskStatus: String(input.taskStatus || "").slice(0, 80),
           stopReason: String(input.stopReason || "").slice(0, 160),
           errorCode: String(input.errorCode || "").slice(0, 120),
-          errorMessage: String(input.errorMessage || "").replace(/[\\r\\n]+/g, " ").slice(0, 500),
+          errorMessage: String(input.errorMessage || "").replace(/[\r\n]+/g, " ").slice(0, 500),
           requestId: String(input.requestId || "").slice(0, 120),
           toolName: String(input.toolName || "").slice(0, 120),
           attachments: Array.isArray(input.attachments) ? input.attachments.slice(0, 10) : []
