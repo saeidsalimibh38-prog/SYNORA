@@ -1,5 +1,11 @@
 import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync } from "fflate";
-const TASK_ID = /^[A-Za-z0-9]{22}$/;
+import { PROVIDER_REGISTRY, getProvider } from "./core/capability-registry.js";
+import { isRetryableStatus } from "./core/error-policy.js";
+import { canRetryReservation, isValidIdempotencyKey } from "./core/idempotency-policy.js";
+import { TASK_ID_PATTERN } from "./core/job-model.js";
+import { createExecutionPlan } from "./core/coordinator.js";
+import { createLifecycleRecord, createPersistedJob, readPersistedJob, recoverStaleJobs, transitionJob, transitionPersistedJob } from "./core/job-lifecycle.js";
+const TASK_ID = TASK_ID_PATTERN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -412,28 +418,7 @@ async function recordManusUsage(env, path) {
   }
 }
 
-// Provider registry: keep provider selection server-side and allowlisted.
-const PROVIDER_REGISTRY = Object.freeze({
-  manus: Object.freeze({
-    id: "manus",
-    label: "Manus",
-    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
-  }),
-  gemini: Object.freeze({
-    id: "gemini",
-    label: "Google Gemini",
-    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
-  }),
-  openrouter: Object.freeze({
-    id: "openrouter",
-    label: "OpenRouter · مدل‌های رایگان",
-    capabilities: Object.freeze(["task.create", "task.continue", "task.messages", "task.result"])
-  })
-});
-
-function getProvider(providerId = "manus") {
-  return PROVIDER_REGISTRY[providerId] || null;
-}
+// Provider registry is defined in the pure capability core; availability remains runtime-only.
 
 function providerNotAvailable(providerId) {
   const error = new Error("The selected AI provider is not available.");
@@ -2056,8 +2041,163 @@ async function handleBridge(request, env, url) {
     return json({ ok: false, error: "Bridge route not found." }, 404);
 }
 
+const JOB_RECOVERY_ALARM_INTERVAL_MS = 60000;
+const JOB_RECOVERY_STALE_AFTER_MS = 300000;
+
 export class IdempotencyStore {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx, env) { this.ctx = ctx; this.env = env || {}; }
+
+  async ensureRecoveryAlarm() {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null) {
+      await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS);
+    }
+  }
+
+  async hasActiveRecoveryJobs() {
+    let cursor;
+    do {
+      const page = await this.ctx.storage.list({
+        prefix: "synora:job:v1:",
+        limit: 500,
+        ...(cursor ? { cursor } : {})
+      });
+      for (const [, record] of page.entries()) {
+        if (record && ["accepted", "queued", "running"].includes(record.state)) return true;
+        if (this.env.MANUS_API_KEY && record && record.state === "waiting" && record.provider_id === "manus" && typeof record.task_id === "string" && record.task_id) return true;
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return false;
+  }
+
+  async pollTrackedWaitingJobs() {
+    if (!this.env.MANUS_API_KEY) return;
+    const now = Date.now();
+    const due = [];
+    let cursor;
+    do {
+      const page = await this.ctx.storage.list({
+        prefix: "synora:job:v1:",
+        limit: 500,
+        ...(cursor ? { cursor } : {})
+      });
+      for (const [, record] of page.entries()) {
+        if (!record || record.state !== "waiting" || record.provider_id !== "manus" ||
+            typeof record.task_id !== "string" || !record.task_id ||
+            (Number(record.next_poll_at) > now)) continue;
+        due.push(record);
+        if (due.length >= 10) break;
+      }
+      if (due.length >= 10) break;
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+
+    for (const job of due) {
+      try {
+        const query = new URLSearchParams({ task_id: job.task_id });
+        const detail = await manusRequest(this.env, "/v2/task.detail?" + query);
+        const task = detail && detail.task;
+        const status = task && typeof task.status === "string" ? task.status : null;
+        const checkedAt = Date.now();
+        await this.ctx.storage.transaction(async txn => {
+          const key = "synora:job:v1:" + job.job_id;
+          const current = await txn.get(key);
+          if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
+          if (status === "stopped" && task.has_running_background_jobs !== true) {
+            // A stopped main agent is only final when no background work remains.
+            // Fetch the latest assistant turn before marking the Job successful.
+            await txn.put(key, {
+              ...current,
+              provider_status: status,
+              provider_checked_at: checkedAt,
+              next_poll_at: checkedAt + JOB_RECOVERY_ALARM_INTERVAL_MS
+            });
+            return;
+          }
+          if (status === "error") {
+            const failed = transitionJob(current, "failed", {
+              now: Math.max(checkedAt, current.updated_at),
+              errorCode: "MANUS_TASK_FAILED"
+            });
+            await txn.put(key, { ...failed, provider_status: status, provider_checked_at: checkedAt, next_poll_at: null });
+            return;
+          }
+          await txn.put(key, {
+            ...current,
+            ...(status ? { provider_status: status } : {}),
+            provider_checked_at: checkedAt,
+            next_poll_at: checkedAt + JOB_RECOVERY_ALARM_INTERVAL_MS
+          });
+        });
+        if (status === "stopped" && task.has_running_background_jobs !== true) {
+          const messageQuery = new URLSearchParams({ task_id: job.task_id, order: "desc", limit: "100" });
+          const messagesResult = await manusRequest(this.env, "/v2/task.listMessages?" + messageQuery);
+          const messages = Array.isArray(messagesResult.messages) ? messagesResult.messages : [];
+          const finalMessage = findFinalAssistantMessage(messages);
+          const answer = finalMessage && typeof finalMessage.content === "string"
+            ? finalMessage.content.trim().slice(0, 100000)
+            : "";
+          const attachments = finalMessage && Array.isArray(finalMessage.attachments)
+            ? finalMessage.attachments.slice(0, 20).map(file => ({
+                ...(typeof file.filename === "string" ? { filename: safeManusFilename(file.filename, "attachment.bin") } : {}),
+                ...(typeof file.type === "string" ? { type: file.type.slice(0, 40) } : {}),
+                ...(typeof file.content_type === "string" ? { content_type: file.content_type.slice(0, 100) } : {}),
+                ...(typeof file.path === "string" ? { path: file.path.slice(0, 500) } : {})
+              }))
+            : [];
+          if (answer || attachments.length) {
+            await this.ctx.storage.transaction(async txn => {
+              const key = "synora:job:v1:" + job.job_id;
+              const current = await txn.get(key);
+              if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
+              const completed = transitionJob(current, "succeeded", {
+                now: Math.max(Date.now(), current.updated_at)
+              });
+              await txn.put(key, {
+                ...completed,
+                provider_status: status,
+                provider_checked_at: Date.now(),
+                result: {
+                  answer,
+                  attachments,
+                  delivery_kind: finalMessage.delivery_kind || null
+                },
+                result_checked_at: Date.now(),
+                next_poll_at: null
+              });
+            });
+          }
+        }
+      } catch {
+        // Keep the Job waiting; a transient Manus/API failure must never replay task creation.
+        try {
+          await this.ctx.storage.transaction(async txn => {
+            const key = "synora:job:v1:" + job.job_id;
+            const current = await txn.get(key);
+            if (!current || current.state !== "waiting" || current.task_id !== job.task_id) return;
+            await txn.put(key, { ...current, next_poll_at: Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS });
+          });
+        } catch {}
+      }
+    }
+  }
+
+  async alarm() {
+    try {
+      await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_STALE_AFTER_MS });
+      await this.pollTrackedWaitingJobs();
+      if (await this.hasActiveRecoveryJobs()) {
+        await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS);
+      } else {
+        await this.ctx.storage.deleteAlarm();
+      }
+    } catch {
+      // A transient storage failure must not permanently disable automatic recovery.
+      try { await this.ctx.storage.setAlarm(Date.now() + JOB_RECOVERY_ALARM_INTERVAL_MS); } catch {}
+    }
+  }
+
   async fetch(request) {
     if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
     const input = await request.json().catch(() => null);
@@ -2152,6 +2292,49 @@ export class IdempotencyStore {
       });
     }
     const storageKey = "request:" + input.key;
+    if (input.action === "job_create") {
+      if (!input.record || typeof input.record.job_id !== "string") return json({ ok: false, error: "A valid job record is required." }, 400);
+      try {
+        const result = await createPersistedJob(this.ctx.storage, input.record);
+        await this.ensureRecoveryAlarm();
+        return json({ ok: true, created: result.created, job: result.record, recovery_alarm: true }, result.created ? 201 : 200);
+      } catch {
+        return json({ ok: false, error: "Job could not be stored." }, 500);
+      }
+    }
+    if (input.action === "job_read") {
+      if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id)) return json({ ok: false, error: "Invalid job ID." }, 400);
+      const record = await readPersistedJob(this.ctx.storage, input.job_id);
+      return record ? json({ ok: true, job: record }) : json({ ok: false, error: "Job not found." }, 404);
+    }
+    if (input.action === "job_transition") {
+      if (typeof input.job_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(input.job_id) || typeof input.next_state !== "string") return json({ ok: false, error: "Invalid job transition input." }, 400);
+      try {
+        if (input.next_state === "running" || (input.next_state === "waiting" && typeof input.task_id === "string")) await this.ensureRecoveryAlarm();
+        const record = await transitionPersistedJob(this.ctx.storage, input.job_id, input.next_state, {
+          now: input.now, progress: input.progress, errorCode: input.error_code,
+          taskId: input.task_id, recoveryStatus: input.recovery_status
+        });
+        return record ? json({ ok: true, job: record, recovery_alarm: input.next_state === "running" ? true : undefined }) : json({ ok: false, error: "Job not found." }, 404);
+      } catch (error) {
+        return json({ ok: false, error: error instanceof Error ? error.message : "Invalid job transition." }, 409);
+      }
+    }
+    if (input.action === "job_task_read") {
+      if (typeof input.task_id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(input.task_id)) return json({ ok: false, error: "Invalid task ID." }, 400);
+      const index = await this.ctx.storage.get("synora:job-by-task:v1:" + input.task_id);
+      if (!index || typeof index.job_id !== "string") return json({ ok: true, found: false });
+      const job = await readPersistedJob(this.ctx.storage, index.job_id);
+      return job ? json({ ok: true, found: true, job }) : json({ ok: true, found: false });
+    }
+    if (input.action === "job_recover_scan") {
+      try {
+        const result = await recoverStaleJobs(this.ctx.storage, { staleAfterMs: JOB_RECOVERY_STALE_AFTER_MS });
+        return json({ ok: true, ...result });
+      } catch {
+        return json({ ok: false, error: "Job recovery scan failed." }, 500);
+      }
+    }
     if (input.action === "inspect") {
       const existing = await this.ctx.storage.get(storageKey);
       if (!existing) return json({ ok: true, found: false, state: "not_found" });
@@ -2193,20 +2376,8 @@ export class IdempotencyStore {
         if (existing) {
           if (existing.fingerprint !== input.fingerprint) return json({ ok: false, error: "This idempotency key was already used for a different request." }, 409);
           if (existing.state === "completed") return json({ ok: true, replayed: true, response: existing.response, status: existing.status || 200 });
-          const legacySafeRetryCodes = new Set([
-            "GEMINI_RATE_LIMITED", "GEMINI_HTTP_ERROR",
-            "OPENROUTER_RATE_LIMITED", "OPENROUTER_HTTP_ERROR",
-            "MANUS_RATE_LIMITED", "MANUS_HTTP_ERROR"
-          ]);
-          const explicitlyRetryable = existing.last_error && existing.last_error.retryable === true;
-          // Support older records written before retryability was persisted.
-          // Network timeouts are deliberately excluded because their outcome is unknown.
-          const legacySafeRetry = existing.last_error && legacySafeRetryCodes.has(existing.last_error.code);
-          const imageOperation = input.operation === "image.generate" || input.operation === "image.edit";
-          const staleWindow = Number(input.stale_pending_ms);
-          const staleImagePending = imageOperation && Number.isFinite(staleWindow) && staleWindow >= 60000 && staleWindow <= 900000
-            && existing.state === "pending" && Date.now() - (Number(existing.created_at) || Date.now()) >= staleWindow;
-          if (explicitlyRetryable || legacySafeRetry || staleImagePending) {
+          // Preserve the pre-existing safe retry allowlist; uncertain network outcomes remain non-retryable.
+          if (canRetryReservation(existing, { operation: input.operation, stalePendingMs: input.stale_pending_ms })) {
             await txn.put(storageKey, { ...existing, state: "pending", created_at: Date.now(), updated_at: Date.now(), last_error: null });
             return json({ ok: true, owner: true, retried_after_safe_failure: true });
           }
@@ -2236,19 +2407,25 @@ async function sha256Hex(value) {
 async function runIdempotent(env, key, fingerprint, operation, options = {}) {
   const namespace = env.SYNORA_IDEMPOTENCY;
   if (!namespace || typeof namespace.idFromName !== "function") return json({ ok: false, error: "Idempotency protection is not configured." }, 503);
-  if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{16,200}$/.test(key)) return json({ ok: false, error: "A valid Idempotency-Key is required." }, 400);
+  if (!isValidIdempotencyKey(key)) return json({ ok: false, error: "A valid Idempotency-Key is required." }, 400);
   const stub = namespace.get(namespace.idFromName(key));
   const reservation = await stub.fetch("https://idempotency.internal/reserve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reserve", key, fingerprint, operation: options.operation || null, stale_pending_ms: options.stalePendingMs || null }) });
   const state = await reservation.json();
   if (!reservation.ok) return json(state, reservation.status);
   if (state.replayed) return json(state.response, state.status);
   if (!state.owner) return json({ ok: false, error: state.error || "Request is already in progress." }, 409);
-  const recordAttemptError = async (errorCode, errorStatus) => {
+  const recordAttemptError = async (errorCode, errorStatus, error) => {
     try {
+      const outcomeUncertain = error && error.idempotencySafeToRetry === false;
       await stub.fetch("https://idempotency.internal/note-error", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "note_error", key, fingerprint, error_code: errorCode, error_status: errorStatus, retryable: error && error.retryable === true })
+        body: JSON.stringify({
+          action: "note_error", key, fingerprint,
+          error_code: outcomeUncertain ? "IDEMPOTENCY_OUTCOME_UNCERTAIN" : errorCode,
+          error_status: errorStatus,
+          retryable: !outcomeUncertain && error && error.retryable === true
+        })
       });
     } catch {}
   };
@@ -2261,13 +2438,13 @@ async function runIdempotent(env, key, fingerprint, operation, options = {}) {
     if (typeof options.releaseQuota === "function") {
       try { await options.releaseQuota(); } catch {}
     }
-    await recordAttemptError(errorCode, errorStatus);
+    await recordAttemptError(errorCode, errorStatus, error);
     throw error;
   }
   const responseBody = await result.clone().json().catch(() => ({}));
   const saved = await stub.fetch("https://idempotency.internal/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "complete", key, fingerprint, response: responseBody, status: result.status }) });
   if (!saved.ok) {
-    await recordAttemptError("IDEMPOTENCY_COMPLETION_SAVE_FAILED", 503);
+    await recordAttemptError("IDEMPOTENCY_COMPLETION_SAVE_FAILED", 503, null);
     return json({ ok: false, error: "Operation completed but replay protection could not save its result. Do not retry with a new key." }, 503);
   }
   return result;
@@ -3088,7 +3265,7 @@ async function handle(request, env) {
     const parsed = await readJson(request);
     if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
     const key = parsed.value && parsed.value.key;
-    if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{16,200}$/.test(key)) {
+    if (!isValidIdempotencyKey(key)) {
       return json({ ok: false, error: "A valid idempotency key is required." }, 400);
     }
     const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName(key));
@@ -3102,6 +3279,50 @@ async function handle(request, env) {
       return json({ ok: false, error: "در حال حاضر وضعیت درخواست قابل بررسی نیست." }, 503);
     }
     return json(data);
+  }
+
+  const jobMatch = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9._:-]{8,100})$/);
+  if (request.method === "GET" && jobMatch) {
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+    const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
+    const response = await stub.fetch("https://jobs.internal/read", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_read", key: "job-store", job_id: jobMatch[1] })
+    });
+    const data = await response.json().catch(() => null);
+    return json(data || { ok: false, error: "Job status is temporarily unavailable." }, response.status);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/jobs/recover") {
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+    const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
+    const response = await stub.fetch("https://jobs.internal/recover", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_recover_scan", key: "job-store", stale_after_ms: 300000 })
+    });
+    const data = await response.json().catch(() => null);
+    return json(data || { ok: false, error: "Job recovery scan failed." }, response.status);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/jobs/diagnostics/alarm") {
+    if (env.SYNORA_JOB_ALARM_TEST_MODE !== "enabled") return json({ ok: false, error: "Not found." }, 404);
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+    const jobId = crypto.randomUUID().replace(/-/g, "").toLowerCase();
+    const oldNow = Date.now() - 360000;
+    const record = createLifecycleRecord({ jobId, now: oldNow });
+    const stub = env.SYNORA_IDEMPOTENCY.get(env.SYNORA_IDEMPOTENCY.idFromName("synora-jobs-v1"));
+    const created = await stub.fetch("https://jobs.internal/create", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_create", key: "job-store", record })
+    });
+    if (!created.ok) return json({ ok: false, error: "Could not create isolated alarm diagnostic Job." }, 503);
+    const running = await stub.fetch("https://jobs.internal/transition", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "running", now: oldNow + 1000 })
+    });
+    if (!running.ok) return json({ ok: false, error: "Could not prepare stale diagnostic Job." }, 503);
+    return json({ ok: true, job_id: jobId, state: "running", alarm_scheduled: true, provider_called: false }, 201);
   }
 
   if (request.method === "GET" && url.pathname === "/api/verify") {
@@ -3570,7 +3791,16 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
       return json({ ok: false, error: "Message is too long." }, 400);
     }
 
-    const providerId = input.provider_id === undefined ? "manus" : input.provider_id;
+    // The coordinator owns the provider decision; runtime configuration remains
+    // validated by resolveProvider so existing error handling is preserved.
+    const plan = createExecutionPlan({
+      operation: "task.create",
+      text: input.message,
+      providerId: input.provider_id === undefined ? "manus" : input.provider_id
+    });
+    const providerId = plan.decision === "ready"
+      ? plan.provider_id
+      : (input.provider_id === undefined ? "manus" : input.provider_id);
     const provider = resolveProvider(env, providerId);
     const attachments = normalizeAttachments(input.attachments);
     if (!attachments) return json({ ok: false, error: "فهرست فایل‌های پیوست معتبر نیست یا بیش از ۴ فایل انتخاب شده است." }, 400);
@@ -3586,9 +3816,59 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
     };
     const fingerprint = await sha256Hex(JSON.stringify({ operation: "task.create", provider_id: provider.id, body: requestBody }));
     return runIdempotent(env, input.idempotency_key || request.headers.get("idempotency-key"), fingerprint, async () => {
-      const result = await provider.createTask(env, requestBody);
-      await bindTaskProvider(env, result.task_id, provider.id);
-      return json({ ok: true, provider: provider.id, task_id: result.task_id, task_title: result.task_title, task_url: result.task_url }, 201);
+      const jobNamespace = env.SYNORA_IDEMPOTENCY;
+      if (!jobNamespace || typeof jobNamespace.idFromName !== "function") return json({ ok: false, error: "Job storage is not configured." }, 503);
+      const jobStore = jobNamespace.get(jobNamespace.idFromName("synora-jobs-v1"));
+      const jobId = crypto.randomUUID().replace(/-/g, "").toLowerCase();
+      const createdJob = createLifecycleRecord({ jobId, providerId: provider.id, operation: "task.create" });
+      const stored = await jobStore.fetch("https://jobs.internal/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "job_create", key: "job-store", record: createdJob })
+      });
+      if (!stored.ok) return json({ ok: false, error: "Job could not be registered before execution." }, 503);
+      const running = await jobStore.fetch("https://jobs.internal/transition", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "running" })
+      });
+      if (!running.ok) return json({ ok: false, error: "Job could not enter running state." }, 503);
+      let result;
+      try {
+        result = await provider.createTask(env, requestBody);
+      } catch (error) {
+        const code = typeof error?.monitoringCode === "string" && /^[A-Z0-9_]{1,80}$/.test(error.monitoringCode) ? error.monitoringCode : "TASK_CREATE_FAILED";
+        const uncertain = provider.id === "manus" && error && error.retryable === true;
+        if (uncertain) error.idempotencySafeToRetry = false;
+        try {
+          await jobStore.fetch("https://jobs.internal/transition", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "job_transition", key: "job-store", job_id: jobId,
+              next_state: uncertain ? "waiting" : "failed",
+              recovery_status: uncertain ? "outcome_unknown" : undefined,
+              error_code: uncertain ? undefined : code
+            })
+          });
+        } catch {}
+        throw error;
+      }
+
+      // The provider accepted the task. Save its ID before returning control so
+      // recovery can track it without ever submitting the same work again.
+      const waiting = await jobStore.fetch("https://jobs.internal/transition", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "job_transition", key: "job-store", job_id: jobId, next_state: "waiting", task_id: result.task_id })
+      });
+      if (!waiting.ok) return json({ ok: false, error: "Task was created but its Job tracking could not be saved. Do not retry with a new key.", task_id: result.task_id, job_id: jobId }, 503);
+      try {
+        await bindTaskProvider(env, result.task_id, provider.id);
+      } catch {
+        return json({ ok: false, error: "Task was created and its Job is saved, but provider lookup metadata could not be saved. Do not retry with a new key.", task_id: result.task_id, job_id: jobId }, 503);
+      }
+      return json({ ok: true, provider: provider.id, task_id: result.task_id, job_id: jobId, status: "waiting", task_title: result.task_title, task_url: result.task_url }, 201);
     });
   }
 
@@ -3650,6 +3930,8 @@ const genericFileReadMatch = url.pathname.match(/^\/api\/files\/([a-f0-9]{32})$/
       catch { files = []; }
     }
     const assistantMessages = messages.filter(item => item && item.assistant_message);
+    // Job completion is reconciled from task.detail by the Durable Object Alarm.
+    // Finding an assistant message or attachment alone is not proof the Manus task has stopped.
     return json({
       ok: true,
       answer,
@@ -3786,7 +4068,7 @@ export default {
       const status = Number.isInteger(error.status) ? error.status : 502;
       if (!caughtError.monitoringStage) caughtError.monitoringStage = "worker";
       if (!caughtError.monitoringCode) caughtError.monitoringCode = status >= 500 ? "UNHANDLED_WORKER_ERROR" : "REQUEST_ERROR";
-      if (typeof caughtError.retryable !== "boolean") caughtError.retryable = status === 429 || status >= 500;
+      if (typeof caughtError.retryable !== "boolean") caughtError.retryable = isRetryableStatus(status);
       response = json({ ok: false, error: error.message || "Unexpected error." }, status);
     }
     const logging = recordMonitoringEvent(env, request, response, startedAt, caughtError);

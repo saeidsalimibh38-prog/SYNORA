@@ -1,0 +1,23 @@
+name: SYNORA Coordinator Tests
+
+on:
+  push:
+    branches:
+      - feat/phase-2-coordinator-planner
+
+jobs:
+  coordinator-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Run all unit tests
+        run: npm test
+      - name: Check JavaScript syntax
+        run: npm run check
