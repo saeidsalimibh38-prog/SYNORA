@@ -284,7 +284,7 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
@@ -307,6 +307,34 @@ export class HubState {
           job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "dispatching", at: now }].slice(-30);
           await txn.put("job:" + jobId, job);
           return { found: true, acquired: true, job };
+        });
+        return json({ ok: result.found, ...result }, result.found ? 200 : 404);
+      }
+      if (request.method === "POST" && action === "recovery") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const result = await this.ctx.storage.transaction(async txn => {
+          const job = await txn.get("job:" + jobId);
+          if (!job) return { found: false };
+          const now = Date.now();
+          if (input.action === "claim") {
+            if (!["dispatching", "running"].includes(job.state) || job.recoveryStatus === "review" || now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000) return { found: true, acquired: false, job };
+            if (job.recoveryLeaseUntil && Number(job.recoveryLeaseUntil) > now) return { found: true, acquired: false, job };
+            job.recoveryLeaseUntil = now + 4 * 60 * 1000;
+            job.recoveryAttempts = Number(job.recoveryAttempts || 0) + 1;
+            job.lastRecoveryAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "recovery_claimed", at: now }].slice(-30);
+          } else if (input.action === "running" || input.action === "review") {
+            job.recoveryLeaseUntil = null;
+            job.recoveryStatus = input.action;
+            job.recoveryDetail = String(input.detail || "").slice(0, 300);
+            if (input.action === "running") { job.lastProgressAt = now; job.updatedAt = now; }
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "recovery_" + input.action, at: now }].slice(-30);
+          } else if (input.action === "release") {
+            job.recoveryLeaseUntil = null;
+          } else return { found: true, acquired: false, invalid: true, job };
+          await txn.put("job:" + jobId, job);
+          return { found: true, acquired: input.action === "claim", job };
         });
         return json({ ok: result.found, ...result }, result.found ? 200 : 404);
       }
