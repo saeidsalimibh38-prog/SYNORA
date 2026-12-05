@@ -25,7 +25,8 @@ export class HubState {
         const job = {
           id: crypto.randomUUID(), updateId, chatId, ownerId, text,
           state: "received", dispatchState: "pending", provider: "manus",
-          taskId: null, taskUrl: null, errorCode: null,
+          taskId: null, taskUrl: null, errorCode: null, resultMessage: null,
+          attachments: [], completionEventId: null,
           createdAt: now, updatedAt: now
         };
         await txn.put("job:" + job.id, job);
@@ -35,7 +36,43 @@ export class HubState {
       return json({ ok: true, ...result }, result.job ? 200 : 500);
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|dispatch|failure))?$/i);
+    const taskMatch = url.pathname.match(/^\/tasks\/([^/]+)$/);
+    if (request.method === "GET" && taskMatch) {
+      const jobId = await this.ctx.storage.get("task:" + decodeURIComponent(taskMatch[1]));
+      if (!jobId) return json({ ok: false, error: "not_found" }, 404);
+      const job = await this.ctx.storage.get("job:" + jobId);
+      return job ? json({ ok: true, job }) : json({ ok: false, error: "not_found" }, 404);
+    }
+
+    const eventMatch = url.pathname.match(/^\/events\/([^/]+)\/(claim|done|release)$/);
+    if (eventMatch) {
+      const eventId = decodeURIComponent(eventMatch[1]);
+      const action = eventMatch[2];
+      if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
+      if (action === "claim") {
+        const result = await this.ctx.storage.transaction(async txn => {
+          const key = "event:" + eventId;
+          const previous = await txn.get(key);
+          const now = Date.now();
+          if (previous?.state === "done") return { acquired: false, done: true };
+          if (previous?.state === "processing" && now - previous.claimedAt < 60000) {
+            return { acquired: false, done: false };
+          }
+          await txn.put(key, { state: "processing", claimedAt: now });
+          return { acquired: true, done: false };
+        });
+        return json({ ok: true, ...result });
+      }
+      const current = await this.ctx.storage.get("event:" + eventId);
+      if (action === "done") {
+        await this.ctx.storage.put("event:" + eventId, { state: "done", completedAt: Date.now() });
+      } else if (current?.state === "processing") {
+        await this.ctx.storage.delete("event:" + eventId);
+      }
+      return json({ ok: true });
+    }
+
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|dispatch|failure|completion|waiting))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
@@ -56,25 +93,40 @@ export class HubState {
         });
         return json({ ok: result.found, ...result }, result.found ? 200 : 404);
       }
-      if (request.method === "POST" && ["dispatch", "failure"].includes(action)) {
+      if (request.method === "POST" && ["dispatch", "failure", "completion", "waiting"].includes(action)) {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
-        const job = await this.ctx.storage.get("job:" + jobId);
-        if (!job) return json({ ok: false, error: "not_found" }, 404);
-        if (action === "dispatch") {
-          if (!input.taskId) return json({ ok: false, error: "missing_task_id" }, 400);
-          job.taskId = String(input.taskId);
-          job.taskUrl = input.taskUrl ? String(input.taskUrl) : null;
-          job.dispatchState = "submitted";
-          job.state = "running";
-        } else {
-          job.dispatchState = "failed";
-          job.state = "error";
-          job.errorCode = String(input.errorCode || "MANUS_SUBMISSION_FAILED");
-        }
-        job.updatedAt = Date.now();
-        await this.ctx.storage.put("job:" + jobId, job);
-        return json({ ok: true, job });
+        const result = await this.ctx.storage.transaction(async txn => {
+          const job = await txn.get("job:" + jobId);
+          if (!job) return null;
+          if (action === "dispatch") {
+            if (!input.taskId) return false;
+            job.taskId = String(input.taskId);
+            job.taskUrl = input.taskUrl ? String(input.taskUrl) : null;
+            job.dispatchState = "submitted";
+            job.state = "running";
+            await txn.put("task:" + job.taskId, job.id);
+          } else if (action === "failure") {
+            job.dispatchState = "failed";
+            job.state = "error";
+            job.errorCode = String(input.errorCode || "MANUS_SUBMISSION_FAILED");
+          } else if (action === "completion") {
+            job.state = "completed";
+            job.resultMessage = String(input.message || "");
+            job.attachments = Array.isArray(input.attachments) ? input.attachments : [];
+            job.completionEventId = String(input.eventId || "");
+          } else {
+            job.state = "waiting";
+            job.resultMessage = String(input.message || "");
+            job.questionOptions = Array.isArray(input.options) ? input.options : [];
+          }
+          job.updatedAt = Date.now();
+          await txn.put("job:" + jobId, job);
+          return job;
+        });
+        if (result === null) return json({ ok: false, error: "not_found" }, 404);
+        if (result === false) return json({ ok: false, error: "missing_task_id" }, 400);
+        return json({ ok: true, job: result });
       }
     }
     return json({ ok: false, error: "not_found" }, 404);
