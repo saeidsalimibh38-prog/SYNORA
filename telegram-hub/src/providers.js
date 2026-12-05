@@ -106,7 +106,8 @@ export async function generateText(env, providerId, prompt) {
   if (providerId === "openrouter") {
     const key = env?.OPENROUTER_API_KEY;
     if (typeof key !== "string" || !key.trim()) throw providerError("OPENROUTER_NOT_CONFIGURED");
-    const model = String(env.OPENROUTER_MODEL || "openrouter/auto").trim();
+    const model = String(env.OPENROUTER_MODEL || "").trim();
+    if (!model) throw providerError("OPENROUTER_MODEL_NOT_CONFIGURED");
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
