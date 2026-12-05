@@ -1,6 +1,7 @@
 import { HubState } from "./state.js";
 import { createManusTask, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
+import { classifyRequest } from "./router.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -136,7 +137,7 @@ async function reportStatus(message, env) {
 
 async function getSelectedProvider(env) {
   const setting = await stateRequest(env, "/settings/provider");
-  return setting.provider || "manus";
+  return setting.provider || "auto";
 }
 
 async function submitToTextProvider(job, provider, env) {
@@ -157,7 +158,9 @@ async function submitToTextProvider(job, provider, env) {
 }
 
 async function acceptRequest(message, update, env) {
-  const text = cleanRequestText(message.text);
+  const cleaned = cleanRequestText(message.text);
+  const routing = classifyRequest(cleaned);
+  const text = routing.text;
   if (!text) {
     await telegramSend(env, message.chat.id, "درخواستت را به‌صورت متن بفرست.");
     return { accepted: false, reason: "empty_request" };
@@ -177,23 +180,60 @@ async function acceptRequest(message, update, env) {
     await telegramSend(env, message.chat.id, "این درخواست در حال پردازش است. شناسه: " + saved.job.id);
     return { accepted: true, duplicate: true, jobId: saved.job.id };
   }
+
   const selectedProvider = await getSelectedProvider(env);
+  const providers = listProviders(env);
+  const configured = id => providers.some(item => item.id === id && item.available);
+  let route = routing.route;
+  let provider = null;
+  let routeReason = routing.reason;
+
   if (selectedProvider === "manus") {
+    route = "github";
+    routeReason = "manual_bridge";
+  } else if (selectedProvider === "gemini" || selectedProvider === "openrouter") {
+    route = "model";
+    provider = selectedProvider;
+    routeReason = "manual_provider";
+  } else if (route === "model") {
+    provider = configured("gemini") ? "gemini" : configured("openrouter") ? "openrouter" : null;
+    if (!provider) {
+      route = "github";
+      routeReason = "no_text_model_available";
+    }
+  }
+
+  if (route === "github") {
     const job = await submitToGitHubInbox(saved.job, message, env);
+    const reasonLabel = routeReason === "explicit_bridge"
+      ? "درخواست با نشانگر اختصاصی پل ارسال شد"
+      : routeReason === "project_work" || routeReason === "build_action"
+        ? "نوع درخواست به کار اجرایی/ساخت پروژه تشخیص داده شد"
+        : routeReason === "manual_bridge"
+          ? "حالت پل GitHub به‌صورت دستی انتخاب شده"
+          : "مدل متنی در دسترس نبود؛ مسیر پل انتخاب شد";
     await telegramSend(env, message.chat.id,
-      "درخواست برای بررسی ChatGPT در GitHub ثبت شد.\nشناسه SYNORA: " + job.id +
+      "🔗 مسیر انتخاب‌شده: پل GitHub\n" + reasonLabel +
+      "\nگردش کار: بررسی ChatGPT ← تأیید ← واگذاری به Manus" +
+      "\nشناسه SYNORA: " + job.id +
       "\nIssue: #" + job.githubIssueNumber + "\n" + job.githubIssueUrl +
-      "\nپس از بررسی و تأیید، درخواست اجرایی جداگانه به Manus سپرده می‌شود." +
       "\nبرای پیگیری: /status " + job.id
     );
-    return { accepted: true, jobId: job.id, provider: "manus", githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl };
+    return {
+      accepted: true, jobId: job.id, provider: "github-bridge",
+      githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason
+    };
   }
-  const job = await submitToTextProvider(saved.job, selectedProvider, env);
+
+  const job = await submitToTextProvider(saved.job, provider, env);
+  const providerLabel = provider === "gemini" ? "Google Gemini" : "OpenRouter (رایگان)";
   await telegramSend(env, message.chat.id,
-    "پاسخ از " + (selectedProvider === "gemini" ? "Google Gemini" : "OpenRouter") + " دریافت شد.\\nشناسه SYNORA: " + job.id +
-    "\\nمدل: " + (job.model || "پیش‌فرض") + "\\n\\n" + String(job.resultMessage || "").slice(0, 3000)
+    "🧠 مسیر انتخاب‌شده: " + providerLabel +
+    "\nشناسه SYNORA: " + job.id +
+    "\nمدل: " + (job.model || "پیش‌فرض") +
+    "\n\n" + String(job.resultMessage || "").slice(0, 3000)
   );
-  return { accepted: true, jobId: job.id, provider: selectedProvider, completed: true };
+  return { accepted: true, jobId: job.id, provider, completed: true, routeReason };
 }
 
 function pemToBytes(pem) {
@@ -422,8 +462,8 @@ export default {
         await telegramSend(env, message.chat.id, "عامل فعلی: " + current + "\\nبرای تغییر: /use manus یا /use gemini یا /use openrouter");
         return json({ ok: true, provider: current });
       }
-      if (!["manus", "gemini", "openrouter"].includes(selected)) {
-        await telegramSend(env, message.chat.id, "این عامل هنوز قابل انتخاب نیست. گزینه‌ها: manus، gemini، openrouter");
+      if (!["auto", "manus", "gemini", "openrouter"].includes(selected)) {
+        await telegramSend(env, message.chat.id, "گزینه‌ها: auto، manus، gemini، openrouter");
         return json({ ok: false, error: "provider_not_supported" });
       }
       const info = listProviders(env).find(item => item.id === selected);
@@ -432,7 +472,7 @@ export default {
         return json({ ok: false, error: "provider_not_configured" });
       }
       await stateRequest(env, "/settings/provider", "POST", { provider: selected });
-      await telegramSend(env, message.chat.id, "عامل پیش‌فرض SYNORA تغییر کرد: " + selected);
+      await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
       return json({ ok: true, provider: selected });
     }
     if (/^\/(?:start|help)(?:@\w+)?$/i.test(raw)) {
