@@ -32,9 +32,16 @@ body:
         - بالا
     validations:
       required: true
+  - type: checkboxes
+    id: synora_run_confirmation
+    attributes:
+      label: تأیید ارسال
+      description: با انتخاب این گزینه، درخواست برای اجرا به Manus فرستاده می‌شود.
+      options:
+        - label: من تأیید می‌کنم این درخواست برای اجرای SYNORA به Manus ارسال شود.
+          required: true
   - type: markdown
     attributes:
       value: |
         ---
-        با ثبت این فرم، درخواست برای Manus ارسال می‌شود. از ارسال اطلاعات محرمانه یا کلیدهای دسترسی خودداری کن.
-        <!-- SYNORA_MANUS_REQUEST -->
+        از ارسال اطلاعات محرمانه یا کلیدهای دسترسی خودداری کن.
