@@ -1194,8 +1194,9 @@ async function handleTelegramCallback(query, env) {
     return;
   }
   if (data === "menu:projects") {
-    await telegramEdit(env, chatId, message.message_id, "📁 پروژه‌های من\n\nبرای ساخت یک فضای کاری جدا، پروژه جدید را بزن. برای برگشتن به کار قبلی، فهرست پروژه‌ها را باز کن.", sectionKeyboard([
-      [{ text: "📂 فهرست و ادامه پروژه‌ها", callback_data: "project:list" }],
+    await telegramEdit(env, chatId, message.message_id, "📁 پروژه‌های من\n\nپروژه‌های عادی و متصل به GitHub را از همین بخش مدیریت کن.", sectionKeyboard([
+      [{ text: "📂 فهرست پروژه‌های SYNORA", callback_data: "project:list" }],
+      [{ text: "🐙 پروژه‌های GitHub", callback_data: "github-projects:list" }],
       [{ text: "🆕 ساخت پروژه جدید", callback_data: "project:new" }],
       [{ text: "📌 نمایش پروژه فعال", callback_data: "project:active" }]
     ]));
@@ -1211,7 +1212,6 @@ async function handleTelegramCallback(query, env) {
   if (data === "menu:tools") {
     await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل‌ها، پروژه‌های متصل به GitHub و راهنمای SYNORA.", sectionKeyboard([
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
-      [{ text: "🐙 پروژه‌های GitHub", callback_data: "github-projects:list" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
     ]));
@@ -1225,12 +1225,16 @@ async function handleTelegramCallback(query, env) {
       ]));
       return;
     }
-    const rows = items.slice(0, 12).map(({ project, issue, available }) => [{
-      text: (available ? (issue.state === "open" ? "🟢 " : "⚪ ") : "⚠️ ") + String(issue?.title || project.name).slice(0, 48),
-      callback_data: "github-projects:detail:" + project.id
-    }]);
+    const rows = items.slice(0, 12).flatMap(({ project, issue, available }) => [
+      [{
+        text: (available ? (issue.state === "open" ? "🟢 " : "⚪ ") : "⚠️ ") + String(issue?.title || project.name).slice(0, 48),
+        callback_data: "github-projects:detail:" + project.id
+      }],
+      [{ text: "▶️ ادامه پروژه", callback_data: "github-projects:continue:" + project.id },
+       { text: "🗑 حذف از فهرست", callback_data: "project:delete:" + project.id }]
+    ]);
     rows.push([{ text: "🔄 به‌روزرسانی فهرست", callback_data: "github-projects:refresh" }]);
-    rows.push([{ text: "↩️ بازگشت به ابزارها", callback_data: "menu:tools" }]);
+    rows.push([{ text: "↩️ بازگشت به پروژه‌های من", callback_data: "menu:projects" }]);
     const openCount = items.filter(item => item.available && item.issue.state === "open").length;
     await telegramEdit(env, chatId, message.message_id, "🐙 پروژه‌های متصل به GitHub\n\nتعداد: " + items.length + " · باز: " + openCount + "\nپروژه را برای مشاهده جزئیات و مدیریت انتخاب کن.", { inline_keyboard: rows });
     return;
