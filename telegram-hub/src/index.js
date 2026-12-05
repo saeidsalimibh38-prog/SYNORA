@@ -73,6 +73,30 @@ function providerKeyboard(env) {
   return { inline_keyboard: [...buttons.map(button => [button]), [{ text: "بازگشت", callback_data: "menu:home" }]] };
 }
 
+async function telegramSetCommands(env) {
+  const commands = [
+    { command: "start", description: "نمایش منوی اصلی SYNORA" },
+    { command: "help", description: "راهنمای استفاده از SYNORA" },
+    { command: "models", description: "مشاهده عامل‌های هوش مصنوعی" },
+    { command: "auto", description: "فعال‌کردن انتخاب خودکار عامل" },
+    { command: "manus", description: "انتخاب Manus" },
+    { command: "gemini", description: "انتخاب Gemini در صورت آماده‌بودن" },
+    { command: "openrouter", description: "انتخاب OpenRouter در صورت آماده‌بودن" },
+    { command: "archive_latest", description: "دریافت آخرین خروجی Manus در Preview" },
+    { command: "archive_task", description: "آرشیو یک Task با شناسه آن" },
+    { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
+    { command: "status", description: "پیگیری درخواست با شناسه آن" }
+  ];
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setMyCommands", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ commands, scope: { type: "all_private_chats" } }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.ok !== true) throw new Error("telegram_commands_registration_failed");
+  return true;
+}
+
 async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
     method: "POST",
@@ -1576,6 +1600,17 @@ export default {
       await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "مغز اصلی: Manus — انتخاب دستی مدل متنی: /use gemini یا /use openrouter — بازگشت به Manus: /use auto");
       return json({ ok: true, models: true });
     }
+    if (/^\/(?:auto|manus|gemini|openrouter)(?:@\w+)?$/i.test(raw)) {
+      const selected = raw.match(/^\/(auto|manus|gemini|openrouter)/i)[1].toLowerCase();
+      const info = listProviders(env).find(item => item.id === selected);
+      if (selected !== "auto" && !info?.available) {
+        await telegramSend(env, message.chat.id, "این عامل هنوز آماده نیست؛ انتخاب فعلی تغییر نکرد.");
+        return json({ ok: false, error: "provider_not_configured" });
+      }
+      await stateRequest(env, "/settings/provider", "POST", { provider: selected, mode: selected === "auto" ? "auto" : "manual" });
+      await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
+      return json({ ok: true, provider: selected });
+    }
     if (raw === "/use" || raw.startsWith("/use ")) {
       const selected = raw.slice(4).trim().toLowerCase();
       if (!selected) {
@@ -1597,6 +1632,7 @@ export default {
       return json({ ok: true, provider: selected });
     }
     if (/^\/?start(?:@\w+)?$/i.test(raw)) {
+      await telegramSetCommands(env).catch(() => {});
       await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
       return json({ ok: true, help: true });
     }
