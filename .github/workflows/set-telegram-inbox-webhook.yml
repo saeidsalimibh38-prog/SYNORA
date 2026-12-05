@@ -1,0 +1,36 @@
+name: Set SYNORA Telegram webhook to Inbox Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type SET_INBOX_PREVIEW_WEBHOOK to move the Telegram bot webhook to the new Preview Inbox Worker
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  set-webhook:
+    if: inputs.confirm == 'SET_INBOX_PREVIEW_WEBHOOK'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set and verify Telegram webhook
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          WEBHOOK_URL: https://synora-telegram-inbox-preview.saeidsalimissb76.workers.dev/telegram/webhook
+        run: |
+          set -euo pipefail
+          test -n "$TELEGRAM_BOT_TOKEN"
+          test -n "$TELEGRAM_WEBHOOK_SECRET"
+          response="$(curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${WEBHOOK_URL}" \
+            --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+            --data-urlencode 'allowed_updates=["message"]' \
+            --data-urlencode 'drop_pending_updates=false')"
+          printf '%s' "$response" | jq -e '.ok == true and .result == true' >/dev/null
+          info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          printf '%s' "$info" | jq -e --arg url "$WEBHOOK_URL" '.ok == true and .result.url == $url' >/dev/null
+          echo "Telegram webhook is now the isolated Inbox Preview Worker."

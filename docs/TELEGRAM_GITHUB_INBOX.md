@@ -1,38 +1,33 @@
-# Telegram → GitHub → ChatGPT → Manus
+# SYNORA Telegram Inbox → ChatGPT → Manus
 
-## Current implementation
+This is a Preview-only, inbox-first integration. It does not call Manus from Telegram.
 
-- The Telegram bot shows an inline **ثبت درخواست جدید** button.
-- The sender replies to the bot's prompt with the request text.
-- The server creates a GitHub issue titled `[SYNORA-INBOX] ...`.
-- The issue body contains a private routing marker with the originating Telegram chat ID.
-- Inbox issues deliberately do not contain `<!-- SYNORA_MANUS_REQUEST -->`; the existing automatic Manus workflow must not execute them.
-- After ChatGPT reviews an inbox issue, it can submit an approved task through the existing `[SYNORA]` + `SYNORA_MANUS_REQUEST` GitHub bridge.
-- ChatGPT can then send the reviewed result to the originating group through `POST /api/telegram/reply`.
+## Flow
+1. Telegram posts to the dedicated `synora-telegram-inbox-preview` Worker.
+2. The Worker accepts only the paired group, then creates a `[SYNORA-INBOX]` GitHub issue containing `<!-- SYNORA_TELEGRAM_CHAT_ID:<chat_id> -->`.
+3. ChatGPT reviews the inbox issue. If the request is suitable, ChatGPT creates a separate issue titled with `[SYNORA]` and includes BOTH exact markers in its body:
+   - `<!-- SYNORA_MANUS_REQUEST -->`
+   - `<!-- SYNORA_TELEGRAM_CHAT_ID:<chat_id> -->` copied from the inbox issue.
+4. The existing SYNORA Manus Preview bridge processes the execution issue.
+5. The bridge posts Manus output as an issue comment. The Telegram delivery workflow forwards that comment to the originating group.
 
-## Important automation boundary
+ChatGPT is not automatically awakened or polled by this Worker. Reviewing the inbox and creating the approved execution issue is an explicit ChatGPT step.
 
-A GitHub issue does not wake a ChatGPT conversation or run a persistent ChatGPT agent by itself. ChatGPT must be invoked to inspect the inbox issue and perform the review/approval step. This is intentional: it keeps ChatGPT in the decision loop and prevents Telegram messages from spending Manus quota automatically.
-
-## Required runtime configuration
-
-Set these values in the Node service's deployment environment; never commit real values:
-
-- `SYNORA_API_TOKEN`
-- `GITHUB_TOKEN` with permission to create and read repository issues and create issue comments
-- `GITHUB_REPOSITORY=saeidsalimibh38-prog/SYNORA`
+## Required GitHub Actions secrets
+- `CLOUDFLARE_ACCOUNT_ID`
+- `SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN` (Workers deploy + secrets permissions)
+- `SYNORA_PREVIEW_KV_NAMESPACE_ID` (existing Preview KV namespace ID)
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
-- `TELEGRAM_ALLOWED_CHAT_IDS` (comma-separated numeric Telegram chat IDs)
-- `TELEGRAM_ALLOWED_USER_IDS` (comma-separated numeric Telegram user IDs)
+- `TELEGRAM_PAIRING_CODE` (strong random one-time pairing code)
+- `GITHUB_ACTIONS_TOKEN` (repo Issues read/write)
 
-Set Telegram's webhook URL to `https://<deployed-node-service>/telegram/webhook` and configure the same webhook secret in `TELEGRAM_WEBHOOK_SECRET`.
+The Worker reuses the existing Preview KV namespace for group pairing, pending button prompts, and update deduplication. No Production Worker, Production binding, or Production secret is changed.
 
-## Current limitations / rollout checklist
+## Activation
+1. Run **Deploy SYNORA Telegram Inbox Preview** manually.
+2. Verify `https://synora-telegram-inbox-preview.saeidsalimissb76.workers.dev/health` returns `ok: true`.
+3. Only when ready, manually run **Set SYNORA Telegram webhook to Inbox Preview** and enter `SET_INBOX_PREVIEW_WEBHOOK`. This explicitly changes the bot webhook from its previous target.
+4. In the group, send `/pair YOUR_PAIRING_CODE`, then use the **درخواست جدید** button or `/ask your request`.
 
-- Text-only requests are supported; attachments are not implemented in this first pass.
-- The Node service must be deployed to an HTTPS host that can receive Telegram webhooks. The existing Cloudflare Preview Worker URL is a different runtime and does not automatically serve these Node routes.
-- Required environment values and Telegram allowlists have not been configured here.
-- The Telegram webhook has not been changed.
-- No production deployment or live Telegram/Manus request has been performed.
-- Before enabling the bot, add an owner-only way to discover and configure the Telegram chat/user IDs, then test with a harmless inbox-only message.
+Do not enable the webhook before the dedicated Worker is deployed and health-checked.

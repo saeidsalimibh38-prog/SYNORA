@@ -1,0 +1,25 @@
+name: SYNORA Telegram Inbox Worker Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/telegram-inbox-worker.js'
+      - '.github/workflows/telegram-inbox-worker-check.yml'
+  pull_request:
+    paths:
+      - 'src/telegram-inbox-worker.js'
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker syntax
+        run: node --check src/telegram-inbox-worker.js

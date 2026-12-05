@@ -1,0 +1,46 @@
+name: Return SYNORA Manus result to Telegram
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: read
+
+jobs:
+  deliver:
+    if: github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Telegram result delivery secrets
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -z "${TG_TOKEN:-}" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN is missing."
+            exit 1
+          fi
+      - name: Send result comment to originating Telegram group
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          chat_id="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\(-*[0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+          if [ -z "$chat_id" ]; then
+            echo "No Telegram destination marker; skipping."
+            exit 0
+          fi
+          text="$(printf '%s' "$COMMENT_BODY" | head -c 3500)"
+          if [ -z "$text" ]; then
+            echo "Empty issue comment; skipping."
+            exit 0
+          fi
+          payload="$(jq -n --arg chat_id "$chat_id" --arg text "$text" '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
+          response="$(curl --fail --silent --show-error --max-time 20 \
+            -H 'Content-Type: application/json' \
+            -d "$payload" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage")"
+          printf '%s' "$response" | jq -e '.ok == true' >/dev/null
+          echo "Result comment delivered to Telegram chat."

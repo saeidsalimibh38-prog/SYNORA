@@ -1,0 +1,75 @@
+name: Deploy SYNORA Telegram Inbox Preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-telegram-inbox-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate Preview-only secrets
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          TG_PAIRING: ${{ secrets.TELEGRAM_PAIRING_CODE }}
+          GH_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in CF_ACCOUNT_ID CF_API_TOKEN KV_ID TG_TOKEN TG_SECRET TG_PAIRING GH_TOKEN; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing secrets: ${missing[*]}"
+            exit 1
+          fi
+      - name: Create isolated Wrangler config
+        env:
+          KV_ID: ${{ secrets.SYNORA_PREVIEW_KV_NAMESPACE_ID }}
+        run: |
+          cat > wrangler.telegram-inbox-preview.toml <<EOF
+          name = "synora-telegram-inbox-preview"
+          main = "src/telegram-inbox-worker.js"
+          compatibility_date = "2026-11-27"
+          workers_dev = true
+
+          [[kv_namespaces]]
+          binding = "SYNORA_HISTORY"
+          id = "$KV_ID"
+          EOF
+      - name: Deploy dedicated Telegram Inbox Preview Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_PREVIEW_CLOUDFLARE_API_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          TELEGRAM_PAIRING_CODE: ${{ secrets.TELEGRAM_PAIRING_CODE }}
+          GITHUB_ACTIONS_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const keys = ['TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET','TELEGRAM_PAIRING_CODE','GITHUB_ACTIONS_TOKEN'];
+          writeFileSync('telegram-inbox-secrets.json', JSON.stringify(Object.fromEntries(keys.map(k => [k, process.env[k]]))), { mode: 0o600 });
+          NODE
+          npx --yes wrangler@4 deploy --config wrangler.telegram-inbox-preview.toml
+          npx --yes wrangler@4 secret bulk telegram-inbox-secrets.json --config wrangler.telegram-inbox-preview.toml
+          rm -f telegram-inbox-secrets.json
+          echo "Deployed only synora-telegram-inbox-preview. Existing Preview and Production Workers were not targeted."
