@@ -77,7 +77,7 @@ test("relays ordinary Manus comments only when the actor is allowlisted", () => 
 test("formats ordinary comments for Telegram without internal markers", () => {
   const output = execFileSync(process.execPath, ["scripts/format-manus-comment.mjs"], {
     encoding: "utf8",
-    env: { ...process.env, COMMENT_BODY: "A normal Manus update.\\n<!-- internal marker -->", ISSUE_NUMBER: "105" }
+    env: { ...process.env, COMMENT_BODY: "A normal Manus update.\n<!-- internal marker -->", ISSUE_NUMBER: "105" }
   });
   assert.equal(output, "A normal Manus update.");
 });
