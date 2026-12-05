@@ -11,12 +11,13 @@ function apiKey(env) {
 }
 
 async function manusRequest(env, path, options = {}) {
+  const key = apiKey(env);
   let response;
   try {
     response = await fetch(BASE_URL + path, {
       ...options,
       headers: {
-        "x-manus-api-key": apiKey(env),
+        "x-manus-api-key": key,
         ...(options.body ? { "content-type": "application/json" } : {}),
         ...options.headers
       },
