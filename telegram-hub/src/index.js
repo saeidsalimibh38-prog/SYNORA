@@ -173,7 +173,14 @@ async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok !== true) throw new Error("telegram_edit_failed");
+  // Telegram returns 400 when editMessageText receives text and markup identical
+  // to the current message. Treat this idempotent no-op as a successful refresh.
+  if (!response.ok || result.ok !== true) {
+    if (String(result.description || "").toLowerCase().includes("message is not modified")) {
+      return null;
+    }
+    throw new Error("telegram_edit_failed");
+  }
   return result.result;
 }
 
