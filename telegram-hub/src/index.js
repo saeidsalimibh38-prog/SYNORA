@@ -1565,6 +1565,14 @@ export default {
     }
     const message = update?.message;
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
+
+    // Telegram may redeliver the same update when a webhook response is delayed.
+    // Claim and close the update before side effects so each Telegram update is handled once.
+    const telegramUpdateEventId = "telegram-update-" + String(update.update_id);
+    const telegramUpdateClaim = await stateRequest(env, "/events/" + encodeURIComponent(telegramUpdateEventId) + "/claim", "POST", {});
+    if (!telegramUpdateClaim.acquired) return json({ ok: true, duplicate: true });
+    await stateRequest(env, "/events/" + encodeURIComponent(telegramUpdateEventId) + "/done", "POST", {});
+
     const raw = String(message.text || message.caption || "").trim();
 
     // Normalize invisible separators that can be introduced by Telegram clients,
@@ -1575,10 +1583,13 @@ export default {
       .trim();
     const commandTokens = normalizedCommandText.split(/\s+/);
     const archiveCommand = (commandTokens[0] || "").match(/^\/archive_status(?:@[^\s]+)?$/i);
+    // If the user sends the Task ID as a separate follow-up message, treat it as
+    // an archive lookup instead of routing the opaque ID to Gemini/another model.
+    const standaloneTaskId = /^[a-zA-Z0-9_-]{20,100}$/.test(normalizedCommandText);
 
-    if (archiveCommand) {
-      const taskId = commandTokens[1] || "";
-      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(taskId) || commandTokens.length !== 2) {
+    if (archiveCommand || standaloneTaskId) {
+      const taskId = standaloneTaskId ? normalizedCommandText : (commandTokens[1] || "");
+      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(taskId) || (!standaloneTaskId && commandTokens.length !== 2)) {
         await telegramSend(env, message.chat.id, "شناسه Task معتبر نیست. فرمان را در یک پیام و دقیقاً به این شکل بفرست:\n/archive_status TASK_ID");
         // Telegram retries webhook deliveries when it receives a non-2xx response.
         return json({ ok: true, error: "MANUS_TASK_ID_REQUIRED" });
