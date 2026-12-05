@@ -76,7 +76,9 @@ export class HubState {
       const jobs = [];
       for (const [, job] of stored) {
         if (!job || job.chatId !== chatId || job.ownerId !== ownerId) continue;
-        if (["dispatching", "running"].includes(job.state) && now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) >= 5 * 60 * 1000) {
+        if (["dispatching", "running"].includes(job.state)
+          && !["waiting", "review", "completed"].includes(job.recoveryStatus)
+          && now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) >= 5 * 60 * 1000) {
           jobs.push({ id: job.id, state: job.state, provider: job.provider, taskId: job.taskId, createdAt: job.createdAt, updatedAt: job.updatedAt, lastProgressAt: job.lastProgressAt || job.updatedAt });
         }
       }
