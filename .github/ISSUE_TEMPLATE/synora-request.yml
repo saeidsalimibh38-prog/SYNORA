@@ -6,6 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
+        <!-- SYNORA_MANUS_REQUEST -->
         درخواست را روشن و یک‌جا بنویس. پس از ثبت و تأیید، درخواست از Worker آزمایشی یکپارچه به Manus ارسال می‌شود و پاسخ در همین Issue قرار می‌گیرد.
   - type: textarea
     id: task
