@@ -10,7 +10,7 @@ on:
       issue_number:
         description: "SYNORA execution issue to report and deliver to Telegram"
         required: true
-        default: "112"
+        default: "113"
         type: string
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      ISSUE_NUMBER: ${{ inputs.issue_number || '112' }}
+      ISSUE_NUMBER: ${{ inputs.issue_number || '113' }}
     steps:
       - name: Check out isolated branch
         uses: actions/checkout@v4
