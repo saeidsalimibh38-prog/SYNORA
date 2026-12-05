@@ -25,7 +25,8 @@ test("Gemini adapter uses server-side key and normalizes generated text", async 
   try {
     const result = await generateText({ GEMINI_API_KEY: "test-key" }, "gemini", "Hello");
     assert.equal(result.text, "Gemini response");
-    assert.match(captured.url, /models%2F|models\/gemini-2\.5-flash/);
+    assert.match(captured.url, /models%2F|models\/gemini-3\.5-flash-lite/);
+    assert.equal(result.model, "gemini-3.5-flash-lite");
     assert.equal(captured.options.headers["x-goog-api-key"], "test-key");
   } finally {
     globalThis.fetch = originalFetch;
