@@ -26,6 +26,10 @@ A clean, private-first Telegram AI hub. This folder is the new implementation bo
 
 Still out of scope: Telegram file intake, interactive replies to Manus questions, binary upload of Manus attachments into Telegram, automatic invocation of ChatGPT from a Telegram message, and production activation.
 
+## Central orchestrator (first stage)
+
+Every accepted Telegram request is passed through `src/orchestrator.js` before dispatch. The planner classifies the intent (conversation, knowledge, research, project build, or media creation), checks the currently available adapter capabilities, and stores a versioned execution plan with the durable job. It selects a configured text model for ordinary knowledge requests when possible, Manus for project/code/media work, and the GitHub review inbox only for an explicit bridge request or when no compatible adapter is available. The planner is deterministic and does not make provider calls; later stages can extend its plan with multi-agent delegation, validation, retries, and artifact checks.
+
 ## Natural-language routing and the GitHub bridge marker
 
 The default provider mode is `auto`; users do not need slash commands for ordinary requests.
