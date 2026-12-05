@@ -253,7 +253,7 @@ test("Manus ZIP archive request writes a marker only to the isolated Preview arc
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
-    if (options.method === "GET") return new Response("{}", { status: 404 });
+    if (!options.method || options.method === "GET") return new Response("{}", { status: 404 });
     assert.equal(options.method, "PUT");
     const body = JSON.parse(options.body);
     assert.equal(body.branch, "rebuild/telegram-hub-v1");
