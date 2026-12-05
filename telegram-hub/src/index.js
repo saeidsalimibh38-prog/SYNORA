@@ -229,7 +229,7 @@ async function submitToManus(job, env, project, attachmentDocument = null) {
       return saved.job;
     }
     const created = await createManusTask(env, {
-      text: job.text,
+      text: taskText,
       title: job.text.replace(/\s+/g, " ").slice(0, 100) || "SYNORA task",
       fileId: uploaded?.fileId || null
     });
