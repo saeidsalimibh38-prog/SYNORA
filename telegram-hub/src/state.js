@@ -36,6 +36,113 @@ export class HubState {
       return json({ ok: true, ...result }, result.job ? 200 : 500);
     }
 
+    if (url.pathname === "/projects/new" && request.method === "POST") {
+      let input;
+      try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      const chatId = String(input.chatId || "");
+      const ownerId = String(input.ownerId || "");
+      if (!chatId || !ownerId) return json({ ok: false, error: "invalid_project_owner" }, 400);
+      const now = Date.now();
+      const project = {
+        id: crypto.randomUUID(), chatId, ownerId,
+        name: String(input.name || "پروژه جدید").trim().slice(0, 100) || "پروژه جدید",
+        taskId: null, taskUrl: null, state: "new", lastJobId: null,
+        createdAt: now, updatedAt: now
+      };
+      await this.ctx.storage.transaction(async txn => {
+        const listKey = "projects:" + chatId + ":" + ownerId;
+        const ids = await txn.get(listKey) || [];
+        ids.unshift(project.id);
+        await txn.put(listKey, ids.slice(0, 50));
+        await txn.put("project:" + project.id, project);
+        await txn.put("activeProject:" + chatId + ":" + ownerId, project.id);
+      });
+      return json({ ok: true, project });
+    }
+
+    if (url.pathname === "/projects/active" && request.method === "GET") {
+      const chatId = String(url.searchParams.get("chatId") || "");
+      const ownerId = String(url.searchParams.get("ownerId") || "");
+      const id = await this.ctx.storage.get("activeProject:" + chatId + ":" + ownerId);
+      const project = id ? await this.ctx.storage.get("project:" + id) : null;
+      return json({ ok: true, project: project && project.chatId === chatId && project.ownerId === ownerId ? project : null });
+    }
+
+    if (url.pathname === "/projects" && request.method === "GET") {
+      const chatId = String(url.searchParams.get("chatId") || "");
+      const ownerId = String(url.searchParams.get("ownerId") || "");
+      const ids = await this.ctx.storage.get("projects:" + chatId + ":" + ownerId) || [];
+      const projects = [];
+      for (const id of ids) {
+        const project = await this.ctx.storage.get("project:" + id);
+        if (project && project.chatId === chatId && project.ownerId === ownerId) projects.push(project);
+      }
+      return json({ ok: true, projects });
+    }
+
+    const projectMatch = url.pathname.match(/^\/projects\/([0-9a-f-]{36})(?:\/(select|bind|touch))?$/i);
+    if (projectMatch) {
+      const projectId = projectMatch[1];
+      const action = projectMatch[2] || "read";
+      const project = await this.ctx.storage.get("project:" + projectId);
+      if (!project) return json({ ok: false, error: "not_found" }, 404);
+      if (request.method === "GET" && action === "read") return json({ ok: true, project });
+      if (request.method === "POST" && action === "select") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        if (String(input.chatId) !== project.chatId || String(input.ownerId) !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        await this.ctx.storage.put("activeProject:" + project.chatId + ":" + project.ownerId, project.id);
+        return json({ ok: true, project });
+      }
+      if (request.method === "POST" && (action === "bind" || action === "touch")) {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        if (String(input.chatId || project.chatId) !== project.chatId || String(input.ownerId || project.ownerId) !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        if (action === "bind") {
+          if (!input.taskId) return json({ ok: false, error: "missing_task_id" }, 400);
+          project.taskId = String(input.taskId);
+          project.taskUrl = input.taskUrl ? String(input.taskUrl) : project.taskUrl;
+          project.state = "running";
+        } else {
+          project.state = String(input.state || project.state);
+        }
+        if (input.jobId) project.lastJobId = String(input.jobId);
+        if (input.name && project.state === "new") project.name = String(input.name).slice(0, 100);
+        project.updatedAt = Date.now();
+        await this.ctx.storage.put("project:" + project.id, project);
+        if (input.taskId) await this.ctx.storage.put("task:" + String(input.taskId), String(input.jobId || project.lastJobId || ""));
+        return json({ ok: true, project });
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
+
+    const followupMatch = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})\/followup$/i);
+    if (request.method === "POST" && followupMatch) {
+      const jobId = followupMatch[1];
+      let input;
+      try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      const result = await this.ctx.storage.transaction(async txn => {
+        const job = await txn.get("job:" + jobId);
+        const project = await txn.get("project:" + String(input.projectId || ""));
+        if (!job || !project || project.chatId !== job.chatId || project.ownerId !== job.ownerId || !project.taskId) return null;
+        job.projectId = project.id;
+        job.taskId = project.taskId;
+        job.taskUrl = project.taskUrl;
+        job.provider = "manus";
+        job.dispatchState = "submitted";
+        job.state = "running";
+        job.updatedAt = Date.now();
+        project.lastJobId = job.id;
+        project.state = "running";
+        project.updatedAt = Date.now();
+        await txn.put("job:" + jobId, job);
+        await txn.put("project:" + project.id, project);
+        await txn.put("task:" + project.taskId, job.id);
+        return { job, project };
+      });
+      return result ? json({ ok: true, ...result }) : json({ ok: false, error: "project_or_job_not_found" }, 404);
+    }
+
     if (url.pathname === "/settings/provider") {
       if (request.method === "GET") {
         const provider = await this.ctx.storage.get("setting:provider");
@@ -130,9 +237,22 @@ export class HubState {
             if (!input.taskId) return false;
             job.taskId = String(input.taskId);
             job.taskUrl = input.taskUrl ? String(input.taskUrl) : null;
+            job.projectId = input.projectId ? String(input.projectId) : null;
             job.dispatchState = "submitted";
             job.state = "running";
             await txn.put("task:" + job.taskId, job.id);
+            if (job.projectId) {
+              const project = await txn.get("project:" + job.projectId);
+              if (project && project.chatId === job.chatId && project.ownerId === job.ownerId) {
+                project.taskId = job.taskId;
+                project.taskUrl = job.taskUrl;
+                project.lastJobId = job.id;
+                project.state = "running";
+                if (project.name === "پروژه جدید") project.name = String(input.projectName || job.text).replace(/\s+/g, " ").slice(0, 70);
+                project.updatedAt = Date.now();
+                await txn.put("project:" + project.id, project);
+              }
+            }
           } else if (action === "failure") {
             job.dispatchState = "failed";
             job.state = "error";
