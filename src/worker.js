@@ -1802,6 +1802,43 @@ async function handleBuildApi(request, env, url) {
   return json({ ok: false, error: "Build route not found." }, 404);
 }
 
+async function bridgeRecordRequest(env, issueNumber, action, key, value = null, ttlSeconds = null) {
+  const namespace = env.SYNORA_IDEMPOTENCY;
+  if (!namespace || typeof namespace.idFromName !== "function") {
+    const error = new Error("Bridge durable storage is not configured.");
+    error.status = 503;
+    error.monitoringStage = "bridge_storage";
+    error.monitoringCode = "BRIDGE_DURABLE_STORAGE_UNAVAILABLE";
+    error.retryable = true;
+    throw error;
+  }
+  const stub = namespace.get(namespace.idFromName("synora-bridge-issue-v1:" + String(issueNumber)));
+  const response = await stub.fetch("https://bridge-storage.internal/record", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, key, ...(value !== null ? { value } : {}), ...(ttlSeconds !== null ? { ttl_seconds: ttlSeconds } : {}) })
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok !== true) {
+    const error = new Error(data?.error || "Bridge durable storage operation failed.");
+    error.status = response.status >= 400 && response.status <= 599 ? response.status : 503;
+    error.monitoringStage = "bridge_storage";
+    error.monitoringCode = "BRIDGE_DURABLE_STORAGE_OPERATION_FAILED";
+    error.retryable = error.status >= 500;
+    throw error;
+  }
+  return data.value ?? null;
+}
+async function getBridgeRecord(env, issueNumber, key) {
+  return bridgeRecordRequest(env, issueNumber, "bridge_record_get", key);
+}
+async function putBridgeRecord(env, issueNumber, key, value, ttlSeconds) {
+  await bridgeRecordRequest(env, issueNumber, "bridge_record_put", key, value, ttlSeconds);
+}
+async function deleteBridgeRecord(env, issueNumber, key) {
+  await bridgeRecordRequest(env, issueNumber, "bridge_record_delete", key);
+}
+
 async function handleBridge(request, env, url) {
   if (!env.BRIDGE_API_SECRET || !authorized(request, env.BRIDGE_API_SECRET)) {
     return json({ ok: false, error: "Unauthorized" }, 401);
@@ -1812,8 +1849,8 @@ async function handleBridge(request, env, url) {
     request.method === "POST" && (url.pathname === "/api/bridge/tasks" || /^\/api\/bridge\/files\/\d+$/.test(url.pathname)) ? 10 : 1
   );
   if (bridgeRate) return bridgeRate;
-  if (!env.SYNORA_HISTORY) {
-    return json({ ok: false, error: "Bridge storage is not configured." }, 503);
+  if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") {
+    return json({ ok: false, error: "Bridge durable storage is not configured." }, 503);
   }
 
   const buildSourceMatch = url.pathname.match(/^\/api\/bridge\/builds\/([a-f0-9]{32})\/source$/);
@@ -1873,7 +1910,7 @@ async function handleBridge(request, env, url) {
       return json({ ok: false, error: "Unsupported bridge filename or file type." }, 415);
     }
     const key = "bridge:attachment:v1:" + issueNumber;
-    const existing = await env.SYNORA_HISTORY.get(key);
+    const existing = await getBridgeRecord(env, issueNumber, key);
     if (existing) {
       try {
         const saved = JSON.parse(existing);
@@ -1912,7 +1949,7 @@ async function handleBridge(request, env, url) {
       throw error;
     }
     const saved = { file_id: created.file.id, filename, size: bytes.byteLength, mime_type: mimeTypes[extension], created_at: Date.now() };
-    await env.SYNORA_HISTORY.put(key, JSON.stringify(saved), { expirationTtl: 86400 });
+    await putBridgeRecord(env, issueNumber, key, JSON.stringify(saved), 86400);
     return json({ ok: true, file: { file_id: saved.file_id, filename, size: saved.size }, duplicate: false }, 201);
   }
 
@@ -1938,7 +1975,7 @@ async function handleBridge(request, env, url) {
     const key = "bridge:issue:v1:" + issueNumber;
     const idempotencyKey = "bridge-issue-v1:" + issueNumber;
     const attachmentKey = "bridge:attachment:v1:" + issueNumber;
-    const attachmentRaw = await env.SYNORA_HISTORY.get(attachmentKey);
+    const attachmentRaw = await getBridgeRecord(env, issueNumber, attachmentKey);
     let bridgeAttachment = null;
     if (attachmentRaw) {
       try {
@@ -1988,15 +2025,15 @@ async function handleBridge(request, env, url) {
       if (!created.task_id || !TASK_ID.test(created.task_id)) {
         return json({ ok: false, error: "Manus did not return a valid task ID." }, 502);
       }
-      await env.SYNORA_HISTORY.put(key, JSON.stringify({
+      await putBridgeRecord(env, issueNumber, key, JSON.stringify({
         task_id: created.task_id,
         issue_number: issueNumber,
         title: title.slice(0, 200),
         prompt,
         ...(bridgeAttachment ? { attachment: { filename: bridgeAttachment.filename } } : {}),
         created_at: Date.now()
-      }), { expirationTtl: 60 * 60 * 24 * 7 });
-      if (bridgeAttachment) await env.SYNORA_HISTORY.delete(attachmentKey);
+      }), 60 * 60 * 24 * 7);
+      if (bridgeAttachment) await deleteBridgeRecord(env, issueNumber, attachmentKey);
       return json({ ok: true, task_id: created.task_id, duplicate: false, file_attached: Boolean(bridgeAttachment) }, 201);
     });
   }
@@ -2007,7 +2044,7 @@ async function handleBridge(request, env, url) {
     if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
       return json({ ok: false, error: "Invalid issue number." }, 400);
     }
-    const raw = await env.SYNORA_HISTORY.get("bridge:issue:v1:" + issueNumber);
+    const raw = await getBridgeRecord(env, issueNumber, "bridge:issue:v1:" + issueNumber);
     if (!raw) return json({ ok: false, error: "Bridge task was not found." }, 404);
     let saved;
     try { saved = JSON.parse(raw); } catch {
@@ -2036,7 +2073,7 @@ async function handleBridge(request, env, url) {
     if (answer) {
       saved.answer = answer;
       saved.answer_cached_at = Date.now();
-      await env.SYNORA_HISTORY.put("bridge:issue:v1:" + issueNumber, JSON.stringify(saved), { expirationTtl: 60 * 60 * 24 * 7 });
+      await putBridgeRecord(env, issueNumber, "bridge:issue:v1:" + issueNumber, JSON.stringify(saved), 60 * 60 * 24 * 7);
     }
     return json({
       ok: true,
@@ -2150,6 +2187,27 @@ export class IdempotencyStore {
         await txn.put(quotaKey, { day, count: next, reservations });
         return json({ ok: true, released, used: next, remaining: Math.max(0, 5 - next), day });
       });
+    }
+    if (input.action === "bridge_record_get") {
+      const record = await this.ctx.storage.get(input.key);
+      if (!record) return json({ ok: true, value: null });
+      if (Number(record.expires_at) > 0 && Number(record.expires_at) <= Date.now()) {
+        await this.ctx.storage.delete(input.key);
+        return json({ ok: true, value: null });
+      }
+      return json({ ok: true, value: typeof record.value === "string" ? record.value : null });
+    }
+    if (input.action === "bridge_record_put") {
+      if (typeof input.value !== "string" || input.value.length > 1024 * 1024 ||
+          !Number.isInteger(input.ttl_seconds) || input.ttl_seconds < 60 || input.ttl_seconds > 604800) {
+        return json({ ok: false, error: "Invalid bridge record value or retention period." }, 400);
+      }
+      await this.ctx.storage.put(input.key, { value: input.value, expires_at: Date.now() + input.ttl_seconds * 1000 });
+      return json({ ok: true, saved: true });
+    }
+    if (input.action === "bridge_record_delete") {
+      await this.ctx.storage.delete(input.key);
+      return json({ ok: true, deleted: true });
     }
     const storageKey = "request:" + input.key;
     if (input.action === "inspect") {
@@ -3110,10 +3168,10 @@ async function handle(request, env) {
 
   const bridgeDeleteMatch = url.pathname.match(/^\/api\/bridge-inbox\/(\d+)$/);
   if (request.method === "DELETE" && bridgeDeleteMatch) {
-    if (!env.SYNORA_HISTORY) return json({ ok: false, error: "Bridge storage is not configured." }, 503);
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Bridge durable storage is not configured." }, 503);
     const issueNumber = Number(bridgeDeleteMatch[1]);
     if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);
-    await env.SYNORA_HISTORY.delete("bridge:issue:v1:" + issueNumber);
+    await deleteBridgeRecord(env, issueNumber, "bridge:issue:v1:" + issueNumber);
     return json({ ok: true, deleted_from_synora: true, issue_number: issueNumber });
   }
 
