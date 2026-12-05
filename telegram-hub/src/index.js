@@ -1179,8 +1179,16 @@ async function runSafeRecovery(env) {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Unrecognized Manus task status requires review: " + status : "Manus task status unavailable." });
         await telegramSend(env, job.chatId, "⚠️ SYNORA وضعیت Task قبلی را تشخیص نداد و برای جلوگیری از اجرای تکراری آن را به بررسی دستی سپرد. وضعیت Manus: " + (status || "نامشخص"));
       }
-    } catch {
-      await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "release" }).catch(() => {});
+    } catch (error) {
+      // A timeout may happen after Manus/GitHub/Telegram has already accepted a side effect.
+      // Do not release the lease and retry blindly: that could duplicate a delivered result.
+      const detail = String(error?.code || error?.message || "recovery_failed").replace(/[\\r\\n]+/g, " ").slice(0, 240);
+      await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+        action: "review",
+        detail: "Recovery stopped safely after an uncertain result; manual review required: " + detail
+      }).catch(() => {});
+      await telegramSend(env, job.chatId,
+        "⚠️ بازیابی یک درخواست با خطای نامطمئن متوقف شد. برای جلوگیری از ارسال تکراری، SYNORA آن را خودکار دوباره اجرا نمی‌کند؛ بررسی دستی لازم است.").catch(() => {});
     }
   }
 }
