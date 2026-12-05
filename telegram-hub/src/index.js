@@ -89,7 +89,7 @@ async function telegramSetCommands(env) {
   ];
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setMyCommands", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ commands, scope: { type: "all_private_chats" } }),
+    body: JSON.stringify({ commands, scope: { type: "all_group_chats" } }),
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
