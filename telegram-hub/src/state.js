@@ -229,7 +229,7 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|dispatch|bridge|failure|completion|waiting))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
