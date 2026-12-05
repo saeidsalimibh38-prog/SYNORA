@@ -1,0 +1,86 @@
+name: Approve SYNORA inbox request for Manus
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: synora-inbox-approval-\${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  create-manus-execution:
+    if: >-
+      github.event.issue.pull_request == null &&
+      github.event.issue.user.login == github.repository_owner &&
+      github.event.comment.user.login == github.repository_owner &&
+      contains(github.event.issue.title, '[SYNORA-INBOX]') &&
+      contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_INBOX -->') &&
+      contains(github.event.comment.body, '<!-- SYNORA_MANUS_APPROVED -->')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate request and prevent duplicate dispatch
+        id: validate
+        env:
+          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: \${{ github.repository }}
+          ISSUE_NUMBER: \${{ github.event.issue.number }}
+          ISSUE_TITLE: \${{ github.event.issue.title }}
+          ISSUE_BODY: \${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || (echo "::error::Missing SYNORA_GITHUB_ACTIONS_TOKEN." && exit 1)
+          chat_id="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\(-*[0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+          if [ -z "$chat_id" ]; then
+            echo "::error::Inbox issue has no valid Telegram chat marker."
+            exit 1
+          fi
+          comments="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")"
+          existing="$(printf '%s' "$comments" | jq -r '[.[] | .body | capture("<!-- SYNORA_EXECUTION_ISSUE:(?<number>[0-9]+) -->")?.number] | map(select(. != null)) | last // empty')"
+          echo "chat_id=$chat_id" >> "$GITHUB_OUTPUT"
+          echo "existing_issue=$existing" >> "$GITHUB_OUTPUT"
+
+      - name: Create a separate executable Manus issue
+        if: steps.validate.outputs.existing_issue == ''
+        env:
+          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: \${{ github.repository }}
+          ISSUE_NUMBER: \${{ github.event.issue.number }}
+          ISSUE_TITLE: \${{ github.event.issue.title }}
+          ISSUE_BODY: \${{ github.event.issue.body }}
+          CHAT_ID: \${{ steps.validate.outputs.chat_id }}
+          APPROVAL_COMMENT: \${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          plan="$(printf '%s' "$APPROVAL_COMMENT" | sed '/<!-- SYNORA_MANUS_APPROVED -->/d')"
+          short_title="$(printf '%s' "$ISSUE_TITLE" | sed 's/^\[SYNORA-INBOX\][[:space:]]*//' | cut -c1-120)"
+          title="[SYNORA] $short_title"
+          body="$(jq -n \
+            --arg chat "$CHAT_ID" \
+            --arg source "$ISSUE_NUMBER" \
+            --arg repository "$REPOSITORY" \
+            --arg prompt "$ISSUE_BODY" \
+            --arg plan "$plan" \
+            '{body: ("<!-- SYNORA_MANUS_REQUEST -->\n<!-- SYNORA_TELEGRAM_CHAT_ID:" + $chat + " -->\n\n## Source inbox issue\nhttps://github.com/" + $repository + "/issues/" + $source + "\n\n## Original request\n" + $prompt + "\n\n## ChatGPT analysis and approved execution plan\n" + $plan)}' | jq -r '.body')"
+          created="$(gh api "repos/$REPOSITORY/issues" -f title="$title" -f body="$body")"
+          number="$(printf '%s' "$created" | jq -r '.number')"
+          url="$(printf '%s' "$created" | jq -r '.html_url')"
+          test -n "$number" && test "$number" != "null"
+          gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="SYNORA: درخواست پس از بررسی ChatGPT به Manus سپرده شد.\nIssue اجرایی: #$number\n$url\n<!-- SYNORA_EXECUTION_ISSUE:$number -->" >/dev/null
+          echo "Created Manus execution issue #$number from inbox issue #$ISSUE_NUMBER."
+
+      - name: Report existing execution issue
+        if: steps.validate.outputs.existing_issue != ''
+        env:
+          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: \${{ github.repository }}
+          ISSUE_NUMBER: \${{ github.event.issue.number }}
+          EXISTING: \${{ steps.validate.outputs.existing_issue }}
+        run: |
+          gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="این درخواست قبلاً به Manus سپرده شده است: https://github.com/$REPOSITORY/issues/$EXISTING" >/dev/null
