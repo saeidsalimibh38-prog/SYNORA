@@ -107,11 +107,14 @@ async function deliverTelegramOnce(env, deliveryKey, send) {
   }
 }
 
-async function telegramEdit(env, chatId, messageId, text) {
+async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/editMessageText", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: String(text).slice(0, 3900), disable_web_page_preview: true }),
+    body: JSON.stringify({
+      chat_id: chatId, message_id: messageId, text: String(text).slice(0, 3900),
+      disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+    }),
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
@@ -1034,17 +1037,17 @@ async function handleTelegramCallback(query, env) {
   await answerTelegramCallback(env, query.id);
   const chatId = message.chat.id, ownerId = query.from.id, data = String(query.data || "");
   if (data === "menu:home") {
-    await telegramSend(env, chatId, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
+    await telegramEdit(env, chatId, message.message_id, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
     return;
   }
   if (data === "menu:work") {
-    await telegramSend(env, chatId, "💬 انجام کار و گفت‌وگو\n\nدرخواست، سؤال یا توضیح پروژه‌ات را همین‌جا به زبان عادی بنویس. SYNORA مسیر مناسب را انتخاب می‌کند. برای تغییر عامل، «انتخاب عامل» را بزن.", sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, "💬 انجام کار و گفت‌وگو\n\nدرخواست، سؤال یا توضیح پروژه‌ات را همین‌جا به زبان عادی بنویس. SYNORA مسیر مناسب را انتخاب می‌کند. برای تغییر عامل، «انتخاب عامل» را بزن.", sectionKeyboard([
       [{ text: "🧠 انتخاب عامل هوش مصنوعی", callback_data: "menu:models" }]
     ]));
     return;
   }
   if (data === "menu:projects") {
-    await telegramSend(env, chatId, "📁 پروژه‌های من\n\nبرای ساخت یک فضای کاری جدا، پروژه جدید را بزن. برای برگشتن به کار قبلی، فهرست پروژه‌ها را باز کن.", sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, "📁 پروژه‌های من\n\nبرای ساخت یک فضای کاری جدا، پروژه جدید را بزن. برای برگشتن به کار قبلی، فهرست پروژه‌ها را باز کن.", sectionKeyboard([
       [{ text: "📂 فهرست و ادامه پروژه‌ها", callback_data: "project:list" }],
       [{ text: "🆕 ساخت پروژه جدید", callback_data: "project:new" }],
       [{ text: "📌 نمایش پروژه فعال", callback_data: "project:active" }]
@@ -1052,14 +1055,14 @@ async function handleTelegramCallback(query, env) {
     return;
   }
   if (data === "menu:tracking") {
-    await telegramSend(env, chatId, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی و وضعیت پروژه‌ها را ببینی. برای آرشیو آخرین خروجی Manus از فرمان /archive_latest استفاده کن؛ این فرمان Task تازه‌ای نمی‌سازد و فقط در Preview آرشیو می‌کند.", sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی و وضعیت پروژه‌ها را ببینی. برای آرشیو آخرین خروجی Manus از فرمان /archive_latest استفاده کن؛ این فرمان Task تازه‌ای نمی‌سازد و فقط در Preview آرشیو می‌کند.", sectionKeyboard([
       [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
       [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }]
     ]));
     return;
   }
   if (data === "menu:tools") {
-    await telegramSend(env, chatId, "⚙️ ابزارها و تنظیمات\n\nعامل هوش مصنوعی را بررسی یا انتخاب کن، یا اگر لازم است درخواست را از مسیر بازبینی GitHub بفرست.", sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل هوش مصنوعی را بررسی یا انتخاب کن، یا اگر لازم است درخواست را از مسیر بازبینی GitHub بفرست.", sectionKeyboard([
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
@@ -1072,7 +1075,7 @@ async function handleTelegramCallback(query, env) {
   }
   if (data === "menu:models") {
     const lines = listProviders(env).map(item => "• " + item.label + " — " + (item.available ? "آماده" : item.mode === "planned" ? "در صف اتصال" : "نیازمند تنظیم"));
-    await telegramSend(env, chatId, "عامل‌های SYNORA:\n" + lines.join("\n") + "\n\nعامل آماده را انتخاب کن:", providerKeyboard(env));
+    await telegramEdit(env, chatId, message.message_id, "عامل‌های SYNORA:\n" + lines.join("\n") + "\n\nعامل آماده را انتخاب کن:", providerKeyboard(env));
     return;
   }
   if (data.startsWith("provider:")) {
