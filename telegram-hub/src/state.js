@@ -52,7 +52,8 @@ export class HubState {
         const now = Date.now();
         const job = {
           id: crypto.randomUUID(), updateId, chatId, ownerId, text,
-          state: "received", dispatchState: "pending", provider: "auto",
+          plan: input.plan && typeof input.plan === "object" ? input.plan : null,
+          state: "received", dispatchState: "pending", provider: input.plan?.provider || "auto",
           taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, errorCode: null, resultMessage: null,
           attachments: [], completionEventId: null,
           createdAt: now, updatedAt: now
