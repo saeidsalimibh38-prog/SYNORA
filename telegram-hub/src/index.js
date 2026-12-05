@@ -531,42 +531,68 @@ function collectManusAttachments(detailAttachments, messages) {
   return (latestOutput?.assistant_message?.attachments || []).map(normalizeManusAttachment).filter(Boolean);
 }
 
-const MANUS_ARCHIVE_REPLAY_TASK_ID = "7HDUTvF5Xi6sZx6Kjz2WMJ";
 const MANUS_ARCHIVE_PREVIEW_BRANCH = "rebuild/telegram-hub-v1";
 
-async function archiveExistingManusTaskToPreview(env) {
-  const taskId = MANUS_ARCHIVE_REPLAY_TASK_ID;
-  const detail = await getManusTaskDetail(env, taskId);
-  const task = detail.task || {};
-  if (task.id !== taskId) throw new Error("MANUS_TASK_DETAIL_MISMATCH");
-  if (task.status !== "stopped") {
-    throw new Error("MANUS_TASK_NOT_STOPPED_" + String(task.status || "unknown").slice(0, 40));
+function collectAllManusAttachments(detailAttachments, messages) {
+  const candidates = [
+    ...(Array.isArray(detailAttachments) ? detailAttachments : []),
+    ...(Array.isArray(messages) ? messages : []).flatMap(item =>
+      item?.type === "assistant_message" ? (item.assistant_message?.attachments || []) : [])
+  ];
+  const seen = new Set();
+  const attachments = [];
+  for (const candidate of candidates) {
+    const attachment = normalizeManusAttachment(candidate);
+    if (!attachment || seen.has(attachment.url)) continue;
+    seen.add(attachment.url);
+    attachments.push(attachment);
+    if (attachments.length >= 10) break;
+  }
+  return attachments;
+}
+
+async function archiveManusTaskToPreview(env, taskId) {
+  const safeTaskId = String(taskId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,100}$/.test(safeTaskId)) throw new Error("INVALID_MANUS_TASK_ID");
+
+  const detail = await getManusTaskDetail(env, safeTaskId);
+  const task = detail.task || detail;
+  const actualTaskId = String(task.id || task.task_id || "");
+  if (actualTaskId !== safeTaskId) throw new Error("MANUS_TASK_DETAIL_MISMATCH");
+  const taskStatus = String(task.status || task.agent_status || "");
+  if (taskStatus !== "stopped") {
+    throw new Error("MANUS_TASK_NOT_STOPPED_" + String(taskStatus || "unknown").slice(0, 40));
   }
 
   let cursor;
-  let attachments = [];
-  for (let page = 0; page < 5 && !attachments.length; page++) {
-    const history = await getManusTaskMessages(env, taskId, {
+  let messages = [];
+  let attachments = collectAllManusAttachments(task.attachments || detail.attachments, []);
+  const seenCursors = new Set();
+  for (let page = 0; page < 10 && attachments.length < 10; page++) {
+    const history = await getManusTaskMessages(env, safeTaskId, {
       order: "desc",
       limit: 100,
       ...(cursor ? { cursor } : {})
     });
-    attachments = collectManusAttachments([], history.messages || []);
-    cursor = history.next_cursor || null;
-    if (!cursor) break;
+    messages = messages.concat(history.messages || []);
+    attachments = collectAllManusAttachments(task.attachments || detail.attachments, messages);
+    const nextCursor = history.next_cursor || null;
+    if (!nextCursor || seenCursors.has(nextCursor)) break;
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
   }
   if (!attachments.length) throw new Error("MANUS_TASK_HAS_NO_DOWNLOADABLE_ATTACHMENTS");
 
   const archived = await saveManusAttachmentsToGitHub(
     env,
-    taskId,
+    safeTaskId,
     attachments,
     MANUS_ARCHIVE_PREVIEW_BRANCH
   );
   if (archived.length !== attachments.length || archived.some(item => item.verification?.githubIntegrity !== true || !item.verification?.sha256)) {
     throw new Error("MANUS_PREVIEW_ARCHIVE_INTEGRITY_NOT_CONFIRMED");
   }
-  return { taskStatus: task.status, archived };
+  return { taskId: safeTaskId, taskStatus, archived };
 }
 
 async function registerManusWebhook(env, callbackUrl) {
@@ -1365,19 +1391,26 @@ export default {
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || message.caption || "").trim();
 
-    if (/^\/archive_previous_task(?:@\w+)?$/i.test(raw)) {
-      await telegramSend(env, message.chat.id, "در حال بازیابی پیوست از همان Task قبلی Manus؛ هیچ Task تازه‌ای ساخته نمی‌شود و مقصد فقط شاخه Preview است.");
+    if (/^\/archive_task(?:@\w+)?(?:\s|$)/i.test(raw)) {
+      const match = raw.match(/^\/archive_task(?:@\w+)?\s+([a-zA-Z0-9_-]{8,100})$/i);
+      if (!match) {
+        await telegramSend(env, message.chat.id, "برای آرشیو هر Task متوقف‌شده، شناسه آن را بفرست:\n/archive_task TASK_ID");
+        return json({ ok: false, error: "MANUS_TASK_ID_REQUIRED" }, 400);
+      }
+      const taskId = match[1];
+      await telegramSend(env, message.chat.id, "در حال بررسی Task " + taskId + " و بازیابی فایل‌های خروجی آن؛ هیچ Task تازه‌ای ساخته نمی‌شود و مقصد فقط شاخه Preview است.");
       try {
-        const result = await archiveExistingManusTaskToPreview(env);
+        const result = await archiveManusTaskToPreview(env, taskId);
         const lines = result.archived.map(item => [
           "• " + item.file_name + " — " + item.size_bytes + " بایت",
           item.path,
+          "GitHub: " + item.url,
           "SHA-256: " + item.verification.sha256,
           "GitHub Blob SHA: " + item.verification.githubBlobSha
         ].join("\n"));
         await telegramSendLongText(env, message.chat.id,
-          "✅ آرشیو Preview تأیید شد\nTask status: " + result.taskStatus + "\n\n" + lines.join("\n\n"));
-        return json({ ok: true, archived: result.archived.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
+          "✅ آرشیو Preview تأیید شد\nTask: " + result.taskId + "\nTask status: " + result.taskStatus + "\n\n" + lines.join("\n\n"));
+        return json({ ok: true, taskId: result.taskId, archived: result.archived.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
       } catch (error) {
         const code = String(error?.code || error?.message || "MANUS_PREVIEW_ARCHIVE_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ آرشیو انجام نشد؛ هیچ Task تازه‌ای ساخته نشد.\nعلت: " + code);
