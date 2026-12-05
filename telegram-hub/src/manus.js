@@ -1,0 +1,72 @@
+const BASE_URL = "https://api.manus.ai";
+
+function apiKey(env) {
+  const value = env?.MANUS_API_KEY;
+  if (typeof value !== "string" || !value.trim()) {
+    const error = new Error("manus_not_configured");
+    error.code = "MANUS_NOT_CONFIGURED";
+    throw error;
+  }
+  return value.trim();
+}
+
+async function manusRequest(env, path, options = {}) {
+  const response = await fetch(BASE_URL + path, {
+    ...options,
+    headers: {
+      "x-manus-api-key": apiKey(env),
+      ...(options.body ? { "content-type": "application/json" } : {}),
+      ...options.headers
+    },
+    signal: AbortSignal.timeout(25000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data?.ok === false) {
+    const error = new Error(String(data?.error?.message || data?.message || "manus_http_" + response.status));
+    error.code = response.status >= 500 ? "MANUS_TEMPORARY_ERROR" : "MANUS_REQUEST_REJECTED";
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+export async function createManusTask(env, { text, title } = {}) {
+  const message = String(text || "").trim();
+  if (!message) throw new TypeError("A non-empty Manus task message is required.");
+  if (message.length > 20000) throw new RangeError("Manus task message is too long.");
+
+  return manusRequest(env, "/v2/task.create", {
+    method: "POST",
+    body: JSON.stringify({
+      message: { content: message },
+      ...(title ? { title: String(title).slice(0, 120) } : {}),
+      share_visibility: "private"
+    })
+  });
+}
+
+export async function getManusTaskMessages(env, taskId, { order = "desc", limit = 50, cursor } = {}) {
+  if (!taskId || typeof taskId !== "string") throw new TypeError("A Manus task ID is required.");
+  const query = new URLSearchParams({
+    task_id: taskId,
+    order,
+    limit: String(Math.min(100, Math.max(1, Number(limit) || 50)))
+  });
+  if (cursor) query.set("cursor", String(cursor));
+  return manusRequest(env, "/v2/task.listMessages?" + query.toString());
+}
+
+export async function getManusTaskDetail(env, taskId) {
+  if (!taskId || typeof taskId !== "string") throw new TypeError("A Manus task ID is required.");
+  const query = new URLSearchParams({ task_id: taskId });
+  return manusRequest(env, "/v2/task.detail?" + query.toString());
+}
+
+export async function sendManusTaskMessage(env, taskId, text) {
+  const message = String(text || "").trim();
+  if (!taskId || typeof taskId !== "string" || !message) throw new TypeError("A task ID and non-empty follow-up message are required.");
+  return manusRequest(env, "/v2/task.sendMessage", {
+    method: "POST",
+    body: JSON.stringify({ task_id: taskId, message: { content: message } })
+  });
+}
