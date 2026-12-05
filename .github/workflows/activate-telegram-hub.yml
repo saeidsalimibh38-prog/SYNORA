@@ -1,0 +1,81 @@
+name: Activate SYNORA Telegram Hub on the existing bot
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/activate-telegram-hub.yml"
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type ACTIVATE_SYNORA_TELEGRAM_HUB to deploy the Hub Worker and move the existing bot webhook"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-telegram-hub-activation
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    if: github.event_name == 'push' || inputs.confirm == 'ACTIVATE_SYNORA_TELEGRAM_HUB'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: telegram-hub
+    steps:
+      - name: Checkout the merged Telegram Hub source
+        uses: actions/checkout@v4
+        with:
+          ref: rebuild/telegram-hub-v1
+
+      - name: Validate source and tests before deployment
+        run: |
+          set -euo pipefail
+          node --check src/index.js
+          node --check src/state.js
+          node --test test/*.test.js
+
+      - name: Deploy the existing Hub Worker and align its existing bot secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          GITHUB_ACTIONS_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET GITHUB_ACTIONS_TOKEN; do
+            test -n "${!name:-}" || { echo "::error::Missing required secret: $name"; exit 1; }
+          done
+          # The config keeps the existing script name and HUB_STATE Durable Object namespace.
+          npx --yes wrangler@4 deploy --config wrangler.toml
+          printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN --config wrangler.toml
+          printf '%s' "$TELEGRAM_WEBHOOK_SECRET" | npx --yes wrangler@4 secret put TELEGRAM_WEBHOOK_SECRET --config wrangler.toml
+          printf '%s' "$GITHUB_ACTIONS_TOKEN" | npx --yes wrangler@4 secret put GITHUB_ACTIONS_TOKEN --config wrangler.toml
+          curl --fail --silent --show-error --max-time 15 https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev/health | jq -e '.ok == true and .service == "SYNORA Telegram Hub"' >/dev/null
+          echo "Hub Worker deployed and health check passed."
+
+      - name: Move the existing Telegram bot webhook to the Hub Worker
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          WEBHOOK_URL="https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev/telegram/webhook"
+          response="$(curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${WEBHOOK_URL}" \
+            --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+            --data-urlencode 'allowed_updates=["message","callback_query"]' \
+            --data-urlencode 'drop_pending_updates=false')"
+          printf '%s' "$response" | jq -e '.ok == true and .result == true' >/dev/null
+          info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          printf '%s' "$info" | jq -e --arg url "$WEBHOOK_URL" '.ok == true and .result.url == $url' >/dev/null
+          me="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe")"
+          printf '%s' "$me" | jq -e '.ok == true' >/dev/null
+          echo "Verified Telegram bot @$(printf '%s' "$me" | jq -r '.result.username') now points to the SYNORA Telegram Hub Worker."
