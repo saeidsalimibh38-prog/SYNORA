@@ -128,3 +128,14 @@ test("an armed continuation flag is not inferred from another project's active s
   assert.equal(result.project, null);
   assert.equal(result.mode, "new");
 });
+
+
+test("continue button pins any project to its own provider, including text-model projects", () => {
+  for (const provider of ["manus", "gemini", "openrouter"]) {
+    const project = { id: "p-" + provider, name: "پروژه " + provider, taskId: provider === "manus" ? "task-1" : null, provider, state: "running", continuationArmed: true };
+    const result = resolveProjectForRequest({ text: "فقط پیام را دریافت کن", projects: [project], activeProject: project });
+    assert.equal(result.project.id, project.id);
+    assert.equal(result.mode, "continue");
+    assert.equal(result.reason, "continue_button_selected");
+  }
+});
