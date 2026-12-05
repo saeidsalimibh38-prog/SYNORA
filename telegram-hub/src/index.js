@@ -99,7 +99,7 @@ async function submitToGitHubInbox(job, message, env) {
 async function reportStatus(message, env) {
   const jobId = cleanRequestText(message.text);
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
-    await telegramSend(env, message.chat.id, "برای بررسی وضعیت، شناسه درخواست را بفرست: /status شناسه");
+    await telegramSend(env, message.chat.id, "برای دریافت پاسخ، شناسه پیگیری را بعد از دستور /status بفرست.");
     return;
   }
   const { job } = await stateRequest(env, "/jobs/" + jobId);
@@ -108,14 +108,11 @@ async function reportStatus(message, env) {
     return;
   }
   if (job.githubIssueUrl) {
-    await telegramSend(env, message.chat.id,
-      "درخواست در صندوق GitHub ثبت شده است.\nوضعیت: " + job.state +
-      "\nIssue: #" + job.githubIssueNumber + "\n" + job.githubIssueUrl
-    );
+    await telegramSend(env, message.chat.id, "درخواستت ثبت شد و برای بررسی ارسال شد.");
     return;
   }
   if (!job.taskId) {
-    await telegramSend(env, message.chat.id, "وضعیت درخواست: " + job.state + (job.errorCode ? "\nکد خطا: " + job.errorCode : ""));
+    await telegramSend(env, message.chat.id, "درخواستت هنوز در حال پردازش است.");
     return;
   }
   const [detail, events] = await Promise.all([
@@ -128,13 +125,8 @@ async function reportStatus(message, env) {
     || assistantMessages.find(item => String(item.assistant_message?.content || item.content || item.message?.content || "").trim());
   const latestText = latest?.assistant_message?.content || latest?.content || latest?.message?.content || "";
   const statusText = ({ running: "در حال اجرا", waiting: "منتظر پاسخ یا تأیید", stopped: "متوقف‌شده / نتیجه آماده بررسی", error: "خطا" })[task.status] || task.status || job.state || "نامشخص";
-  const output = [
-    "وضعیت درخواست " + job.id + ": " + statusText,
-    task.task_url || job.taskUrl || "",
-    job.resultMessage ? "\nنتیجه:\n" + job.resultMessage : "",
-    latestText ? "\nآخرین پیام Manus:\n" + String(latestText).slice(0, 1800) : ""
-  ].filter(Boolean).join("\n");
-  await telegramSend(env, message.chat.id, output);
+  const output = latestText || job.resultMessage || (task.status === "running" ? "درخواستت هنوز در حال انجام است." : "هنوز پاسخ متنی جدیدی دریافت نشده است.");
+  await telegramSend(env, message.chat.id, String(output).slice(0, 3500));
 }
 
 async function getSelectedProvider(env) {
@@ -179,7 +171,7 @@ async function acceptRequest(message, update, env) {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text
   });
   if (saved.duplicate && saved.job?.dispatchState !== "pending") {
-    await telegramSend(env, message.chat.id, "این درخواست قبلاً دریافت شده است. شناسه: " + saved.job.id);
+    await telegramSend(env, message.chat.id, "درخواستت قبلاً دریافت شده است.");
     return { accepted: true, duplicate: true, jobId: saved.job.id };
   }
 
@@ -187,13 +179,7 @@ async function acceptRequest(message, update, env) {
   const route = resolveRoute(parsed.explicit, selectedProvider);
   if (route === "github") {
     const job = await submitToGitHubInbox(saved.job, message, env);
-    await telegramSend(env, message.chat.id,
-      "🔗 مسیر انتخاب‌شده: پل GitHub\nدرخواست با نشانگر اختصاصی پل ارسال شد." +
-      "\nگردش کار: بررسی ChatGPT ← تأیید ← واگذاری به Manus" +
-      "\nشناسه SYNORA: " + job.id +
-      "\nIssue: #" + job.githubIssueNumber + "\n" + job.githubIssueUrl +
-      "\nبرای پیگیری: /status " + job.id
-    );
+    await telegramSend(env, message.chat.id, "درخواستت برای بررسی و انجام ارسال شد.");
     return {
       accepted: true, jobId: job.id, provider: "github-bridge",
       githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason: "explicit_bridge"
@@ -203,24 +189,14 @@ async function acceptRequest(message, update, env) {
   if (route === "manus") {
     const job = await submitToManus(saved.job, env);
     const taskUrl = job.taskUrl ? "\nلینک مستقیم Manus: " + job.taskUrl : "";
-    await telegramSend(env, message.chat.id,
-      "🤖 مغز اصلی SYNORA: Manus" +
-      "\nدرخواست مستقیماً به Manus ارسال شد و در حال اجراست." +
-      "\nشناسه SYNORA: " + job.id + taskUrl +
-      "\nبرای پیگیری: /status " + job.id
-    );
+    await telegramSend(env, message.chat.id, "درخواستت دریافت شد. دارم انجامش می‌دهم.");
     return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, taskUrl: job.taskUrl };
   }
 
   const provider = route;
   const job = await submitToTextProvider(saved.job, provider, env);
   const providerLabel = provider === "gemini" ? "Google Gemini" : "OpenRouter (رایگان)";
-  await telegramSend(env, message.chat.id,
-    "🧠 مسیر انتخاب‌شده: " + providerLabel +
-    "\nشناسه SYNORA: " + job.id +
-    "\nمدل: " + (job.model || "پیش‌فرض") +
-    "\n\n" + String(job.resultMessage || "").slice(0, 3000)
-  );
+  await telegramSend(env, message.chat.id, String(job.resultMessage || "درخواستت انجام شد.").slice(0, 3500));
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: "manual_provider" };
 }
 
@@ -305,11 +281,8 @@ async function handleManusWebhook(request, env) {
       const options = Array.isArray(detail.question_expectation?.options) ? detail.question_expectation.options : [];
       await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message, options });
       const prompt = [
-        "Manus برای ادامهٔ این درخواست به پاسخ تو نیاز دارد.",
-        "درخواست SYNORA: " + job.id,
         message,
-        options.length ? "گزینه‌ها:\n" + options.map((item, index) => (index + 1) + ". " + String(item)).join("\n") : "",
-        taskUrl ? "ادامه در Manus: " + taskUrl : ""
+        options.length ? "گزینه‌ها:\n" + options.map((item, index) => (index + 1) + ". " + String(item)).join("\n") : ""
       ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, prompt);
     } else {
@@ -344,13 +317,9 @@ async function handleManusWebhook(request, env) {
         return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\nلینک موقت Manus: " + link : "";
       }).filter(Boolean);
       const output = [
-        "SYNORA: نتیجهٔ درخواست آماده است.",
-        "شناسه درخواست: " + job.id,
         message,
-        files.length ? "فایل‌های ثبت‌شده در GitHub:\n" + files.join("\n") : "",
-        sourceLinks.length ? "ثبت خودکار فایل در GitHub انجام نشد؛ لینک موقت Manus:\n" + sourceLinks.join("\n") : "",
-        artifactError ? "کد خطای انتقال فایل: " + artifactError : "",
-        taskUrl ? "مشاهده در Manus: " + taskUrl : ""
+        files.length ? "فایل‌های خروجی:\n" + files.join("\n") : "",
+        sourceLinks.length ? "لینک فایل‌های خروجی:\n" + sourceLinks.join("\n") : ""
       ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, output);
     }
@@ -476,7 +445,7 @@ export default {
       return json({ ok: true, ...result });
     } catch (error) {
       const code = error.code || "REQUEST_FAILED";
-      await telegramSend(env, message.chat.id, "در ارسال درخواست مشکلی پیش آمد. کد: " + code + "\nدرخواست ثبت شده و می‌توانیم آن را پیگیری کنیم.").catch(() => {});
+      await telegramSend(env, message.chat.id, "در انجام درخواست مشکلی پیش آمد. لطفاً کمی بعد دوباره تلاش کن.").catch(() => {});
       return json({ ok: true, error: code });
     }
   }
