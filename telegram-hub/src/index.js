@@ -1573,8 +1573,14 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
 }
 
 async function runProjectGuardian(env) {
-  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID
-      || !env.TELEGRAM_BOT_TOKEN || !env.GITHUB_ACTIONS_TOKEN) return;
+  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.HUB_STATE) return;
+  if (!env.TELEGRAM_BOT_TOKEN || !env.GITHUB_ACTIONS_TOKEN) {
+    console.warn("project_guardian_not_configured", {
+      telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN),
+      githubTokenConfigured: Boolean(env.GITHUB_ACTIONS_TOKEN)
+    });
+    return;
+  }
   const chatId = String(env.TELEGRAM_ALLOWED_CHAT_ID);
   const ownerId = String(env.TELEGRAM_OWNER_USER_ID);
   const query = "?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId);
@@ -1701,8 +1707,12 @@ async function runSafeRecovery(env) {
 
 export default {
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(runSafeRecovery(env).catch(() => {}));
-    ctx.waitUntil(runProjectGuardian(env).catch(() => {}));
+    ctx.waitUntil(runSafeRecovery(env).catch(error => {
+      console.error("safe_recovery_run_failed", String(error?.code || error?.message || "unknown").slice(0, 160));
+    }));
+    ctx.waitUntil(runProjectGuardian(env).catch(error => {
+      console.error("project_guardian_run_failed", String(error?.code || error?.message || "unknown").slice(0, 160));
+    }));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
