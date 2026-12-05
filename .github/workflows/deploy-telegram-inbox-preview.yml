@@ -1,6 +1,12 @@
 name: Deploy SYNORA Telegram Inbox Preview
 
 on:
+  push:
+    branches:
+      - feat/github-projects-telegram-preview
+    paths:
+      - 'src/telegram-inbox-worker.js'
+      - '.github/workflows/deploy-telegram-inbox-preview.yml'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -78,3 +84,19 @@ jobs:
           npx --yes wrangler@4 secret bulk telegram-inbox-secrets.json --config wrangler.telegram-inbox-preview.toml
           rm -f telegram-inbox-secrets.json
           echo "Deployed only synora-telegram-inbox-preview. Existing Preview and Production Workers were not targeted."
+      - name: Route the existing Telegram bot to the Preview Worker
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          WEBHOOK_URL: https://synora-telegram-inbox-preview.saeidsalimissb76.workers.dev/telegram/webhook
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${WEBHOOK_URL}" \
+            --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+            --data-urlencode 'allowed_updates=["message","callback_query"]' \
+            --data-urlencode 'drop_pending_updates=false')"
+          printf '%s' "$response" | jq -e '.ok == true and .result == true' >/dev/null
+          info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          printf '%s' "$info" | jq -e --arg url "$WEBHOOK_URL" '.ok == true and .result.url == $url' >/dev/null
+          echo "Verified Telegram webhook points to the dedicated Preview Worker."
