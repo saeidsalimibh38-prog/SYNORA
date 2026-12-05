@@ -55,3 +55,31 @@ test("guardian reports only newly completed workflow runs", () => {
   assert.equal(events[0].type, "workflow_failure");
   assert.equal(events[0].id, "run-100-failure");
 });
+
+
+test("guardian treats startup_failure as a failed workflow", () => {
+  const previous = { checkedAt: 1000, issues: {}, runs: { "201": { status: "in_progress", createdAt: "2026-12-06T00:00:01Z" } } };
+  const current = { checkedAt: 2000, issues: {}, runs: { "201": { status: "completed", conclusion: "startup_failure", createdAt: "2026-12-06T00:00:01Z", name: "Preview deploy", url: "https://github.com/example/repo/actions/runs/201" } } };
+  const events = buildGuardianEvents(previous, current);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "workflow_failure");
+  assert.equal(events[0].id, "run-201-startup_failure");
+});
+
+test("guardian reports cancelled workflows separately from failures", () => {
+  const previous = { checkedAt: 1000, issues: {}, runs: { "202": { status: "in_progress", createdAt: "2026-12-06T00:00:01Z" } } };
+  const current = { checkedAt: 2000, issues: {}, runs: { "202": { status: "completed", conclusion: "cancelled", createdAt: "2026-12-06T00:00:01Z", name: "Preview checks", url: "https://github.com/example/repo/actions/runs/202" } } };
+  const events = buildGuardianEvents(previous, current);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "workflow_cancelled");
+  assert.equal(events[0].id, "run-202-cancelled");
+});
+
+test("guardian failure events remain stable while the comparison snapshot is held", () => {
+  const previous = { checkedAt: 1000, issues: {}, runs: { "203": { status: "in_progress", createdAt: "2026-12-06T00:00:01Z" } } };
+  const current = { checkedAt: 2000, issues: {}, runs: { "203": { status: "completed", conclusion: "failure", createdAt: "2026-12-06T00:00:01Z", name: "Build", url: "https://github.com/example/repo/actions/runs/203" } } };
+  const first = buildGuardianEvents(previous, current);
+  const second = buildGuardianEvents(previous, current);
+  assert.equal(first[0].id, second[0].id);
+  assert.equal(first[0].type, "workflow_failure");
+});
