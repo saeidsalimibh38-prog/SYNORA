@@ -1,0 +1,48 @@
+name: SYNORA Telegram Hub Guardian Preview Deploy
+
+on:
+  push:
+    branches:
+      - feat/project-guardian-preview
+    paths:
+      - "telegram-hub/**"
+      - ".github/workflows/synora-telegram-hub-guardian-preview-deploy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synora-telegram-hub-guardian-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telegram-hub
+    steps:
+      - name: Checkout approved Preview feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install test dependencies
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+
+      - name: Validate source and full test suite
+        run: npm run check
+
+      - name: Deploy isolated Telegram Hub Preview Worker only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret SYNORA_HUB_CLOUDFLARE_API_TOKEN" && exit 1)
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo "Missing repository secret CLOUDFLARE_ACCOUNT_ID" && exit 1)
+          npx --yes wrangler@4 deploy --config wrangler.toml
