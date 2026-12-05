@@ -1,6 +1,11 @@
 name: SYNORA Telegram Hub Preview Deploy
 
 on:
+  push:
+    branches:
+      - rebuild/telegram-hub-v1
+    paths:
+      - "telegram-hub/**"
   workflow_dispatch:
     inputs:
       confirm_preview:
