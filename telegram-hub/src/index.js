@@ -1588,7 +1588,9 @@ async function runProjectGuardian(env) {
     .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
     .slice(0, 20);
 
-  const issues = { ...(stored.snapshot?.issues || {}) };
+  const activeIssueNumbers = new Set(projects.map(project => String(Number(project.githubIssueNumber))));
+  const issues = Object.fromEntries(Object.entries(stored.snapshot?.issues || {})
+    .filter(([number]) => activeIssueNumbers.has(number)));
   const issueResults = await Promise.all(projects.map(async project => {
     try {
       const issue = await fetchGuardianIssue(env, project.githubIssueNumber);
