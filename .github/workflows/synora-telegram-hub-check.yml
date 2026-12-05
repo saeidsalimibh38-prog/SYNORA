@@ -7,6 +7,7 @@ on:
     paths:
       - "telegram-hub/**"
       - ".github/workflows/synora-telegram-hub-check.yml"
+      - ".github/workflows/synora-telegram-hub-preview-deploy.yml"
   pull_request:
     paths:
       - "telegram-hub/**"
