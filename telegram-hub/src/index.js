@@ -1634,7 +1634,7 @@ export default {
         await telegramSend(env, message.chat.id, "برای آرشیو هر Task متوقف‌شده، شناسه آن را بفرست:\n/archive_task TASK_ID");
         return json({ ok: false, error: "MANUS_TASK_ID_REQUIRED" }, 400);
       }
-      const taskId = taskId;
+      const taskId = match[1];
       await telegramSend(env, message.chat.id, "در حال بررسی Task " + taskId + " و بازیابی فایل‌های خروجی آن؛ هیچ Task تازه‌ای ساخته نمی‌شود و مقصد فقط شاخه Preview است.");
       try {
         const result = await archiveManusTaskToPreview(env, taskId);
