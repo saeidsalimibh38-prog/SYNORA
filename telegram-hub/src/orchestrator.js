@@ -5,8 +5,8 @@ const MANUS_CAPABILITIES = Object.freeze([
 
 const PATTERNS = Object.freeze({
   media: /(?:تصویر|عکس|پوستر|لوگو|ویدئو|ویدیو|انیمیشن|صدا|موزیک|image|photo|logo|poster|video|animation|audio|music)/i,
-  build: /(?:بساز|ایجاد کن|طراحی و پیاده|پیاده.?سازی|برنامه|اپلیکیشن|اپ|وب.?سایت|سایت|کد|پروژه|فایل|apk|اندروید|ربات|اسکریپت|ساخت|build|create|make|develop|implement|code|app|website|web site|android|bot|script|file|repository|repo)/i,
-  analyze: /(?:تحلیل|بررسی|خلاصه|مقایسه|استخراج|ترجمه|توضیح|پاسخ|سؤال|سوال|متن|مقاله|سند|pdf|document|summari[sz]e|analy[sz]e|translate|explain|compare|question|answer)/i,
+  build: /(?:بساز|ایجاد کن|طراحی و پیاده|پیاده.?سازی|برنامه|اپلیکیشن|(?:^|\\s)اپ(?:\\s|$)|وب.?سایت|سایت\\b|کد\\b|پروژه|فایل\\b|apk\\b|اندروید|ربات|اسکریپت|ساخت|build|create|make|develop|implement|code\\b|app\\b|website|web site|android|bot\\b|script|file\\b|repository|repo\\b)/i,
+  analyze: /(?:تحلیل|بررسی|خلاصه|مقایسه|استخراج|ترجمه|توضیح|پاسخ|سؤال|سوال|متن\\b|مقاله|سند|pdf\\b|document|summari[sz]e|analy[sz]e|translate|explain|compare|question|answer)/i,
   research: /(?:تحقیق|جستجو|منابع|منبع|مستندات|اطلاعات به.?روز|research|find sources|documentation|latest information)/i
 });
 
