@@ -254,13 +254,22 @@ function safeHttpsUrl(value) {
 
 async function registerManusWebhook(env, callbackUrl) {
   const headers = { "x-manus-api-key": env.MANUS_API_KEY };
+  const readError = data => {
+    const code = String(data?.error?.code || data?.code || data?.error_code || "").slice(0, 100);
+    const message = String(data?.error?.message || data?.message || data?.error || "").slice(0, 240);
+    return { upstream_code: code || null, upstream_message: message || null };
+  };
   const listResponse = await fetch("https://api.manus.ai/v2/webhook.list", {
     headers,
     signal: AbortSignal.timeout(10000)
   });
   const listData = await listResponse.json().catch(() => ({}));
   if (!listResponse.ok || listData.ok !== true || !Array.isArray(listData.data)) {
-    throw new Error("manus_webhook_list_failed");
+    const error = new Error("manus_webhook_list_failed");
+    error.stage = "list";
+    error.upstream_status = listResponse.status;
+    Object.assign(error, readError(listData));
+    throw error;
   }
   const existing = listData.data.find(item => item.url === callbackUrl && item.status === "active");
   if (existing) return { created: false, status: "already_active" };
@@ -272,7 +281,11 @@ async function registerManusWebhook(env, callbackUrl) {
   });
   const createData = await createResponse.json().catch(() => ({}));
   if (!createResponse.ok || createData.ok !== true || !createData.webhook?.id) {
-    throw new Error("manus_webhook_create_failed");
+    const error = new Error("manus_webhook_create_failed");
+    error.stage = "create";
+    error.upstream_status = createResponse.status;
+    Object.assign(error, readError(createData));
+    throw error;
   }
   return { created: true, status: createData.webhook.status || "active" };
 }
@@ -375,8 +388,15 @@ export default {
         try {
           const result = await registerManusWebhook(env, url.origin + "/manus/webhook");
           return json({ ok: true, webhook_registered: true, ...result });
-        } catch {
-          return json({ ok: false, error: "manus_webhook_registration_failed" }, 502);
+        } catch (error) {
+          return json({
+            ok: false,
+            error: "manus_webhook_registration_failed",
+            stage: error?.stage || "network",
+            upstream_status: Number.isInteger(error?.upstream_status) ? error.upstream_status : null,
+            upstream_code: error?.upstream_code || null,
+            upstream_message: error?.upstream_message || null
+          }, 502);
         }
       }
       return json({ ok: false, error: "method_not_allowed" }, 405);
