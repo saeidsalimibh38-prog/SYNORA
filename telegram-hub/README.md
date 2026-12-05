@@ -78,6 +78,14 @@ All v1 work stays on `rebuild/telegram-hub-v1` under `telegram-hub/`. Legacy `sr
 Every commit that changes `telegram-hub/**` on `rebuild/telegram-hub-v1` automatically runs the Preview-only deployment workflow from the default branch (push events bypass the manual confirmation input). The workflow validates all tests, deploys only `synora-telegram-hub-preview`, and provisions the GitHub Issues token from the repository secret. The branch-local workflow dispatcher is kept in sync with `main`. It does not target Production.
 
 
+## Manus artifact archive (Preview only)
+
+The owner can archive the output files from any existing Manus task without creating a new task:
+
+`/archive_task TASK_ID`
+
+The Worker verifies that the requested task belongs to the configured Manus account and is in the `stopped` state, collects downloadable attachments from task details and paginated assistant messages, and stores up to 10 validated files under `artifacts/manus/TASK_ID/` on `rebuild/telegram-hub-v1`. Each file is checked against its GitHub blob SHA and SHA-256 digest. Repeating the command for the same task is safe: an existing file is accepted only when GitHub reports the expected blob hash and size. The command is owner/group restricted and never creates a Manus task. This feature deploys only to the Preview Worker.
+
 ## Telegram control panel and persistent projects
 
 The owner-only inline keyboard provides:
