@@ -122,7 +122,7 @@ export class HubState {
       return json({ ok: true, projects });
     }
 
-    const projectMatch = url.pathname.match(/^\/projects\/([0-9a-f-]{36})(?:\/(select|bind|touch))?$/i);
+    const projectMatch = url.pathname.match(/^\/projects\/([0-9a-f-]{36})(?:\/(select|bind|touch|delete))?$/i);
     if (projectMatch) {
       const projectId = projectMatch[1];
       const action = projectMatch[2] || "read";
