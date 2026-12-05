@@ -510,7 +510,26 @@ async function handleTelegramCallback(query, env) {
     if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
     const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
     const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nTask متصل است؛ پیام بعدی ادامه همین کار خواهد بود." : "\nهنوز Task در Manus ساخته نشده است.";
-    await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo);
+    await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo,
+      project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }]] } : undefined);
+    return;
+  }
+  if (data === "project:messages") {
+    const result = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = result.project;
+    if (!project?.taskId) { await telegramSend(env, chatId, "برای پروژه فعال هنوز Task ثبت نشده است."); return; }
+    try {
+      const history = await getManusTaskMessages(env, project.taskId, { order: "desc", limit: 12 });
+      const messages = (history.messages || []).slice(0, 10).reverse();
+      const lines = messages.map(item => {
+        const role = item.type === "assistant_message" ? "Manus" : item.type === "user_message" ? "درخواست" : (item.type || "پیام");
+        const body = item.assistant_message?.content || item.user_message?.content || item.content || item.message?.content || "";
+        return body ? role + ": " + String(body).slice(0, 900) : "";
+      }).filter(Boolean);
+      await telegramSend(env, chatId, lines.length ? "آخرین پیام‌های Task:\n\n" + lines.join("\n\n").slice(0, 3500) : "در تاریخچه این Task پیام متنی قابل نمایش پیدا نشد.");
+    } catch (error) {
+      await telegramSend(env, chatId, "خواندن تاریخچه Manus ناموفق بود: " + String(error?.message || "خطای نامشخص").slice(0, 300));
+    }
     return;
   }
   if (data === "bridge:help") {
