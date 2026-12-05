@@ -1078,6 +1078,75 @@ async function handleTelegramCallback(query, env) {
   }
 }
 
+
+async function deliverRecoveredManusTask(env, job, taskId, detail) {
+  const task = detail?.task || detail?.task_detail || detail || {};
+  const status = String(task.status || task.agent_status || "").toLowerCase();
+  const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 100 }).catch(() => ({ messages: [] }));
+  const messages = Array.isArray(history.messages) ? history.messages : [];
+  const assistantMessages = messages.filter(item => item?.type === "assistant_message");
+  const resultMessage = assistantMessages.find(item => item.assistant_message?.delivery_kind === "result")
+    || assistantMessages.find(item => String(item.assistant_message?.content || item.content || item.message?.content || "").trim());
+  const message = String(task.message || task.result || resultMessage?.assistant_message?.content || resultMessage?.content || resultMessage?.message?.content || job.resultMessage || "").trim();
+  const sourceAttachments = collectManusAttachments(task.attachments, messages);
+  const updated = String(task.updated_at || task.completed_at || task.finished_at || task.created_at || status || "terminal").slice(0, 100);
+  const eventId = "recovery:" + taskId + ":" + updated;
+
+  if (status === "waiting" || status === "pending_user_input" || task.stop_reason === "ask") {
+    const question = message || "Manus برای ادامهٔ کار به پاسخ شما نیاز دارد.";
+    const options = Array.isArray(task.question_expectation?.options) ? task.question_expectation.options : [];
+    await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message: question, options, provider: "manus" });
+    await telegramSend(env, job.chatId, [question, options.length ? "گزینه‌ها:\n" + options.map((item, i) => (i + 1) + ". " + String(item)).join("\n") : "", formatProviderAttribution("manus")].filter(Boolean).join("\n\n"));
+    return { state: "waiting", eventId };
+  }
+
+  if (["running", "queued", "pending", "in_progress"].includes(status)) {
+    await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "running", detail: "Existing Manus task remains active: " + status });
+    return { state: "running", eventId };
+  }
+
+  const committedAttachments = sourceAttachments.length
+    ? await saveManusAttachmentsToGitHub(env, taskId, sourceAttachments).catch(() => [])
+    : [];
+  await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
+    eventId, message: message || "Manus اجرای Task را متوقف کرده است؛ متن نتیجهٔ قابل بازیابی دریافت نشد.",
+    provider: "manus", model: null,
+    attachments: committedAttachments.length ? committedAttachments : sourceAttachments
+  });
+
+  await telegramSend(env, job.chatId, (message || "نتیجهٔ متنی مستقلی از Manus دریافت نشد.") + "\n\n" + formatProviderAttribution("manus"));
+  const delivered = new Set();
+  const failures = [];
+  for (let i = 0; i < sourceAttachments.slice(0, 10).length; i++) {
+    try {
+      const sent = await telegramSendManusDocument(env, job.chatId, sourceAttachments[i]);
+      if (sent?.validation?.ok) delivered.add(i);
+      else failures.push({ fileName: sourceAttachments[i].file_name || sourceAttachments[i].filename || "output", reason: "artifact_validation_not_confirmed" });
+    } catch (error) {
+      failures.push({ fileName: sourceAttachments[i].file_name || sourceAttachments[i].filename || "output", reason: String(error?.code || error?.message || "telegram_delivery_failed").slice(0, 160) });
+    }
+  }
+  const archiveVerified = sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
+    && committedAttachments.every(item => item.verification?.githubIntegrity === true);
+  const telegramDelivered = delivered.size;
+  const warnings = [];
+  if (sourceAttachments.length && telegramDelivered !== sourceAttachments.length) warnings.push("تحویل همهٔ فایل‌ها به تلگرام تأیید نشد.");
+  if (sourceAttachments.length && !archiveVerified) warnings.push("یکپارچگی آرشیو GitHub تأیید نشد.");
+  if (!message && !sourceAttachments.length) warnings.push("متن یا فایل خروجی قابل بازیابی نبود.");
+  const qualityStatus = !message && !sourceAttachments.length ? "failed" : warnings.length ? "warning" : "passed";
+  await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
+    status: qualityStatus, checkedAt: Date.now(), expectedArtifacts: requestExpectsArtifact(job.text),
+    receivedArtifacts: sourceAttachments.length,
+    validatedArtifacts: committedAttachments.filter(item => item.verification?.ok).length,
+    archiveVerified, telegramDelivered, artifactError: null,
+    deliveryFailures: failures.slice(0, 10), warnings
+  });
+  if (warnings.length) {
+    await telegramSend(env, job.chatId, "⚠️ بازیابی نتیجه انجام شد، اما نیازمند توجه است:\n" + warnings.join("\n"));
+  }
+  return { state: qualityStatus, eventId };
+}
+
 async function runSafeRecovery(env) {
   if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN) return;
   const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
@@ -1093,13 +1162,19 @@ async function runSafeRecovery(env) {
         continue;
       }
       const detail = await getManusTaskDetail(env, job.taskId);
-      const task = detail?.task || {};
+      const task = detail?.task || detail?.task_detail || {};
       const status = String(task.status || task.agent_status || "").toLowerCase();
       if (["running", "pending", "queued", "in_progress"].includes(status)) {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "running", detail: "The existing Manus task is still active: " + status });
+      } else if (["waiting", "pending_user_input"].includes(status) || task.stop_reason === "ask") {
+        const result = await deliverRecoveredManusTask(env, job, job.taskId, detail);
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "waiting", detail: "Existing Manus task is waiting for user input." });
+      } else if (["stopped", "completed", "complete", "failed", "error"].includes(status)) {
+        await deliverRecoveredManusTask(env, job, job.taskId, detail);
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "completed", detail: "Recovered final result from the existing Manus task." });
       } else {
-        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Manus task status requires review: " + status : "Manus task status unavailable." });
-        await telegramSend(env, job.chatId, "⚠️ SYNORA یک درخواست نیازمند بررسی پیدا کرد. Task قبلی حفظ شده و اجرای تازه‌ای ساخته نشده است. وضعیت Manus: " + (status || "نامشخص") + "\\nبرای مشاهده نتیجه از /status و شناسهٔ همان درخواست استفاده کن.");
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Unrecognized Manus task status requires review: " + status : "Manus task status unavailable." });
+        await telegramSend(env, job.chatId, "⚠️ SYNORA وضعیت Task قبلی را تشخیص نداد و برای جلوگیری از اجرای تکراری آن را به بررسی دستی سپرد. وضعیت Manus: " + (status || "نامشخص"));
       }
     } catch {
       await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "release" }).catch(() => {});
