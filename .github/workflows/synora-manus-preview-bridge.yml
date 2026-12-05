@@ -14,12 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Validate Preview bridge secret
+      - name: Validate Preview bridge and GitHub comment credentials
         env:
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "$SYNORA_BRIDGE_SECRET" ]; then echo "::error::Repository secret SYNORA_BRIDGE_SECRET is missing."; exit 1; fi
+          if [ -z "$GH_TOKEN" ]; then echo "::error::Repository secret SYNORA_GITHUB_ACTIONS_TOKEN is missing; stopping before creating a Manus task."; exit 1; fi
       - name: Submit issue to isolated Preview Worker
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
