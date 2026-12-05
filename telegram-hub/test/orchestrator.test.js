@@ -115,8 +115,8 @@ test("continue button arms the selected project even when the next request has n
     activeProject: selected
   });
   assert.equal(result.project.id, projectB.id);
-  assert.equal(result.mode, "start");
-  assert.equal(result.reason, "explicitly_opened_empty_project");
+  assert.equal(result.mode, "continue");
+  assert.equal(result.reason, "continue_button_selected");
 });
 
 test("an armed continuation flag is not inferred from another project's active state", () => {
@@ -159,6 +159,6 @@ test("an explicitly selected GitHub-linked project can receive its first Manus r
     activeProject: project
   });
   assert.equal(result.project.id, project.id);
-  assert.equal(result.mode, "continue");
-  assert.equal(result.reason, "continue_button_selected");
+  assert.equal(result.mode, "start");
+  assert.equal(result.reason, "explicitly_opened_empty_project");
 });
