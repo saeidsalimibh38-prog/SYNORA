@@ -1837,12 +1837,26 @@ export default {
       }
       const status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
       const enabled = status.settings?.enabled === true;
-      await telegramSend(env, message.chat.id,
-        "🛡 نگهبان هوشمند پروژه‌ها: " + (enabled ? "فعال" : "خاموش")
-        + "\nبررسی خودکار هر ۵ دقیقه انجام می‌شود."
-        + "\nفرمان‌ها: /guardian on و /guardian off"
-        + "\nاین نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد.");
-      return json({ ok: true, guardian: enabled });
+      const snapshot = status.snapshot || null;
+      const health = snapshot?.health || null;
+      const report = [
+        "🛡 گزارش نگهبان هوشمند پروژه‌ها",
+        "",
+        "وضعیت: " + (enabled ? "فعال" : "خاموش"),
+        "بررسی زمان‌بندی‌شده: هر ۵ دقیقه",
+        "آخرین بررسی: " + (snapshot?.checkedAt ? new Date(snapshot.checkedAt).toLocaleString("fa-IR") : "هنوز ثبت نشده"),
+        "تعداد Issueهای پایش‌شده: " + Object.keys(snapshot?.issues || {}).length,
+        "تعداد گردش‌کارهای پایش‌شده: " + Object.keys(snapshot?.runs || {}).length,
+        "دسترسی GitHub Actions: " + (health ? (health.githubActions === "ok" ? "سالم" : "خطا") : "هنوز بررسی نشده"),
+        "خواندن Issueها: " + (health ? (health.issueReads === "ok" ? "سالم" : "نیازمند بررسی (" + Number(health.issueReadFailures || 0) + ")") : "هنوز بررسی نشده"),
+        "ارسال هشدارها: " + (health ? (health.notifications === "ok" ? "سالم" : "نیازمند بررسی (" + Number(health.notificationFailures || 0) + ")") : "هنوز بررسی نشده"),
+        health?.lastError ? "جزئیات آخرین خطا: " + String(health.lastError).slice(0, 180) : "",
+        "",
+        "فرمان‌ها: /guardian on و /guardian off",
+        "این نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد."
+      ].filter(Boolean).join("\\n");
+      await telegramSend(env, message.chat.id, report);
+      return json({ ok: true, guardian: enabled, checkedAt: snapshot?.checkedAt || null, health });
     }
 
 
