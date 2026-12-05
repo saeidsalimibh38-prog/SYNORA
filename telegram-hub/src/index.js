@@ -56,6 +56,25 @@ async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
   return result.result;
 }
 
+async function telegramSendLongText(env, chatId, value, prefix = "") {
+  const text = String(value || "");
+  const max = 3400;
+  const chunks = [];
+  let remaining = text;
+  while (remaining.length > max) {
+    let splitAt = remaining.lastIndexOf("\n", max);
+    if (splitAt < max * 0.55) splitAt = remaining.lastIndexOf(" ", max);
+    if (splitAt < max * 0.55) splitAt = max;
+    chunks.push(remaining.slice(0, splitAt));
+    remaining = remaining.slice(splitAt).replace(/^\n|^\s+/, "");
+  }
+  if (remaining) chunks.push(remaining);
+  for (let i = 0; i < chunks.length; i++) {
+    const label = chunks.length > 1 ? prefix + "بخش " + (i + 1) + " از " + chunks.length + "\n" : prefix;
+    await telegramSend(env, chatId, label + chunks[i], null);
+  }
+}
+
 function safeTelegramFilename(value) {
   const name = String(value || "manus-output.bin").normalize("NFKC")
     .replace(/[\\/]/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-")
@@ -507,7 +526,7 @@ function safeDiagnosticMessage(value) {
     .replace(/(api[_ -]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
     .replace(/[\r\n]+/g, " ")
     .trim()
-    .slice(0, 620);
+    .slice(0, 3000);
 }
 
 function buildManusDiagnostics(detail, history, webhookEvents = []) {
@@ -544,7 +563,7 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
 
   // Put the newest tool calls first. The Telegram message is length-limited,
   // so generic event rows must never crowd out the evidence needed to diagnose failures.
-  const toolEvents = messages.filter(item => item?.type === "tool_used" || item?.type === "tool_call" || item?.type === "tool_result").slice(0, 10);
+  const toolEvents = messages.filter(item => item?.type === "tool_used" || item?.type === "tool_call" || item?.type === "tool_result").slice(0, 25);
   if (toolEvents.length) {
     rows.push("آخرین فراخوانی‌های ابزار (جدیدترین ابتدا):");
     for (const item of toolEvents) {
@@ -564,14 +583,14 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
     rows.push("رویداد اجرای ابزار در خروجی verbose مشاهده نشد.");
   }
 
-  const errors = messages.filter(item => item?.type === "error_message").slice(0, 5);
+  const errors = messages.filter(item => item?.type === "error_message").slice(0, 20);
   for (const item of errors) {
     const error = item.error_message || {};
     rows.push("خطای Manus · " + safeDiagnosticMessage(error.error_type || "unknown")
       + " · " + safeDiagnosticMessage(error.content || ""));
   }
 
-  const recent = messages.slice(0, 8);
+  const recent = messages.slice(0, 20);
   for (const [index, item] of recent.entries()) {
     const type = String(item?.type || item?.event_type || "unknown");
     const payload = item?.assistant_message || item?.user_message || item?.status_update || item?.message || item;
@@ -594,7 +613,7 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
     }
   }
 
-  return rows.join("\n").slice(0, 3700);
+  return rows.join("\n");
 }
 
 
@@ -716,10 +735,10 @@ async function handleTelegramCallback(query, env) {
           + (error.requestId ? " · Request ID " + error.requestId : "");
       })
     ];
-    await telegramSend(env, chatId, lines.join("\n\n").slice(0, 3900));
+    await telegramSendLongText(env, chatId, lines.join("\n\n"), "گزارش تشخیصی · ");
     if (history) {
-      const assistantTail = buildManusAssistantTail(history, 4);
-      for (const message of assistantTail) await telegramSend(env, chatId, message);
+      const assistantTail = buildManusAssistantTail(history, 12);
+      for (const message of assistantTail) await telegramSendLongText(env, chatId, message, "");
     }
     return;
   }
