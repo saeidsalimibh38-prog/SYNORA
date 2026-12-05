@@ -61,7 +61,11 @@ export function listProviders(env = {}) {
     mode: provider.mode,
     capabilities: [...provider.capabilities],
     configured: isConfigured(env, provider),
-    available: provider.id === "manus" ? isConfigured(env, provider) : provider.mode === "text" && isConfigured(env, provider)
+    available: provider.id === "manus"
+      ? isConfigured(env, provider)
+      : provider.id === "openrouter"
+        ? isConfigured(env, provider) && Boolean(String(env.OPENROUTER_MODEL || "").trim())
+        : provider.mode === "text" && isConfigured(env, provider)
   }));
 }
 
