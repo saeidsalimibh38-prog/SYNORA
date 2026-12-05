@@ -329,7 +329,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
   throw lastError || new Error("TEXT_PROVIDER_REQUEST_FAILED");
 }
 
-async function acceptRequest(message, update, env, statusRef = {}, attachmentDocument = null) {
+async function acceptRequest(message, update, env, statusRef = {}, attachmentDocument = null, workerOrigin = "") {
   const parsed = parseBridgePrefix(cleanRequestText(message.text));
   const text = parsed.text;
   if (!text) {
@@ -389,6 +389,8 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
       });
     }
     const continuing = Boolean(project.taskId);
+    if (!workerOrigin) throw new Error("MANUS_WEBHOOK_ORIGIN_MISSING");
+    await registerManusWebhook(env, workerOrigin.replace(/\/$/, "") + "/manus/webhook");
     const job = await submitToManus(saved.job, env, project, attachmentDocument);
     await setJobStatus(env, job.id, message.chat.id, "⏳ Manus درخواست را پذیرفت و در حال انجام آن است. به‌محض دریافت نتیجه همین پیام به‌روزرسانی می‌شود.");
     return {
@@ -461,6 +463,26 @@ function safeHttpsUrl(value) {
   } catch {
     return null;
   }
+}
+
+function normalizeManusAttachment(file) {
+  if (!file || typeof file !== "object") return null;
+  const url = safeHttpsUrl(file.url);
+  if (!url) return null;
+  const fileName = safeTelegramFilename(file.file_name || file.filename || file.name || "manus-output.bin");
+  const mimeType = String(file.mime_type || file.content_type || file.mimeType || "application/octet-stream").slice(0, 120);
+  const sizeBytes = Number(file.size_bytes || file.size || 0);
+  return { ...file, url, file_name: fileName, filename: fileName, mime_type: mimeType, size_bytes: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0 };
+}
+
+function collectManusAttachments(detailAttachments, messages) {
+  const fromDetail = (Array.isArray(detailAttachments) ? detailAttachments : []).map(normalizeManusAttachment).filter(Boolean);
+  if (fromDetail.length) return fromDetail;
+  const latestOutput = (Array.isArray(messages) ? messages : []).find(item => {
+    if (item?.type !== "assistant_message") return false;
+    return (item.assistant_message?.attachments || []).some(file => normalizeManusAttachment(file));
+  });
+  return (latestOutput?.assistant_message?.attachments || []).map(normalizeManusAttachment).filter(Boolean);
 }
 
 async function registerManusWebhook(env, callbackUrl) {
@@ -561,17 +583,17 @@ async function handleManusWebhook(request, env) {
       ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, prompt + "\n\n" + formatProviderAttribution("manus"));
     } else {
-      let sourceAttachments = Array.isArray(detail.attachments) ? detail.attachments : [];
-      if (sourceAttachments.length === 0) {
+      let historyMessages = [];
+      if (!Array.isArray(detail.attachments) || detail.attachments.length === 0
+        || !detail.attachments.some(file => normalizeManusAttachment(file))) {
         try {
-          const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 20 });
-          sourceAttachments = (history.messages || [])
-            .filter(item => item.type === "assistant_message")
-            .flatMap(item => item.assistant_message?.attachments || []);
+          const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 100 });
+          historyMessages = history.messages || [];
         } catch {
-          sourceAttachments = [];
+          historyMessages = [];
         }
       }
+      const sourceAttachments = collectManusAttachments(detail.attachments, historyMessages);
 
       await setJobStatus(env, job.id, job.chatId, "🔍 نتیجه آماده شد؛ در حال کنترل کیفیت متن و فایل‌های خروجی...");
       let committedAttachments = [];
@@ -1144,7 +1166,7 @@ export default {
         await reportStatus(message, env);
         return json({ ok: true, status: true });
       }
-      const result = await acceptRequest(message, update, env, statusRef, repliedDocument);
+      const result = await acceptRequest(message, update, env, statusRef, repliedDocument, url.origin);
       return json({ ok: true, ...result });
     } catch (error) {
       const code = error.code || "REQUEST_FAILED";
