@@ -23,7 +23,10 @@ jobs:
           set -euo pipefail
           test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
           info="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          me="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe")"
           printf '%s' "$info" | jq -e '.ok == true' >/dev/null
+          printf '%s' "$me" | jq -e '.ok == true' >/dev/null
+          printf 'Telegram bot identity: @%s (id %s)\n' "$(printf '%s' "$me" | jq -r '.result.username')" "$(printf '%s' "$me" | jq -r '.result.id')"
           url="$(printf '%s' "$info" | jq -r '.result.url // empty')"
           pending="$(printf '%s' "$info" | jq -r '.result.pending_update_count // 0')"
           echo "CURRENT_WEBHOOK_URL=$url" >> "$GITHUB_OUTPUT"
@@ -36,6 +39,8 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WEBHOOK_URL: ${{ steps.webhook.outputs.CURRENT_WEBHOOK_URL }}
         run: |
           set -euo pipefail
@@ -51,6 +56,13 @@ jobs:
           names="$(printf '%s' "$scripts" | jq -r '.result[].id' | grep -Ei 'telegram|inbox|hub' || true)"
           echo "Telegram-related Worker scripts in this Cloudflare account:"
           printf '%s\n' "${names:-NONE_FOUND}"
+          echo "Read-only Wrangler inventory for both Telegram Workers (secret names only):"
+          npm install --no-save --ignore-scripts --no-audit wrangler@4 >/dev/null
+          for worker in synora-telegram-hub-preview synora-telegram-inbox-preview; do
+            echo "Worker: $worker"
+            npx wrangler secret list --name "$worker" 2>&1 | jq -r '.[].name' | sort || true
+            npx wrangler deployments list --name "$worker" 2>&1 | head -n 25 || true
+          done
           if printf '%s\n' "$names" | grep -Fxq "$candidate"; then
             echo "Matching Worker settings (binding names/types only; no secret values):"
             settings="$(curl --fail --silent --show-error --max-time 20 \
