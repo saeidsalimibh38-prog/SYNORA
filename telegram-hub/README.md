@@ -14,6 +14,7 @@ A clean, private-first Telegram AI hub. This folder is the new implementation bo
 ## v1 scope
 
 1. Telegram webhook + health endpoint.
+2. Isolated Manus API v2 adapter with task creation, message polling, and follow-up support.
 2. Owner/group authorization and safe update idempotency.
 3. Text requests and bounded document attachments.
 4. Central request parser/planner interface.
