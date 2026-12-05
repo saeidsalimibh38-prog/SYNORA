@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   send-to-manus:
-    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, 'من تأیید می‌کنم این درخواست برای اجرای SYNORA به Manus ارسال شود.')
+    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '- [x] من تأیید می‌کنم این درخواست برای اجرای SYNORA به Manus ارسال شود.')
     concurrency:
       group: synora-bridge-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
