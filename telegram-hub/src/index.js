@@ -341,6 +341,28 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "SYNORA Telegram Hub", version: "1.2.0", mode: "telegram-to-manus-auto-delivery" });
     }
+    if (request.method === "POST" && url.pathname === "/internal/telegram/send") {
+      if (!env.GITHUB_ACTIONS_TOKEN || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_CHAT_ID) {
+        return json({ ok: false, error: "not_configured" }, 503);
+      }
+      const authorization = request.headers.get("authorization") || "";
+      const match = authorization.match(/^Bearer\\s+(.+)$/i);
+      if (!match || !constantTimeEqual(match[1], env.GITHUB_ACTIONS_TOKEN)) {
+        return json({ ok: false, error: "unauthorized" }, 401);
+      }
+      let payload;
+      try { payload = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      const chatId = String(payload.chat_id || "");
+      const messageText = String(payload.text || "").trim();
+      if (chatId !== String(env.TELEGRAM_ALLOWED_CHAT_ID)) return json({ ok: false, error: "chat_not_allowed" }, 403);
+      if (!messageText || messageText.length > 3900) return json({ ok: false, error: "invalid_message" }, 400);
+      try {
+        await telegramSend(env, chatId, messageText);
+        return json({ ok: true, delivered: true });
+      } catch {
+        return json({ ok: false, error: "telegram_delivery_failed" }, 502);
+      }
+    }
     if (request.method === "POST" && url.pathname === "/manus/webhook") {
       return handleManusWebhook(request, env);
     }
