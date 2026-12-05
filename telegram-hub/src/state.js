@@ -56,13 +56,32 @@ export class HubState {
           state: "received", dispatchState: "pending", provider: input.plan?.provider || "auto",
           taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, errorCode: null, resultMessage: null,
           attachments: [], inputAttachments: Array.isArray(input.inputAttachments) ? input.inputAttachments.slice(0, 5).map(item => ({ fileName: String(item?.fileName || "attachment.bin").slice(0, 120), mimeType: String(item?.mimeType || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Math.min(15 * 1024 * 1024, Number(item?.sizeBytes) || 0)) })) : [], completionEventId: null,
-          createdAt: now, updatedAt: now
+          createdAt: now, updatedAt: now, lastProgressAt: now,
+          startedAt: null, finishedAt: null, attemptCount: 0, completionEventId: null,
+          lifecycle: [{ type: "received", at: now }]
         };
         await txn.put("job:" + job.id, job);
         await txn.put("update:" + updateId, { jobId: job.id, createdAt: now });
         return { duplicate: false, job };
       });
       return json({ ok: true, ...result }, result.job ? 200 : 500);
+    }
+
+    if (url.pathname === "/jobs/stale" && request.method === "GET") {
+      const chatId = String(url.searchParams.get("chatId") || "");
+      const ownerId = String(url.searchParams.get("ownerId") || "");
+      if (!chatId || !ownerId) return json({ ok: false, error: "invalid_job_owner" }, 400);
+      const now = Date.now();
+      const stored = await this.ctx.storage.list({ prefix: "job:" });
+      const jobs = [];
+      for (const [, job] of stored) {
+        if (!job || job.chatId !== chatId || job.ownerId !== ownerId) continue;
+        if (["dispatching", "running"].includes(job.state) && now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) >= 5 * 60 * 1000) {
+          jobs.push({ id: job.id, state: job.state, provider: job.provider, taskId: job.taskId, createdAt: job.createdAt, updatedAt: job.updatedAt, lastProgressAt: job.lastProgressAt || job.updatedAt });
+        }
+      }
+      jobs.sort((a, b) => Number(a.lastProgressAt || 0) - Number(b.lastProgressAt || 0));
+      return json({ ok: true, jobs: jobs.slice(0, 20), checkedAt: now });
     }
 
     if (url.pathname === "/jobs" && request.method === "GET") {
@@ -278,9 +297,14 @@ export class HubState {
           const job = await txn.get("job:" + jobId);
           if (!job) return { found: false };
           if (job.dispatchState !== "pending") return { found: true, acquired: false, job };
+          const now = Date.now();
           job.dispatchState = "dispatching";
           job.state = "dispatching";
-          job.updatedAt = Date.now();
+          job.startedAt = job.startedAt || now;
+          job.lastProgressAt = now;
+          job.attemptCount = Number(job.attemptCount || 0) + 1;
+          job.updatedAt = now;
+          job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "dispatching", at: now }].slice(-30);
           await txn.put("job:" + jobId, job);
           return { found: true, acquired: true, job };
         });
@@ -293,7 +317,10 @@ export class HubState {
         if (!job) return json({ ok: false, error: "not_found" }, 404);
         if (input.statusMessageId !== undefined) job.statusMessageId = Number(input.statusMessageId);
         if (input.statusText !== undefined) job.statusText = String(input.statusText).slice(0, 3900);
-        job.updatedAt = Date.now();
+        const now = Date.now();
+        job.updatedAt = now;
+        job.lastProgressAt = now;
+        job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "progress", at: now, statusText: String(input.statusText || "").slice(0, 240) }].slice(-30);
         await this.ctx.storage.put("job:" + jobId, job);
         return json({ ok: true, job });
       }
@@ -303,6 +330,10 @@ export class HubState {
         const result = await this.ctx.storage.transaction(async txn => {
           const job = await txn.get("job:" + jobId);
           if (!job) return null;
+          const now = Date.now();
+          const terminal = ["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state);
+          if (action === "completion" && input.eventId && job.completionEventId === String(input.eventId)) return { ...job, duplicateCompletion: true };
+          if (terminal && ["completion", "failure", "waiting", "verification"].includes(action)) return { ...job, ignoredTerminalUpdate: true };
           if (action === "bridge") {
             if (!Number.isSafeInteger(Number(input.issueNumber)) || typeof input.issueUrl !== "string" || !input.issueUrl.startsWith("https://github.com/")) return false;
             job.githubIssueNumber = Number(input.issueNumber);
@@ -316,6 +347,9 @@ export class HubState {
             job.projectId = input.projectId ? String(input.projectId) : null;
             job.dispatchState = "submitted";
             job.state = "running";
+            job.startedAt = job.startedAt || now;
+            job.lastProgressAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "submitted", at: now, provider: job.provider }].slice(-30);
             await txn.put("task:" + job.taskId, job.id);
             if (job.projectId) {
               const project = await txn.get("project:" + job.projectId);
@@ -335,6 +369,8 @@ export class HubState {
             job.dispatchState = "failed";
             job.state = "error";
             job.errorCode = String(input.errorCode || "MANUS_SUBMISSION_FAILED");
+            job.finishedAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "failed", at: now, code: job.errorCode }].slice(-30);
           } else if (action === "completion") {
             job.state = "completed";
             job.resultMessage = String(input.message || "");
@@ -342,6 +378,9 @@ export class HubState {
             job.model = input.model ? String(input.model).slice(0, 160) : null;
             job.attachments = Array.isArray(input.attachments) ? input.attachments : [];
             job.completionEventId = String(input.eventId || "");
+            job.finishedAt = now;
+            job.lastProgressAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "completed", at: now, eventId: job.completionEventId || null }].slice(-30);
           } else if (action === "verification") {
             const status = ["passed", "warning", "failed"].includes(input.status) ? input.status : "warning";
             job.quality = {
@@ -360,12 +399,21 @@ export class HubState {
               warnings: Array.isArray(input.warnings) ? input.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : []
             };
             job.state = status === "passed" ? "completed" : status === "failed" ? "completed_with_errors" : "completed_with_warnings";
+            job.finishedAt = now;
+            job.lastProgressAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "verified", at: now, quality: status }].slice(-30);
           } else {
             job.state = "waiting";
             job.resultMessage = String(input.message || "");
             job.questionOptions = Array.isArray(input.options) ? input.options : [];
+            job.lastProgressAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "waiting", at: now }].slice(-30);
           }
-          job.updatedAt = Date.now();
+          job.updatedAt = now;
+          if (action === "bridge") {
+            job.lastProgressAt = now;
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "bridged", at: now }].slice(-30);
+          }
           if (job.projectId && ["completion", "waiting", "failure", "verification"].includes(action)) {
             const project = await txn.get("project:" + job.projectId);
             if (project) {
