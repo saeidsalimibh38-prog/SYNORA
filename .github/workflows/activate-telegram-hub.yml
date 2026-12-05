@@ -45,7 +45,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           GITHUB_ACTIONS_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
         run: |
@@ -53,7 +53,7 @@ jobs:
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET GITHUB_ACTIONS_TOKEN; do
             test -n "${!name:-}" || { echo "::error::Missing required secret: $name"; exit 1; }
           done
-          # The config keeps the existing script name and HUB_STATE Durable Object namespace.
+          # Keep the existing Worker, script name, and HUB_STATE Durable Object namespace.
           npx --yes wrangler@4 deploy --config wrangler.toml
           printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN --config wrangler.toml
           printf '%s' "$TELEGRAM_WEBHOOK_SECRET" | npx --yes wrangler@4 secret put TELEGRAM_WEBHOOK_SECRET --config wrangler.toml
@@ -61,9 +61,9 @@ jobs:
           curl --fail --silent --show-error --max-time 15 https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev/health | jq -e '.ok == true and .service == "SYNORA Telegram Hub"' >/dev/null
           echo "Hub Worker deployed and health check passed."
 
-      - name: Move the existing Telegram bot webhook to the Hub Worker
+      - name: Move the main Telegram bot webhook to the Hub Worker
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
