@@ -6,6 +6,10 @@ workers_dev = true
 [observability]
 enabled = true
 
+[vars]
+TELEGRAM_ALLOWED_CHAT_ID = "-5338351363"
+TELEGRAM_OWNER_USER_ID = "5777213371"
+
 [[durable_objects.bindings]]
 name = "HUB_STATE"
 class_name = "HubState"
