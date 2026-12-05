@@ -1577,10 +1577,13 @@ async function runProjectGuardian(env) {
   const stored = await stateRequest(env, "/guardian" + query);
   if (stored.settings?.enabled !== true) return;
 
-  const [projectData, workflowRuns] = await Promise.all([
-    stateRequest(env, "/projects" + query),
-    fetchGuardianWorkflowRuns(env)
-  ]);
+  const projectData = await stateRequest(env, "/projects" + query);
+  let workflowRuns = Object.values(stored.snapshot?.runs || {});
+  try {
+    workflowRuns = await fetchGuardianWorkflowRuns(env);
+  } catch {
+    // Keep the last known workflow snapshot if GitHub Actions read access is temporarily unavailable.
+  }
   const projects = (projectData.projects || [])
     .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
     .slice(0, 20);
