@@ -7,6 +7,8 @@ test("provider catalog separates active adapters from planned integrations", () 
   assert.equal(items.find(item => item.id === "manus").available, true);
   assert.equal(items.find(item => item.id === "gemini").available, true);
   assert.equal(items.find(item => item.id === "openrouter").available, false);
+  assert.equal(listProviders({ OPENROUTER_API_KEY: "key" }).find(item => item.id === "openrouter").available, false);
+  assert.equal(listProviders({ OPENROUTER_API_KEY: "key", OPENROUTER_MODEL: "openrouter/free" }).find(item => item.id === "openrouter").available, true);
   assert.equal(items.find(item => item.id === "deepseek").mode, "planned");
   assert.equal(items.find(item => item.id === "chatgpt").available, false);
 });
