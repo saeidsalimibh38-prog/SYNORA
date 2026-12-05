@@ -137,7 +137,7 @@ async function reportStatus(message, env) {
 
 async function getSelectedProvider(env) {
   const setting = await stateRequest(env, "/settings/provider");
-  return setting.provider || "auto";
+  return setting.mode === "manual" ? (setting.provider || "auto") : "auto";
 }
 
 async function submitToTextProvider(job, provider, env, fallbackProvider = null) {
@@ -478,7 +478,7 @@ export default {
         await telegramSend(env, message.chat.id, "این عامل هنوز آماده نیست. ابتدا Secret مربوط به آن را در Worker ثبت کن.");
         return json({ ok: false, error: "provider_not_configured" });
       }
-      await stateRequest(env, "/settings/provider", "POST", { provider: selected });
+      await stateRequest(env, "/settings/provider", "POST", { provider: selected, mode: selected === "auto" ? "auto" : "manual" });
       await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
       return json({ ok: true, provider: selected });
     }
