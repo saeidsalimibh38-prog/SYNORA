@@ -99,12 +99,21 @@ export function buildGuardianEvents(previous, current) {
     const newlyCompleted = old && old.status !== "completed";
     const newlyObserved = !old && Date.parse(run.createdAt) > Number(previous.checkedAt || 0);
     if (!newlyCompleted && !newlyObserved) continue;
-    if (run.conclusion === "failure" || run.conclusion === "timed_out" || run.conclusion === "action_required") {
+    if (["failure", "timed_out", "action_required", "startup_failure"].includes(run.conclusion)) {
       events.push({
         id: "run-" + id + "-" + run.conclusion,
         type: "workflow_failure",
         title: run.name,
         detail: "اجرای GitHub Actions با نتیجه «" + run.conclusion + "» تمام شد.",
+        url: run.url,
+        branch: run.branch
+      });
+    } else if (run.conclusion === "cancelled") {
+      events.push({
+        id: "run-" + id + "-cancelled",
+        type: "workflow_cancelled",
+        title: run.name,
+        detail: "اجرای GitHub Actions لغو شد؛ این وضعیت به‌عنوان شکست Build ثبت نشده است.",
         url: run.url,
         branch: run.branch
       });
