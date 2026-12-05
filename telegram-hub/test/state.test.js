@@ -513,3 +513,41 @@ test("stale recovery queue excludes jobs already resolved by recovery", async ()
   assert.equal(body.jobs.length, 1);
   assert.equal(body.jobs[0].taskId, "recovery-filter-9104");
 });
+
+
+test("completed text-provider jobs retain their project link and update project state", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const projectResponse = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", name: "Text project" })
+  }));
+  const project = (await projectResponse.json()).project;
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 88001, chatId: "-1001", ownerId: "42", text: "Explain APIs" })
+  }));
+  const job = (await intake.json()).job;
+  const response = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ eventId: "provider:" + job.id, message: "Answer", provider: "gemini", model: "test-model", projectId: project.id })
+  }));
+  const completed = (await response.json()).job;
+  const savedProject = (await (await hub.fetch(new Request("https://hub-state/projects/" + project.id))).json()).project;
+  assert.equal(completed.projectId, project.id);
+  assert.equal(savedProject.lastJobId, job.id);
+  assert.equal(savedProject.state, "completed");
+  assert.equal(savedProject.provider, "gemini");
+  assert.equal(savedProject.model, "test-model");
+});
+
+test("expired in-flight Telegram delivery is moved to review, never resent", async () => {
+  const storage = new MemoryStorage();
+  storage.data.set("delivery:stale-message", { state: "sending", claimedAt: Date.now() - 3 * 60 * 1000 });
+  const hub = new HubState({ storage });
+  const response = await hub.fetch(new Request("https://hub-state/deliveries/stale-message/claim", { method: "POST" }));
+  const result = await response.json();
+  assert.equal(result.acquired, false);
+  assert.equal(result.state, "review");
+  assert.equal(result.stale, true);
+  assert.equal(storage.data.get("delivery:stale-message").state, "review");
+});
