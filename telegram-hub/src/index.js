@@ -398,7 +398,10 @@ export default {
             stage: error?.stage || "network",
             upstream_status: Number.isInteger(error?.upstream_status) ? error.upstream_status : null,
             upstream_code: error?.upstream_code || null,
-            upstream_message: error?.upstream_message || null
+            upstream_message: error?.upstream_message || null,
+            upstream_ok: typeof error?.upstream_ok === "boolean" ? error.upstream_ok : null,
+            upstream_data_type: error?.upstream_data_type || null,
+            upstream_keys: error?.upstream_keys || null
           }, 502);
         }
       }
