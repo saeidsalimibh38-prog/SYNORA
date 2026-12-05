@@ -1,0 +1,34 @@
+name: SYNORA Worker Check
+
+on:
+  push:
+    branches:
+      - synora-web-worker
+      - synora-image-integration-20261202
+      - fix/video-template-newline-stage-1
+    paths:
+      - 'src/worker.js'
+      - 'scripts/check-ui.mjs'
+      - '.github/workflows/synora-worker-check.yml'
+  pull_request:
+    branches:
+      - synora-web-worker
+    paths:
+      - 'src/worker.js'
+      - 'scripts/check-ui.mjs'
+      - '.github/workflows/synora-worker-check.yml'
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check Worker JavaScript syntax
+        run: node --check src/worker.js
+      - name: Install Worker module dependencies
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Check generated WEB_APP scripts
+        run: node scripts/check-ui.mjs

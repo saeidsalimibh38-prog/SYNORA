@@ -1,0 +1,8 @@
+.git
+.github
+.env
+.env.*
+node_modules
+npm-debug.log*
+coverage
+.DS_Store

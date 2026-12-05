@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send-to-manus-preview:
-    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->')
+    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

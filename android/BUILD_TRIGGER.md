@@ -1,0 +1,1 @@
+Native Android dashboard build trigger. The actual application source is in app/src/main/java/com/synora/app/MainActivity.java.\n

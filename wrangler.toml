@@ -1,0 +1,48 @@
+name = "synora-web"
+main = "src/worker.js"
+compatibility_date = "2026-11-27"
+workers_dev = true
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[observability.issues]
+enabled = true
+
+[[kv_namespaces]]
+binding = "SYNORA_HISTORY"
+id = "54e3e8a19a4d4707bc47c4517f944349"
+
+[[ratelimits]]
+name = "SYNORA_RATE_LIMITER"
+namespace_id = "861203011245"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+[[durable_objects.bindings]]
+name = "SYNORA_IDEMPOTENCY"
+class_name = "IdempotencyStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["IdempotencyStore"]
+
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[ai]
+binding = "AI"
