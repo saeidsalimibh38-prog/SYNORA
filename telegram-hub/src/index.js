@@ -1,6 +1,7 @@
 import { HubState } from "./state.js";
 import { createManusTask, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
+import { createTelegramInboxIssue } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -74,6 +75,26 @@ async function submitToManus(job, env) {
   }
 }
 
+
+async function submitToGitHubInbox(job, message, env) {
+  const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
+  if (!claim.acquired) return claim.job;
+  try {
+    const issue = await createTelegramInboxIssue(env, {
+      job, chatId: message.chat.id, ownerId: message.from.id, text: job.text
+    });
+    const saved = await stateRequest(env, "/jobs/" + job.id + "/bridge", "POST", {
+      issueNumber: issue.number, issueUrl: issue.url
+    });
+    return saved.job;
+  } catch (error) {
+    await stateRequest(env, "/jobs/" + job.id + "/failure", "POST", {
+      errorCode: error.code || "GITHUB_BRIDGE_FAILED"
+    }).catch(() => {});
+    throw error;
+  }
+}
+
 async function reportStatus(message, env) {
   const jobId = cleanRequestText(message.text);
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
@@ -83,6 +104,13 @@ async function reportStatus(message, env) {
   const { job } = await stateRequest(env, "/jobs/" + jobId);
   if (String(job.chatId) !== String(message.chat.id) || String(job.ownerId) !== String(message.from.id)) {
     await telegramSend(env, message.chat.id, "درخواستی با این شناسه پیدا نشد.");
+    return;
+  }
+  if (job.githubIssueUrl) {
+    await telegramSend(env, message.chat.id,
+      "درخواست در صندوق GitHub ثبت شده است.\nوضعیت: " + job.state +
+      "\nIssue: #" + job.githubIssueNumber + "\n" + job.githubIssueUrl
+    );
     return;
   }
   if (!job.taskId) {
@@ -151,14 +179,14 @@ async function acceptRequest(message, update, env) {
   }
   const selectedProvider = await getSelectedProvider(env);
   if (selectedProvider === "manus") {
-    const job = await submitToManus(saved.job, env);
+    const job = await submitToGitHubInbox(saved.job, message, env);
     await telegramSend(env, message.chat.id,
-      "درخواستت به Manus سپرده شد.\\nشناسه SYNORA: " + job.id +
-      "\\nشناسه Manus: " + job.taskId +
-      (job.taskUrl ? "\\nپیگیری: " + job.taskUrl : "") +
-      "\\nبرای بررسی وضعیت: /status " + job.id
+      "درخواست برای بررسی ChatGPT در GitHub ثبت شد.\nشناسه SYNORA: " + job.id +
+      "\nIssue: #" + job.githubIssueNumber + "\n" + job.githubIssueUrl +
+      "\nپس از بررسی و تأیید، درخواست اجرایی جداگانه به Manus سپرده می‌شود." +
+      "\nبرای پیگیری: /status " + job.id
     );
-    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId };
+    return { accepted: true, jobId: job.id, provider: "manus", githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl };
   }
   const job = await submitToTextProvider(saved.job, selectedProvider, env);
   await telegramSend(env, message.chat.id,
