@@ -5,7 +5,7 @@ on:
     branches:
       - rebuild/telegram-hub-v1
     paths:
-      - "artifacts/manus/**/ZIP_REQUESTED.json"
+      - "artifacts/manus/**/ZIP_REQUESTED*.json"
 
 permissions:
   contents: write
@@ -35,7 +35,7 @@ jobs:
           for commit in event.get("commits", []):
               paths.extend(commit.get("added", []))
               paths.extend(commit.get("modified", []))
-          markers = sorted({p for p in paths if p.endswith("/ZIP_REQUESTED.json")})
+          markers = sorted({p for p in paths if p.rsplit("/", 1)[-1].startswith("ZIP_REQUESTED") and p.endswith(".json")})
           if len(markers) != 1:
               print(f"Expected exactly one ZIP request marker; found {len(markers)}.", file=sys.stderr)
               raise SystemExit(1)
@@ -56,7 +56,7 @@ jobs:
           target = pathlib.Path(sys.argv[2])
           files = sorted(
               p for p in root.rglob("*")
-              if p.is_file() and p != target and p.name != "ZIP_REQUESTED.json"
+              if p.is_file() and p != target and not p.name.startswith("ZIP_REQUESTED")
           )
           if not files:
               raise SystemExit("No archived output files found.")
