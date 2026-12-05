@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
           task_id="$(jq -r '.task_id' "$response_file")"
-          event="$(jq -nc --arg issue "$ISSUE_NUMBER" --arg task "$task_id" '{schema:"synora-status/v1",event_id:("issue-"+$issue+"-accepted"),project_id:("issue-"+$issue),status:"accepted",phase:"بررسی و برنامه‌ریزی",summary:"Worker ایزوله Preview درخواست را پذیرفت و شناسه اجرای واقعی صادر کرد.",next_step:("دریافت پاسخ اجرای Preview؛ task="+$task)}')"
+          event="$(jq -nc --arg issue "$ISSUE_NUMBER" --arg task "$task_id" '{schema:"synora-status/v1",event_id:("issue-"+$issue+"-accepted"),project_id:("issue-"+$issue),status:"accepted",phase:"پذیرش task",summary:"Worker ایزوله Preview درخواست را پذیرفت و شناسه اجرای واقعی صادر کرد.",next_step:("دریافت پاسخ اجرای Preview؛ task="+$task)}')"
           node scripts/publish-manus-status.mjs "$event"
 
       - name: Wait for Manus answer and comment on the issue
