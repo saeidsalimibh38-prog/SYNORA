@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "description": "Provider-neutral AI collaboration and orchestration bridge",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "check": "node --check src/server.js && node --check src/providers/manus.js"
+    "check": "node --check src/server.js && node --check src/telegram.js && node --check src/providers/manus.js"
   }
 }
