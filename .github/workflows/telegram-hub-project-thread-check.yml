@@ -1,0 +1,31 @@
+name: Telegram Hub GitHub project thread checks
+
+on:
+  push:
+    branches:
+      - feature/telegram-github-project-threads
+    paths:
+      - "telegram-hub/**"
+      - ".github/workflows/telegram-hub-project-thread-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telegram-hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker JavaScript syntax
+        run: |
+          node --check src/index.js
+          node --check src/state.js
+          node --check src/github.js
+      - name: Run Telegram Hub tests
+        run: node --test test/*.test.js

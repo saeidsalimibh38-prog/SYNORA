@@ -158,3 +158,91 @@ test("Manus archive listing returns an empty list for a task with no archive", a
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Manus projects create one canonical GitHub issue and append follow-ups idempotently", async () => {
+  const { appendTelegramProjectIssueUpdate } = await import("../src/github.js");
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const project = { id: "project-uuid-123", name: "اپ حسابداری" };
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    calls.push({ target, options });
+    if (target.includes("/search/issues?")) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    if (target.endsWith("/issues") && options.method === "POST") {
+      const body = JSON.parse(options.body);
+      assert.match(body.body, /SYNORA_PROJECT_ID:project-uuid-123/);
+      assert.match(body.body, /درخواست آغازین/);
+      return new Response(JSON.stringify({ number: 456, html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/issues/456" }), { status: 201 });
+    }
+    if (target.endsWith("/issues/456/comments?per_page=100")) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (target.endsWith("/issues/456/comments") && options.method === "POST") {
+      assert.match(JSON.parse(options.body).body, /SYNORA_JOB_ID:job-2/);
+      return new Response(JSON.stringify({ id: 1 }), { status: 201 });
+    }
+    throw new Error("Unexpected fetch: " + target);
+  };
+  try {
+    const first = await appendTelegramProjectIssueUpdate(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      { project, job: { id: "job-1" }, chatId: "-5338351363", ownerId: "5777213371", text: "ساخت نسخه اولیه" }
+    );
+    assert.equal(first.githubIssueNumber, 456);
+    assert.equal(first.githubIssueUrl, "https://github.com/saeidsalimibh38-prog/SYNORA/issues/456");
+
+    const second = await appendTelegramProjectIssueUpdate(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      { project: { ...project, ...first }, job: { id: "job-2" }, chatId: "-5338351363", ownerId: "5777213371", text: "افزودن گزارش‌ها" }
+    );
+    assert.equal(second.githubIssueNumber, 456);
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].options.method, "POST");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GitHub project continuation does not post a duplicate comment after a retry", async () => {
+  const { appendTelegramProjectIssueUpdate } = await import("../src/github.js");
+  const originalFetch = globalThis.fetch;
+  let postCount = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith("/issues/456/comments?per_page=100")) {
+      return new Response(JSON.stringify([{ body: "<!-- SYNORA_JOB_ID:job-retry -->" }]), { status: 200 });
+    }
+    if (target.endsWith("/issues/456/comments") && options.method === "POST") postCount++;
+    throw new Error("Unexpected fetch: " + target);
+  };
+  try {
+    await appendTelegramProjectIssueUpdate(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      { project: { id: "p", name: "پروژه", githubIssueNumber: 456 }, job: { id: "job-retry" }, chatId: "-5338351363", ownerId: "5777213371", text: "ادامه" }
+    );
+    assert.equal(postCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GitHub project issue close archives the issue without deleting repository content", async () => {
+  const { closeTelegramProjectIssue } = await import("../src/github.js");
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options = {}) => {
+    captured = { url: String(url), options };
+    return new Response(JSON.stringify({ state: "closed" }), { status: 200 });
+  };
+  try {
+    await closeTelegramProjectIssue({ GITHUB_ACTIONS_TOKEN: "test-token" }, 456);
+    assert.equal(captured.options.method, "PATCH");
+    assert.equal(JSON.parse(captured.options.body).state, "closed");
+    assert.match(captured.url, /issues\/456$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -57,6 +57,107 @@ export async function createTelegramInboxIssue(env, { job, chatId, ownerId, text
 }
 
 
+
+// A single GitHub Issue is the durable, auditable thread for each Telegram project.
+export async function appendTelegramProjectIssueUpdate(env, { project, job, chatId, ownerId, text }) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  if (typeof token !== "string" || !token.trim()) throw bridgeError("GITHUB_PROJECTS_NOT_CONFIGURED");
+  if (!project?.id) throw bridgeError("GITHUB_PROJECT_ID_MISSING");
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: "Bearer " + token.trim(),
+    "user-agent": "SYNORA-Telegram-Hub",
+    "x-github-api-version": "2022-11-28"
+  };
+  let issueNumber = Number(project.githubIssueNumber) || null;
+  let issueUrl = typeof project.githubIssueUrl === "string" ? project.githubIssueUrl : null;
+  const projectMarker = "<!-- SYNORA_PROJECT_ID:" + project.id + " -->";
+
+  if (!issueNumber) {
+    // Recover a previously-created Issue if the original create response was lost.
+    const search = new URL("https://api.github.com/search/issues");
+    search.searchParams.set("q", "repo:" + REPOSITORY + " is:issue " + project.id);
+    const lookup = await fetch(search, { headers, signal: AbortSignal.timeout(12000) });
+    const found = await lookup.json().catch(() => ({}));
+    if (!lookup.ok || !Array.isArray(found.items)) throw bridgeError("GITHUB_PROJECT_ISSUE_LOOKUP_FAILED", lookup.status);
+    const match = found.items.find(item => String(item.body || "").includes(projectMarker));
+    if (match) {
+      issueNumber = Number(match.number);
+      issueUrl = match.html_url;
+    } else {
+      const title = "[SYNORA-PROJECT] " + String(project.name || "پروژه").replace(/\\s+/g, " ").slice(0, 100);
+      const body = [
+        projectMarker,
+        "<!-- SYNORA_TELEGRAM_CHAT_ID:" + String(chatId) + " -->",
+        "<!-- SYNORA_TELEGRAM_OWNER_ID:" + String(ownerId) + " -->",
+        "",
+        "# پروژه SYNORA",
+        "این Issue اصلی و ثابت پروژه است. درخواست‌های بعدی باید به‌صورت Comment در همین گفتگو ثبت شوند.",
+        "",
+        "شناسه فضای کاری SYNORA: " + project.id,
+        "مخزن: " + REPOSITORY,
+        "",
+        "## درخواست آغازین",
+        String(text || "").trim().slice(0, 12000)
+      ].join("\\n");
+      const created = await fetch("https://api.github.com/repos/" + REPOSITORY + "/issues", {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ title, body }),
+        signal: AbortSignal.timeout(15000)
+      });
+      const data = await created.json().catch(() => ({}));
+      if (!created.ok || !Number.isSafeInteger(Number(data.number)) || typeof data.html_url !== "string") {
+        throw bridgeError("GITHUB_PROJECT_ISSUE_CREATE_FAILED", created.status);
+      }
+      issueNumber = Number(data.number);
+      issueUrl = data.html_url;
+    }
+  } else {
+    const marker = "<!-- SYNORA_JOB_ID:" + String(job?.id || "") + " -->";
+    const commentsResponse = await fetch("https://api.github.com/repos/" + REPOSITORY + "/issues/" + issueNumber + "/comments?per_page=100", {
+      headers, signal: AbortSignal.timeout(12000)
+    });
+    const comments = await commentsResponse.json().catch(() => []);
+    if (!commentsResponse.ok || !Array.isArray(comments)) throw bridgeError("GITHUB_PROJECT_COMMENTS_LOOKUP_FAILED", commentsResponse.status);
+    const alreadyAdded = comments.some(comment => String(comment.body || "").includes(marker));
+    if (!alreadyAdded) {
+      const commentBody = [
+        marker,
+        "## ادامه پروژه از SYNORA",
+        "شناسه درخواست: " + String(job?.id || "نامشخص"),
+        "شناسه کاربر تلگرام: " + String(ownerId || "unknown"),
+        "",
+        String(text || "").trim().slice(0, 12000)
+      ].join("\\n");
+      const posted = await fetch("https://api.github.com/repos/" + REPOSITORY + "/issues/" + issueNumber + "/comments", {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ body: commentBody }),
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!posted.ok) throw bridgeError("GITHUB_PROJECT_COMMENT_FAILED", posted.status);
+    }
+  }
+  return { githubIssueNumber: issueNumber, githubIssueUrl: issueUrl };
+}
+
+export async function closeTelegramProjectIssue(env, issueNumber) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  if (typeof token !== "string" || !token.trim()) throw bridgeError("GITHUB_PROJECTS_NOT_CONFIGURED");
+  const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/issues/" + Number(issueNumber), {
+    method: "PATCH",
+    headers: {
+      accept: "application/vnd.github+json", authorization: "Bearer " + token.trim(),
+      "content-type": "application/json", "user-agent": "SYNORA-Telegram-Hub",
+      "x-github-api-version": "2022-11-28"
+    },
+    body: JSON.stringify({ state: "closed", state_reason: "not_planned" }),
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw bridgeError("GITHUB_PROJECT_ISSUE_CLOSE_FAILED", response.status);
+  return true;
+}
+
+
 function safeArtifactName(value) {
   const name = String(value || "manus-output.bin")
     .normalize("NFKC")

@@ -151,7 +151,7 @@ export class HubState {
       const project = {
         id: crypto.randomUUID(), chatId, ownerId,
         name: String(input.name || "پروژه جدید").trim().slice(0, 100) || "پروژه جدید",
-        taskId: null, taskUrl: null, provider: null, model: null, conversation: [], lastAgent: null, state: "new", lastJobId: null,
+        taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, provider: null, model: null, conversation: [], lastAgent: null, state: "new", lastJobId: null,
         createdAt: now, updatedAt: now
       };
       await this.ctx.storage.transaction(async txn => {
@@ -235,7 +235,9 @@ export class HubState {
           if (Array.isArray(input.conversation)) project.conversation = input.conversation.slice(-40).map(item => ({ role: item?.role === "assistant" ? "assistant" : "user", content: String(item?.content || "").slice(0, 12000) }));
         }
         if (input.jobId) project.lastJobId = String(input.jobId);
-        if (input.name && project.state === "new") project.name = String(input.name).slice(0, 100);
+        if (input.name) project.name = String(input.name).trim().slice(0, 100) || project.name;
+        if (Number.isSafeInteger(Number(input.githubIssueNumber)) && Number(input.githubIssueNumber) > 0) project.githubIssueNumber = Number(input.githubIssueNumber);
+        if (typeof input.githubIssueUrl === "string" && /^https:\/\/github\.com\//.test(input.githubIssueUrl)) project.githubIssueUrl = input.githubIssueUrl.slice(0, 500);
         project.updatedAt = Date.now();
         await this.ctx.storage.put("project:" + project.id, project);
         if (input.taskId) await this.ctx.storage.put("task:" + String(input.taskId), String(input.jobId || project.lastJobId || ""));
