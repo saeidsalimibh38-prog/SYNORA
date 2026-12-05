@@ -138,8 +138,24 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
       }),
       signal: AbortSignal.timeout(25000)
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || typeof data?.content?.html_url !== "string") {
+    let data = await response.json().catch(() => ({}));
+    if (response.status === 422) {
+      // A webhook retry may arrive after GitHub committed the file but before Telegram delivery completed.
+      const existing = await fetch("https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath, {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: "Bearer " + token.trim(),
+          "user-agent": "SYNORA-Manus-Artifact-Relay",
+          "x-github-api-version": "2022-11-28"
+        },
+        signal: AbortSignal.timeout(15000)
+      });
+      const existingData = await existing.json().catch(() => ({}));
+      if (existing.ok && typeof existingData?.html_url === "string") {
+        data = { content: { html_url: existingData.html_url } };
+      }
+    }
+    if (!response.ok && typeof data?.content?.html_url !== "string") {
       throw bridgeError(response.status === 401 || response.status === 403 ? "GITHUB_ARTIFACT_PERMISSION_DENIED" : "GITHUB_ARTIFACT_COMMIT_FAILED", response.status);
     }
     saved.push({
