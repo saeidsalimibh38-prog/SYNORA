@@ -14,8 +14,8 @@ function hasCapability(provider, capability) {
   return Array.isArray(provider?.capabilities) && provider.capabilities.includes(capability);
 }
 
-function availableProvider(providers, id) {
-  return providers.find(item => item.id === id && item.available) || null;
+function availableProvider(providers, id, capability = null) {
+  return providers.find(item => item.id === id && item.available && (!capability || hasCapability(item, capability))) || null;
 }
 
 /**
@@ -52,7 +52,7 @@ export function planRequest({ text, explicitBridge = false, selectedProvider = "
     route = selectedProvider;
     reason = "The owner explicitly selected this available provider.";
   } else if (intent === "media.create" || intent === "project.build") {
-    provider = availableProvider(providers, "manus");
+    provider = availableProvider(providers, "manus", intent === "media.create" ? "media.generate" : "project.build");
     if (provider) {
       route = "manus";
       reason = intent === "media.create"
@@ -60,7 +60,7 @@ export function planRequest({ text, explicitBridge = false, selectedProvider = "
         : "Project creation and code execution require the configured agent adapter.";
     }
   } else {
-    provider = TEXT_PROVIDERS.map(id => availableProvider(providers, id)).find(Boolean) || null;
+    provider = TEXT_PROVIDERS.map(id => availableProvider(providers, id, "text.generate")).find(Boolean) || null;
     if (provider) {
       route = provider.id;
       reason = "A configured text model can handle this request without starting an agent task.";
