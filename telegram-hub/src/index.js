@@ -1594,7 +1594,7 @@ export default {
       return json({ ok: true, provider: selected });
     }
     if (/^\/?start(?:@\w+)?$/i.test(raw)) {
-      await telegramSendLongText(env, message.chat.id, "SYNORA آماده است. درخواستت را به زبان طبیعی بفرست؛ برای دیدن همه قابلیت‌ها و فرمان‌ها /commands را ارسال کن.", "");
+      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
       return json({ ok: true, help: true });
     }
     const statusRef = {};
