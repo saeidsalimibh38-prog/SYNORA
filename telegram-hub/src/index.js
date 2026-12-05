@@ -343,6 +343,16 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const selectedProvider = await getSelectedProvider(env);
   const basePlan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: listProviders(env) });
   const plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
+  // A continue button applies to the very next request only. Do not leave a stale
+  // continuation armed when that next request is informational or uses GitHub.
+  if (plan.route !== "manus") {
+    const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
+    if (active.project?.continuationArmed === true) {
+      await stateRequest(env, "/projects/" + encodeURIComponent(active.project.id) + "/select", "POST", {
+        chatId: message.chat.id, ownerId: message.from.id, continueNext: false
+      });
+    }
+  }
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
     inputAttachments: attachmentDocument ? [{ fileName: safeTelegramFilename(attachmentDocument.file_name || "telegram-attachment.bin"), mimeType: String(attachmentDocument.mime_type || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Number(attachmentDocument.file_size) || 0) }] : []
