@@ -1,7 +1,7 @@
 import { HubState } from "./state.js";
 import { createManusTask, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
-import { classifyRequest } from "./router.js";
+import { parseBridgePrefix, resolveRoute } from "./router.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -163,9 +163,8 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null)
 }
 
 async function acceptRequest(message, update, env) {
-  const cleaned = cleanRequestText(message.text);
-  const routing = classifyRequest(cleaned);
-  const text = routing.text;
+  const parsed = parseBridgePrefix(cleanRequestText(message.text));
+  const text = parsed.text;
   if (!text) {
     await telegramSend(env, message.chat.id, "درخواستت را به‌صورت متن بفرست.");
     return { accepted: false, reason: "empty_request" };
@@ -177,50 +176,17 @@ async function acceptRequest(message, update, env) {
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text
   });
-  if (saved.duplicate && saved.job?.taskId) {
-    await telegramSend(env, message.chat.id, "این درخواست قبلاً دریافت و ثبت شده است. شناسه: " + saved.job.id);
-    return { accepted: true, duplicate: true, jobId: saved.job.id };
-  }
-  if (saved.duplicate && saved.job?.dispatchState === "dispatching") {
-    await telegramSend(env, message.chat.id, "این درخواست در حال پردازش است. شناسه: " + saved.job.id);
+  if (saved.duplicate && saved.job?.dispatchState !== "pending") {
+    await telegramSend(env, message.chat.id, "این درخواست قبلاً دریافت شده است. شناسه: " + saved.job.id);
     return { accepted: true, duplicate: true, jobId: saved.job.id };
   }
 
   const selectedProvider = await getSelectedProvider(env);
-  const providers = listProviders(env);
-  const configured = id => providers.some(item => item.id === id && item.available);
-  let route = routing.route;
-  let provider = null;
-  let fallbackProvider = null;
-  let routeReason = routing.reason;
-
-  if (selectedProvider === "manus") {
-    route = "github";
-    routeReason = "manual_bridge";
-  } else if (selectedProvider === "gemini" || selectedProvider === "openrouter") {
-    route = "model";
-    provider = selectedProvider;
-    routeReason = "manual_provider";
-  } else if (route === "model") {
-    provider = configured("gemini") ? "gemini" : configured("openrouter") ? "openrouter" : null;
-    fallbackProvider = provider === "gemini" && configured("openrouter") ? "openrouter" : null;
-    if (!provider) {
-      route = "github";
-      routeReason = "no_text_model_available";
-    }
-  }
-
+  const route = resolveRoute(parsed.explicit, selectedProvider);
   if (route === "github") {
     const job = await submitToGitHubInbox(saved.job, message, env);
-    const reasonLabel = routeReason === "explicit_bridge"
-      ? "درخواست با نشانگر اختصاصی پل ارسال شد"
-      : routeReason === "project_work" || routeReason === "build_action"
-        ? "نوع درخواست به کار اجرایی/ساخت پروژه تشخیص داده شد"
-        : routeReason === "manual_bridge"
-          ? "حالت پل GitHub به‌صورت دستی انتخاب شده"
-          : "مدل متنی در دسترس نبود؛ مسیر پل انتخاب شد";
     await telegramSend(env, message.chat.id,
-      "🔗 مسیر انتخاب‌شده: پل GitHub\n" + reasonLabel +
+      "🔗 مسیر انتخاب‌شده: پل GitHub\nدرخواست با نشانگر اختصاصی پل ارسال شد." +
       "\nگردش کار: بررسی ChatGPT ← تأیید ← واگذاری به Manus" +
       "\nشناسه SYNORA: " + job.id +
       "\nIssue: #" + job.githubIssueNumber + "\n" + job.githubIssueUrl +
@@ -228,11 +194,24 @@ async function acceptRequest(message, update, env) {
     );
     return {
       accepted: true, jobId: job.id, provider: "github-bridge",
-      githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason
+      githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason: "explicit_bridge"
     };
   }
 
-  const job = await submitToTextProvider(saved.job, provider, env, fallbackProvider);
+  if (route === "manus") {
+    const job = await submitToManus(saved.job, env);
+    const taskUrl = job.taskUrl ? "\nلینک مستقیم Manus: " + job.taskUrl : "";
+    await telegramSend(env, message.chat.id,
+      "🤖 مغز اصلی SYNORA: Manus" +
+      "\nدرخواست مستقیماً به Manus ارسال شد و در حال اجراست." +
+      "\nشناسه SYNORA: " + job.id + taskUrl +
+      "\nبرای پیگیری: /status " + job.id
+    );
+    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, taskUrl: job.taskUrl };
+  }
+
+  const provider = route;
+  const job = await submitToTextProvider(saved.job, provider, env);
   const providerLabel = provider === "gemini" ? "Google Gemini" : "OpenRouter (رایگان)";
   await telegramSend(env, message.chat.id,
     "🧠 مسیر انتخاب‌شده: " + providerLabel +
@@ -240,7 +219,7 @@ async function acceptRequest(message, update, env) {
     "\nمدل: " + (job.model || "پیش‌فرض") +
     "\n\n" + String(job.resultMessage || "").slice(0, 3000)
   );
-  return { accepted: true, jobId: job.id, provider, completed: true, routeReason };
+  return { accepted: true, jobId: job.id, provider, completed: true, routeReason: "manual_provider" };
 }
 
 function pemToBytes(pem) {
@@ -459,7 +438,7 @@ export default {
         return "• " + provider.label + " — " + state;
       });
       const newline = String.fromCharCode(10);
-      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "حالت خودکار: /use auto — پل GitHub: /use manus — مدل متنی: /use gemini یا /use openrouter");
+      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "مغز اصلی: Manus — انتخاب دستی مدل متنی: /use gemini یا /use openrouter — بازگشت به Manus: /use auto");
       return json({ ok: true, models: true });
     }
     if (raw === "/use" || raw.startsWith("/use ")) {
@@ -483,7 +462,7 @@ export default {
       return json({ ok: true, provider: selected });
     }
     if (/^\/(?:start|help)(?:@\w+)?$/i.test(raw)) {
-      await telegramSend(env, message.chat.id, "SYNORA آماده است. درخواستت را مستقیم بفرست. برای پیگیری از /status شناسه استفاده کن.");
+      await telegramSend(env, message.chat.id, "SYNORA آماده است؛ درخواست را مستقیم بفرست تا Manus انجام دهد. برای استفاده از پل بنویس «پل گیت‌هاب: ...». برای پیگیری از /status شناسه استفاده کن.");
       return json({ ok: true, help: true });
     }
     try {
