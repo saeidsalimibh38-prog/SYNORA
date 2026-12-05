@@ -1,0 +1,47 @@
+name: درخواست جدید از SYNORA
+description: درخواستت را بنویس؛ SYNORA آن را از طریق پل GitHub به Manus می‌فرستد و پاسخ را همین‌جا ثبت می‌کند.
+title: "[SYNORA] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        درخواستت را روشن و یک‌جا بنویس. پس از ثبت، GitHub Actions آن را به Preview Worker و سپس Manus می‌فرستد. پاسخ نهایی به‌صورت دیدگاه در همین Issue ظاهر می‌شود.
+  - type: textarea
+    id: task
+    attributes:
+      label: چه کاری انجام شود؟
+      description: هدف، جزئیات مهم و محدودیت‌ها را بنویس.
+      placeholder: مثلا یک اپ اندروید ساده بساز که...
+    validations:
+      required: true
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: خروجی مورد انتظار
+      description: اختیاری؛ فایل، کد، ZIP، گزارش یا توضیح.
+      placeholder: فایل ZIP قابل دریافت به همراه راهنمای اجرا
+    validations:
+      required: false
+  - type: dropdown
+    id: priority
+    attributes:
+      label: اولویت
+      options:
+        - معمولی
+        - بالا
+    validations:
+      required: true
+  - type: checkboxes
+    id: synora_run_confirmation
+    attributes:
+      label: تأیید ارسال
+      description: با انتخاب این گزینه، درخواست برای اجرا به Manus فرستاده می‌شود.
+      options:
+        - label: من تأیید می‌کنم این درخواست برای اجرای SYNORA به Manus ارسال شود.
+          required: true
+  - type: markdown
+    attributes:
+      value: |
+        ---
+        از ارسال اطلاعات محرمانه یا کلیدهای دسترسی خودداری کن.
