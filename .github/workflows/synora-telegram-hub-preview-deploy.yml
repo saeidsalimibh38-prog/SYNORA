@@ -1,6 +1,12 @@
 name: SYNORA Telegram Hub Preview Deploy
 
 on:
+  push:
+    branches:
+      - rebuild/telegram-hub-v1
+    paths:
+      - 'telegram-hub/**'
+      - '.github/workflows/synora-telegram-hub-preview-deploy.yml'
   workflow_dispatch:
     inputs:
       confirm_preview:
@@ -17,7 +23,7 @@ concurrency:
 
 jobs:
   deploy-preview:
-    if: ${{ inputs.confirm_preview == 'DEPLOY-PREVIEW' }}
+    if: ${{ github.event_name == 'push' || inputs.confirm_preview == 'DEPLOY-PREVIEW' }}
     runs-on: ubuntu-latest
     defaults:
       run:
