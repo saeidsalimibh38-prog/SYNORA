@@ -1,0 +1,66 @@
+name: Restore SYNORA Telegram Webhook to Preview
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/restore-telegram-webhook-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set Telegram webhook to isolated Preview Worker
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          PREVIEW_WEBHOOK_URL: https://synora-web-gh-preview.saeidsalimissb76.workers.dev/telegram/webhook
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_WEBHOOK_SECRET:-}" ]; then
+            echo "::error::Required Telegram secrets are missing."
+            exit 1
+          fi
+
+          response="$(curl --fail --silent --show-error --max-time 20 \
+            --request POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${PREVIEW_WEBHOOK_URL}" \
+            --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+            --data-urlencode 'allowed_updates=["message"]' \
+            --data-urlencode "drop_pending_updates=false")"
+
+          printf '%s' "$response" | node -e '
+            let s="";
+            process.stdin.on("data",d=>s+=d);
+            process.stdin.on("end",()=>{
+              const x=JSON.parse(s);
+              if(!x.ok || x.result!==true) {
+                console.error("Telegram did not confirm the webhook update.");
+                process.exit(1);
+              }
+              console.log("Telegram accepted the Preview webhook URL.");
+            });
+          '
+
+          verify="$(curl --fail --silent --show-error --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          printf '%s' "$verify" | node -e '
+            let s="";
+            process.stdin.on("data",d=>s+=d);
+            process.stdin.on("end",()=>{
+              const x=JSON.parse(s);
+              if(!x.ok) { console.error("Could not verify webhook status."); process.exit(1); }
+              const r=x.result||{};
+              console.log("Webhook URL: "+(r.url||"(not set)"));
+              console.log("Pending updates: "+Number(r.pending_update_count||0));
+              console.log("Last delivery error: "+(r.last_error_message||"(none)"));
+              if(r.url!=="https://synora-web-gh-preview.saeidsalimissb76.workers.dev/telegram/webhook") {
+                console.error("Webhook URL does not match the Preview target.");
+                process.exit(1);
+              }
+            });
+          '
