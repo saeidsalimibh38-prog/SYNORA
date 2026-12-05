@@ -34,7 +34,7 @@ function mainKeyboard() {
   return { inline_keyboard: [
     [{ text: "🧠 انتخاب مدل", callback_data: "menu:models" }, { text: "📁 پروژه‌های من", callback_data: "project:list" }],
     [{ text: "🆕 پروژه جدید", callback_data: "project:new" }, { text: "📌 پروژه فعال", callback_data: "project:active" }],
-    [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
+    [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],\n    [{ text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
     [{ text: "🏠 منوی اصلی", callback_data: "menu:home" }]
   ] };
 }
@@ -810,15 +810,40 @@ async function handleTelegramCallback(query, env) {
     const result = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     if (!result.projects.length) { await telegramSend(env, chatId, "هنوز پروژه‌ای ثبت نشده است. با دکمه «پروژه جدید» شروع کن."); return; }
     const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
-    const rows = result.projects.slice(0, 12).map(project => [{ text: (active.project?.id === project.id ? "● " : "") + project.name.slice(0, 45), callback_data: "project:select:" + project.id }]);
+    const rows = result.projects.slice(0, 12).map(project => [{ text: (active.project?.id === project.id ? "● " : "") + project.name.slice(0, 38), callback_data: "project:select:" + project.id }, { text: "حذف", callback_data: "project:delete:" + project.id }]);
     rows.push([{ text: "بازگشت", callback_data: "menu:home" }]);
     await telegramSend(env, chatId, "برای ادامه، پروژه موردنظر را انتخاب کن:", { inline_keyboard: rows });
+    return;
+  }
+  if (data === "jobs:list") {
+    const result = await stateRequest(env, "/jobs?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const jobs = result.jobs || [];
+    if (!jobs.length) { await telegramSend(env, chatId, "هنوز درخواستی ثبت نشده است."); return; }
+    const labels = { received: "دریافت‌شده", dispatching: "در حال ارسال", running: "در حال اجرا", completed: "تکمیل‌شده", completed_with_warnings: "تکمیل با هشدار", completed_with_errors: "تکمیل با خطا", error: "ناموفق", waiting_review: "در صف بررسی", waiting: "منتظر پاسخ" };
+    const lines = jobs.slice(0, 12).map((job, i) => (i + 1) + ". " + String(job.text || "بدون متن").replace(/\\s+/g, " ").slice(0, 90) + "\\n   " + (labels[job.state] || job.state) + " · " + (job.provider || "خودکار"));
+    await telegramSendLongText(env, chatId, "۱۲ درخواست اخیر SYNORA:\\n\\n" + lines.join("\\n\\n"), "");
     return;
   }
   if (data.startsWith("project:select:")) {
     const projectId = data.slice(15);
     const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", { chatId, ownerId });
     await telegramSend(env, chatId, "پروژه انتخاب شد: " + selected.project.name + "\nبرای ادامه خودکار، در پیام به نام این پروژه یا «ادامه همین پروژه» اشاره کن. درخواست مستقل، پروژه جداگانه می‌سازد.");
+    return;
+  }
+  if (data.startsWith("project:delete:")) {
+    const projectId = data.slice("project:delete:".length);
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listed.projects || []).find(item => item.id === projectId);
+    if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
+    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست SYNORA حذف شود؟\\nTask و فایل‌های GitHub دست‌نخورده می‌مانند.", {
+      inline_keyboard: [[{ text: "بله، حذف شود", callback_data: "project:delete-confirm:" + project.id }, { text: "انصراف", callback_data: "project:list" }]]
+    });
+    return;
+  }
+  if (data.startsWith("project:delete-confirm:")) {
+    const projectId = data.slice("project:delete-confirm:".length);
+    const deleted = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/delete", "POST", { chatId, ownerId });
+    await telegramSend(env, chatId, deleted.deleted ? "پروژه از فهرست SYNORA حذف شد. Task و فایل‌های GitHub حذف نشده‌اند." : "پروژه حذف نشد.");
     return;
   }
   if (data === "project:status") {
@@ -1013,10 +1038,25 @@ export default {
     }
     const message = update?.message;
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
-    const raw = String(message.text || "").trim();
+    const raw = String(message.text || message.caption || "").trim();
+    const repliedDocument = message.reply_to_message?.document || null;
+    if (repliedDocument && raw) {
+      const fileMeta = {
+        fileId: String(repliedDocument.file_id || "").slice(0, 512),
+        fileUniqueId: String(repliedDocument.file_unique_id || "").slice(0, 256),
+        fileName: safeTelegramFilename(repliedDocument.file_name || "telegram-attachment.bin"),
+        mimeType: String(repliedDocument.mime_type || "application/octet-stream").slice(0, 120),
+        sizeBytes: Math.max(0, Number(repliedDocument.file_size) || 0),
+        replyToMessageId: Number(message.reply_to_message.message_id) || null
+      };
+      await telegramSend(env, message.chat.id,
+        "فایل «" + fileMeta.fileName + "» از طریق Reply شناسایی شد. اما مسیر انتقال امن فایل باینری به عامل‌ها هنوز در این نسخه پیاده‌سازی نشده؛ بنابراین درخواست را به‌عنوان کار انجام‌شده ثبت یا به مدل ارسال نکردم. فایل و متن با هم قاطی نمی‌شوند.",
+        null);
+      return json({ ok: true, attachmentRecognized: true, attachment: { fileName: fileMeta.fileName, mimeType: fileMeta.mimeType, sizeBytes: fileMeta.sizeBytes }, dispatched: false });
+    }
     if (!raw) {
-      await telegramSend(env, message.chat.id, "فعلاً دریافت درخواست متنی فعال است. پشتیبانی از فایل‌ها در مرحله بعد اضافه می‌شود.");
-      return json({ ok: true, ignored: true, reason: "unsupported_message_type" });
+      await telegramSend(env, message.chat.id, "برای اتصال فایل، روی پیام فایل Reply بزن و دستور را در همان پاسخ بنویس. فایلِ بدون متن یا پیام مستقل به درخواست دیگری متصل نمی‌شود.");
+      return json({ ok: true, ignored: true, reason: "reply_with_instruction_required" });
     }
     if (raw === "/models" || raw.startsWith("/models@")) {
       const lines = listProviders(env).map(provider => {
