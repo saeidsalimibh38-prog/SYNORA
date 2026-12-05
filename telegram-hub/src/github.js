@@ -15,13 +15,14 @@ export async function createTelegramInboxIssue(env, { job, chatId, ownerId, text
   }
   const prompt = String(text || "").trim();
   if (!prompt || prompt.length > 12000) throw bridgeError("INVALID_GITHUB_BRIDGE_REQUEST");
-  const title = "[SYNORA-INBOX] " + prompt.replace(/\s+/g, " ").slice(0, 150);
+  const title = "[SYNORA-INBOX] [GITHUB-BRIDGE] " + prompt.replace(/\s+/g, " ").slice(0, 125);
   const body = [
     "<!-- SYNORA_TELEGRAM_INBOX -->",
     "<!-- SYNORA_TELEGRAM_CHAT_ID:" + String(chatId) + " -->",
     "<!-- SYNORA_JOB_ID:" + String(job?.id || "") + " -->",
     "",
-    "درخواست از گروه خصوصی SYNORA ثبت شده است.",
+    "🔗 ROUTE: SYNORA_GITHUB_BRIDGE",
+    "درخواست از گروه خصوصی SYNORA ثبت شده و از مسیر اختصاصی پل GitHub وارد شده است.",
     "شناسه کاربر تلگرام: " + String(ownerId || "unknown"),
     "شناسه درخواست SYNORA: " + String(job?.id || "unknown"),
     "",
