@@ -5,7 +5,7 @@ import { HubState } from "../src/state.js";
 class MemoryStorage {
   constructor() { this.data = new Map(); }
   async get(key) { return this.data.get(key); }
-  async put(key, value) { this.data.set(key, value); }
+  async put(key, value) { this.data.set(key, value); }\n  async delete(key) { this.data.delete(key); }\n  async list({ prefix = "" } = {}) { return new Map([...this.data.entries()].filter(([key]) => key.startsWith(prefix))); }
   async transaction(callback) {
     // A single-threaded transaction mock is sufficient for these contract tests.
     return callback(this);
