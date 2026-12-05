@@ -65,6 +65,19 @@ export class HubState {
       return json({ ok: true, ...result }, result.job ? 200 : 500);
     }
 
+    if (url.pathname === "/jobs" && request.method === "GET") {
+      const chatId = String(url.searchParams.get("chatId") || "");
+      const ownerId = String(url.searchParams.get("ownerId") || "");
+      if (!chatId || !ownerId) return json({ ok: false, error: "invalid_job_owner" }, 400);
+      const stored = await this.ctx.storage.list({ prefix: "job:" });
+      const jobs = [];
+      for (const [, job] of stored) {
+        if (job && job.chatId === chatId && job.ownerId === ownerId) jobs.push(job);
+      }
+      jobs.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      return json({ ok: true, jobs: jobs.slice(0, 20) });
+    }
+
     if (url.pathname === "/projects/new" && request.method === "POST") {
       let input;
       try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
@@ -115,6 +128,21 @@ export class HubState {
       const action = projectMatch[2] || "read";
       const project = await this.ctx.storage.get("project:" + projectId);
       if (!project) return json({ ok: false, error: "not_found" }, 404);
+      if (action === "delete" && request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        if (String(input.chatId) !== project.chatId || String(input.ownerId) !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        await this.ctx.storage.transaction(async txn => {
+          const listKey = "projects:" + project.chatId + ":" + project.ownerId;
+          const ids = await txn.get(listKey) || [];
+          await txn.put(listKey, ids.filter(id => id !== project.id));
+          const activeKey = "activeProject:" + project.chatId + ":" + project.ownerId;
+          if (await txn.get(activeKey) === project.id) await txn.delete(activeKey);
+          await txn.delete("project:" + project.id);
+        });
+        return json({ ok: true, deleted: true, preservedTaskId: project.taskId || null });
+      }
+      if (String(url.searchParams.get("chatId") || "") && (url.searchParams.get("chatId") !== project.chatId || url.searchParams.get("ownerId") !== project.ownerId)) return json({ ok: false, error: "forbidden" }, 403);
       if (request.method === "GET" && action === "read") return json({ ok: true, project });
       if (request.method === "POST" && action === "select") {
         let input;
