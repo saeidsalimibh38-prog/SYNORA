@@ -346,7 +346,7 @@ export default {
         return json({ ok: false, error: "not_configured" }, 503);
       }
       const authorization = request.headers.get("authorization") || "";
-      const match = authorization.match(/^Bearer\\s+(.+)$/i);
+      const match = authorization.match(/^Bearer\s+(.+)$/i);
       if (!match || !constantTimeEqual(match[1], env.GITHUB_ACTIONS_TOKEN)) {
         return json({ ok: false, error: "unauthorized" }, 401);
       }
