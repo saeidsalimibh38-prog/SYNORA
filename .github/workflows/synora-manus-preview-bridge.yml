@@ -64,6 +64,12 @@ jobs:
             rm -f "$response_file"
             if [ -n "$answer" ]; then
               gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
+              project_issue="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_PROJECT_ISSUE:\([0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+              if [ -n "$project_issue" ] && [ "$project_issue" != "$ISSUE_NUMBER" ]; then
+                gh api "repos/$REPOSITORY/issues/$project_issue/comments" \
+                  -f body="## گزارش اجرای درخواست از Issue #$ISSUE_NUMBER\n\n$answer" >/dev/null
+                echo "Manus answer mirrored to Project Thread #$project_issue."
+              fi
               echo "Manus answer published on issue #$ISSUE_NUMBER."
               exit 0
             fi
