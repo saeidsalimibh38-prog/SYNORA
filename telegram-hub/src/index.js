@@ -7,6 +7,7 @@ import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
+import { manusDeliveryIdentity } from "./delivery-identity.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -654,8 +655,7 @@ async function handleManusWebhook(request, env) {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      const taskUpdated = String(detail.updated_at || detail.completed_at || detail.finished_at || detail.created_at || "terminal").slice(0, 100);
-      const deliveryBase = "manus:" + taskId + ":" + taskUpdated;
+      const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
       await deliverTelegramOnce(env, deliveryBase + ":message", () =>
         telegramSend(env, job.chatId, (message || "درخواستت انجام شد.") + "\n\n" + formatProviderAttribution("manus")));
 
