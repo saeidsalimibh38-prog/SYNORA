@@ -45,7 +45,7 @@ jobs:
           SYNORA_WORKER_URL: https://synora-web-gh-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          GH_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
