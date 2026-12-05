@@ -45,4 +45,26 @@ test("guardian snapshots persist independently from settings", async () => {
   assert.equal(data.snapshot.checkedAt, 1234);
   assert.equal(data.snapshot.issues["9"].state, "open");
   assert.equal(data.snapshot.runs["7"].status, "completed");
+  assert.equal(data.snapshot.health.githubActions, "unknown");
+
+  const withHealth = await state.fetch(new Request("https://hub-state/guardian", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      action: "snapshot", chatId: "-1", ownerId: "2",
+      snapshot: { checkedAt: 2345, issues: {}, runs: {}, health: {
+        githubActions: "error", issueReads: "partial", notifications: "partial",
+        issueReadFailures: 2, notificationFailures: 1, lastError: "GitHub unavailable\\nretry"
+      } }
+    })
+  }));
+  assert.equal((await withHealth.json()).saved, true);
+  const healthRead = await state.fetch(new Request("https://hub-state/guardian?chatId=-1&ownerId=2"));
+  const health = (await healthRead.json()).snapshot.health;
+  assert.equal(health.githubActions, "error");
+  assert.equal(health.issueReads, "partial");
+  assert.equal(health.notifications, "partial");
+  assert.equal(health.issueReadFailures, 2);
+  assert.equal(health.notificationFailures, 1);
+  assert.equal(health.lastError, "GitHub unavailable retry");
 });
