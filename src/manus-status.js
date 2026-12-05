@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 export const STATUS_STATES = new Set([
   "received",
+  "accepted",
   "planning",
   "running",
   "checkpoint",
@@ -73,9 +74,10 @@ export function isAllowedActor(actor, configuredActors = "") {
 
 export function isAuthorizedComment({ issueAuthor, repositoryOwner, commentAuthor, body, configuredActors = "" }) {
   if (!issueAuthor || !repositoryOwner || issueAuthor !== repositoryOwner) return false;
+  const hasStatusMarker = typeof body === "string" && /<!--\\s*SYNORA_STATUS\\b/.test(body);
   const structured = parseStatusComment(body);
-  if (structured.ok) return isAllowedActor(commentAuthor, configuredActors);
-  return commentAuthor === repositoryOwner;
+  if (hasStatusMarker) return structured.ok && isAllowedActor(commentAuthor, configuredActors);
+  return commentAuthor === repositoryOwner || isAllowedActor(commentAuthor, configuredActors);
 }
 
 export function dedupeKey({ repository, issueNumber, event }) {
@@ -85,7 +87,8 @@ export function dedupeKey({ repository, issueNumber, event }) {
 
 export function formatTelegramStatus(event, issueNumber) {
   const labels = {
-    received: "دریافت و شروع",
+    received: "ثبت درخواست در پل",
+    accepted: "پذیرش درخواست توسط Worker Preview",
     planning: "بررسی و برنامه‌ریزی",
     running: "در حال اجرا",
     checkpoint: "ذخیره پیشرفت",
