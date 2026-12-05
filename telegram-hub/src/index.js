@@ -674,6 +674,15 @@ async function answerTelegramCallback(env, callbackId, text = "") {
   }).catch(() => {});
 }
 
+async function sendProjectStatus(env, chatId, project, isActive) {
+  let status = project.state || "نامشخص";
+  if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
+  const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
+  const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه، در پیام بعدی به این پروژه اشاره کن؛ درخواست مستقل پروژه جداگانه می‌سازد." : "\nهنوز Task در Manus ساخته نشده است.";
+  await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo,
+    project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] } : undefined);
+}
+
 async function handleTelegramCallback(query, env) {
   const message = query.message;
   if (!message?.chat || String(message.chat.id) !== String(env.TELEGRAM_ALLOWED_CHAT_ID)
@@ -717,16 +726,29 @@ async function handleTelegramCallback(query, env) {
     await telegramSend(env, chatId, "پروژه انتخاب شد: " + selected.project.name + "\nبرای ادامه خودکار، در پیام به نام این پروژه یا «ادامه همین پروژه» اشاره کن. درخواست مستقل، پروژه جداگانه می‌سازد.");
     return;
   }
-  if (data === "project:active" || data === "project:status") {
+  if (data === "project:status") {
+    const result = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    if (!result.projects?.length) { await telegramSend(env, chatId, "هنوز پروژه‌ای ثبت نشده است."); return; }
+    const rows = result.projects.slice(0, 12).map(project => [{
+      text: project.name.slice(0, 45) + (project.taskId ? " · دارای Task" : " · بدون Task"),
+      callback_data: "project:status:" + project.id
+    }]);
+    rows.push([{ text: "بازگشت", callback_data: "menu:home" }]);
+    await telegramSend(env, chatId, "وضعیت کدام پروژه را می‌خواهی ببینی؟", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("project:status:")) {
+    const projectId = data.slice("project:status:".length);
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listed.projects || []).find(item => item.id === projectId);
+    if (!project) { await telegramSend(env, chatId, "این پروژه پیدا نشد یا به این حساب تعلق ندارد. فهرست پروژه‌ها را دوباره باز کن."); return; }
+    await sendProjectStatus(env, chatId, project, false);
+    return;
+  }
+  if (data === "project:active") {
     const result = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
-    const project = result.project;
-    if (!project) { await telegramSend(env, chatId, "پروژه فعالی وجود ندارد. ابتدا «پروژه جدید» را انتخاب کن."); return; }
-    let status = project.state || "نامشخص";
-    if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
-    const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
-    const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه، در پیام بعدی به این پروژه اشاره کن؛ درخواست مستقل پروژه جداگانه می‌سازد." : "\nهنوز Task در Manus ساخته نشده است.";
-    await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo,
-      project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] } : undefined);
+    if (!result.project) { await telegramSend(env, chatId, "پروژه فعالی وجود ندارد. ابتدا «پروژه جدید» را انتخاب کن."); return; }
+    await sendProjectStatus(env, chatId, result.project, true);
     return;
   }
   if (data === "project:diagnostics") {
