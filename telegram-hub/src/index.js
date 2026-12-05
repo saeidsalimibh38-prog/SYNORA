@@ -1530,7 +1530,7 @@ export default {
       }
       const authorization = request.headers.get("authorization") || "";
       const match = authorization.match(/^Bearer\s+(.+)$/i);
-      if (!match || !constantTimeEqual(match[1], env.GITHUB_ACTIONS_TOKEN)) {
+      if (!match || !constantTimeEqual(taskId, env.GITHUB_ACTIONS_TOKEN)) {
         return json({ ok: false, error: "unauthorized" }, 401);
       }
       let payload;
@@ -1567,22 +1567,32 @@ export default {
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || message.caption || "").trim();
 
-    if (/^\/archive_status(?:@[^\s]+)?(?:\s|$)/i.test(raw)) {
-      const match = raw.match(/^\/archive_status(?:@[^\s]+)?\s+([a-zA-Z0-9_-]{8,100})\s*$/i);
-      if (!match) {
-        await telegramSend(env, message.chat.id, "برای دیدن فایل‌های آرشیوشده، شناسه Task را بفرست:\n/archive_status TASK_ID");
-        return json({ ok: false, error: "MANUS_TASK_ID_REQUIRED" }, 400);
+    // Normalize invisible separators that can be introduced by Telegram clients,
+    // then parse the command and task ID as independent tokens.
+    const normalizedCommandText = raw
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/\u00A0/g, " ")
+      .trim();
+    const commandTokens = normalizedCommandText.split(/\s+/);
+    const archiveCommand = (commandTokens[0] || "").match(/^\/archive_status(?:@[^\s]+)?$/i);
+
+    if (archiveCommand) {
+      const taskId = commandTokens[1] || "";
+      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(taskId) || commandTokens.length !== 2) {
+        await telegramSend(env, message.chat.id, "شناسه Task معتبر نیست. فرمان را در یک پیام و دقیقاً به این شکل بفرست:\n/archive_status TASK_ID");
+        // Telegram retries webhook deliveries when it receives a non-2xx response.
+        return json({ ok: true, error: "MANUS_TASK_ID_REQUIRED" });
       }
       try {
-        const files = await listManusTaskArtifactsFromGitHub(env, match[1], MANUS_ARCHIVE_PREVIEW_BRANCH);
+        const files = await listManusTaskArtifactsFromGitHub(env, taskId, MANUS_ARCHIVE_PREVIEW_BRANCH);
         if (!files.length) {
           await telegramSend(env, message.chat.id, "برای این Task در آرشیو Preview فایلی پیدا نشد. این فرمان فقط GitHub را می‌خواند و Manus را فراخوانی نمی‌کند.");
-          return json({ ok: true, taskId: match[1], archived: 0, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
+          return json({ ok: true, taskId: taskId, archived: 0, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
         }
         const lines = files.map(file => "• " + file.file_name + " — " + file.size_bytes + " بایت\nGitHub: " + file.url + "\nدانلود مستقیم: " + (file.download_url || file.url));
         await telegramSendLongText(env, message.chat.id,
-          "📁 فایل‌های آرشیوشده در Preview\nTask: " + match[1] + "\nتعداد فایل: " + files.length + "\nشاخه: " + MANUS_ARCHIVE_PREVIEW_BRANCH + "\n\n" + lines.join("\n\n"));
-        return json({ ok: true, taskId: match[1], archived: files.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
+          "📁 فایل‌های آرشیوشده در Preview\nTask: " + taskId + "\nتعداد فایل: " + files.length + "\nشاخه: " + MANUS_ARCHIVE_PREVIEW_BRANCH + "\n\n" + lines.join("\n\n"));
+        return json({ ok: true, taskId: taskId, archived: files.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
       } catch (error) {
         const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_LIST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ خواندن آرشیو انجام نشد.\nعلت: " + code);
@@ -1624,7 +1634,7 @@ export default {
         await telegramSend(env, message.chat.id, "برای آرشیو هر Task متوقف‌شده، شناسه آن را بفرست:\n/archive_task TASK_ID");
         return json({ ok: false, error: "MANUS_TASK_ID_REQUIRED" }, 400);
       }
-      const taskId = match[1];
+      const taskId = taskId;
       await telegramSend(env, message.chat.id, "در حال بررسی Task " + taskId + " و بازیابی فایل‌های خروجی آن؛ هیچ Task تازه‌ای ساخته نمی‌شود و مقصد فقط شاخه Preview است.");
       try {
         const result = await archiveManusTaskToPreview(env, taskId);
