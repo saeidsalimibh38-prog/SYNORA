@@ -39,15 +39,20 @@ export class HubState {
     if (url.pathname === "/settings/provider") {
       if (request.method === "GET") {
         const provider = await this.ctx.storage.get("setting:provider");
-        return json({ ok: true, provider: provider || "auto" });
+        const mode = await this.ctx.storage.get("setting:mode");
+        return json({ ok: true, provider: provider || "auto", mode: mode || "auto" });
       }
       if (request.method === "POST") {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         const provider = String(input.provider || "");
-        if (!["auto", "manus", "gemini", "openrouter"].includes(provider)) return json({ ok: false, error: "invalid_provider" }, 400);
+        const mode = String(input.mode || (provider === "auto" ? "auto" : "manual"));
+        if (!["auto", "manus", "gemini", "openrouter"].includes(provider) || !["auto", "manual"].includes(mode)) {
+          return json({ ok: false, error: "invalid_provider_setting" }, 400);
+        }
         await this.ctx.storage.put("setting:provider", provider);
-        return json({ ok: true, provider });
+        await this.ctx.storage.put("setting:mode", mode);
+        return json({ ok: true, provider, mode });
       }
       return json({ ok: false, error: "method_not_allowed" }, 405);
     }
