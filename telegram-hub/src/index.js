@@ -2,7 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix } from "./router.js";
-import { planRequest } from "./orchestrator.js";
+import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -262,20 +262,36 @@ async function acceptRequest(message, update, env) {
   }
 
   if (route === "manus") {
-    const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
-    let project = active.project;
+    const query = "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id);
+    const [active, listed] = await Promise.all([
+      stateRequest(env, "/projects/active" + query),
+      stateRequest(env, "/projects" + query)
+    ]);
+    const resolution = resolveProjectForRequest({
+      text,
+      projects: listed.projects || [],
+      activeProject: active.project || null
+    });
+    let project = resolution.project;
     if (!project) {
       const createdProject = await stateRequest(env, "/projects/new", "POST", {
         chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\s+/g, " ").slice(0, 70)
       });
       project = createdProject.project;
+    } else if (active.project?.id !== project.id) {
+      await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", {
+        chatId: message.chat.id, ownerId: message.from.id
+      });
     }
     const continuing = Boolean(project.taskId);
     const job = await submitToManus(saved.job, env, project);
     await telegramSend(env, message.chat.id, continuing
-      ? "درخواستت به پروژه «" + project.name + "» اضافه شد و در همان Task ادامه پیدا می‌کند."
+      ? "درخواستت با تشخیص ارجاع به پروژه «" + project.name + "» به همان Task اضافه شد."
       : "پروژه «" + project.name + "» ساخته شد و Manus کار را شروع کرده است.");
-    return { accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId, projectId: project.id, continued: continuing, intent: plan.intent, plan };
+    return {
+      accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId,
+      projectId: project.id, continued: continuing, projectResolution: resolution.reason, intent: plan.intent, plan
+    };
   }
 
   const provider = route;
@@ -673,13 +689,12 @@ async function handleTelegramCallback(query, env) {
     const selected = data.slice(9), info = listProviders(env).find(item => item.id === selected);
     if (!["manus", "gemini", "openrouter"].includes(selected) || !info?.available) { await telegramSend(env, chatId, "این عامل در حال حاضر آماده استفاده نیست."); return; }
     await stateRequest(env, "/settings/provider", "POST", { provider: selected, mode: "manual" });
-    await telegramSend(env, chatId, "عامل فعال تغییر کرد: " + info.label + (selected === "manus" ? "\nپیام‌های بعدی به پروژه فعال Manus می‌روند." : "\nپیام‌های بعدی مستقل به این مدل متنی ارسال می‌شوند."));
+    await telegramSend(env, chatId, "عامل فعال تغییر کرد: " + info.label + (selected === "manus" ? "\nManus برای ساخت پروژه و تولید خروجی انتخاب شده؛ پرسش‌های فنی همچنان خودکار به مدل متنی می‌روند." : "\nاین مدل ترجیح متنی است؛ درخواست‌های ساخت و تولید همچنان خودکار به عامل مناسب می‌روند."));
     return;
   }
   if (data === "project:new") {
     await stateRequest(env, "/projects/new", "POST", { chatId, ownerId, name: "پروژه جدید" });
-    await stateRequest(env, "/settings/provider", "POST", { provider: "manus", mode: "manual" });
-    await telegramSend(env, chatId, "فضای کاری تازه ساخته شد و Manus انتخاب شد. پیام بعدی‌ات شروع پروژه جدید خواهد بود.");
+    await telegramSend(env, chatId, "فضای کاری تازه ساخته شد. درخواست ساخت بعدی به‌صورت خودکار به این پروژه متصل می‌شود؛ سؤال‌های فنی همچنان به مدل متنی می‌روند.");
     return;
   }
   if (data === "project:list") {
@@ -694,8 +709,7 @@ async function handleTelegramCallback(query, env) {
   if (data.startsWith("project:select:")) {
     const projectId = data.slice(15);
     const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", { chatId, ownerId });
-    await stateRequest(env, "/settings/provider", "POST", { provider: "manus", mode: "manual" });
-    await telegramSend(env, chatId, "پروژه فعال شد: " + selected.project.name + "\nManus انتخاب شد؛ پیام بعدی به همان Task ادامه داده می‌شود.");
+    await telegramSend(env, chatId, "پروژه انتخاب شد: " + selected.project.name + "\nبرای ادامه خودکار، در پیام به نام این پروژه یا «ادامه همین پروژه» اشاره کن. درخواست مستقل، پروژه جداگانه می‌سازد.");
     return;
   }
   if (data === "project:active" || data === "project:status") {
@@ -705,7 +719,7 @@ async function handleTelegramCallback(query, env) {
     let status = project.state || "نامشخص";
     if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
     const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
-    const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nTask متصل است؛ پیام بعدی ادامه همین کار خواهد بود." : "\nهنوز Task در Manus ساخته نشده است.";
+    const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه، در پیام بعدی به این پروژه اشاره کن؛ درخواست مستقل پروژه جداگانه می‌سازد." : "\nهنوز Task در Manus ساخته نشده است.";
     await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo,
       project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] } : undefined);
     return;
