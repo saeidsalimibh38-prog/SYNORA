@@ -7,7 +7,7 @@ test("provider catalog separates active adapters from planned integrations", () 
   assert.equal(items.find(item => item.id === "manus").available, true);
   assert.equal(items.find(item => item.id === "gemini").available, true);
   assert.equal(items.find(item => item.id === "openrouter").available, false);
-  assert.equal(listProviders({ OPENROUTER_API_KEY: "key" }).find(item => item.id === "openrouter").available, false);
+  assert.equal(listProviders({ OPENROUTER_API_KEY: "key" }).find(item => item.id === "openrouter").available, true);
   assert.equal(listProviders({ OPENROUTER_API_KEY: "key", OPENROUTER_MODEL: "openrouter/free" }).find(item => item.id === "openrouter").available, true);
   assert.equal(items.find(item => item.id === "deepseek").mode, "planned");
   assert.equal(items.find(item => item.id === "chatgpt").available, false);
@@ -57,11 +57,24 @@ test("OpenRouter adapter uses configured model and normalizes chat completion", 
   }
 });
 
-test("OpenRouter refuses implicit model selection to prevent paid auto-routing", async () => {
-  await assert.rejects(
-    () => generateText({ OPENROUTER_API_KEY: "test-key" }, "openrouter", "Hello"),
-    error => error.code === "OPENROUTER_MODEL_NOT_CONFIGURED"
-  );
+test("OpenRouter defaults to the explicitly free model when no model variable is set", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url: String(url), options };
+    return new Response(JSON.stringify({
+      model: "vendor/free-model",
+      choices: [{ message: { content: "Free route response" } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await generateText({ OPENROUTER_API_KEY: "test-key" }, "openrouter", "Hello");
+    assert.equal(result.text, "Free route response");
+    assert.equal(captured.options.headers.authorization, "Bearer test-key");
+    assert.match(captured.options.body, /"model":"openrouter\\/free"/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("text adapters reject missing credentials without making a network call", async () => {
