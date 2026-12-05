@@ -137,7 +137,12 @@ async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
 async function deliverTelegramOnce(env, deliveryKey, send) {
   const encoded = encodeURIComponent(String(deliveryKey).slice(0, 240));
   const claim = await stateRequest(env, "/deliveries/" + encoded + "/claim", "POST", {});
-  if (!claim.acquired) return { duplicate: true, state: claim.state || "already_claimed" };
+  if (!claim.acquired) {
+    if (claim.state === "done") return { duplicate: true, state: "done" };
+    const error = new Error(claim.state === "review" ? "TELEGRAM_DELIVERY_REQUIRES_REVIEW" : "TELEGRAM_DELIVERY_ALREADY_IN_PROGRESS");
+    error.code = error.message;
+    throw error;
+  }
   try {
     const result = await send();
     await stateRequest(env, "/deliveries/" + encoded + "/done", "POST", {});
