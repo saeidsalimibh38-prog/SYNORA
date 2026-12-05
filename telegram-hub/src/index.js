@@ -8,6 +8,7 @@ import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
+import { buildManusProjectPrompt } from "./project-prompt.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -355,7 +356,8 @@ async function submitToManus(job, env, project, attachmentDocument = null) {
   if (!claim.acquired) return claim.job;
   try {
     const uploaded = attachmentDocument ? await uploadTelegramDocumentToManus(env, attachmentDocument) : null;
-    const taskText = uploaded ? buildAttachmentTaskPrompt(job.text, uploaded.filename) : job.text;
+    const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {});
+    const taskText = uploaded ? buildAttachmentTaskPrompt(projectPrompt, uploaded.filename) : projectPrompt;
     if (project?.taskId) {
       await sendManusTaskMessage(env, project.taskId, taskText, uploaded?.fileId || null);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/followup", "POST", { projectId: project.id });
@@ -850,7 +852,7 @@ async function handleManusWebhook(request, env) {
       let artifactError = null;
       if (sourceAttachments.length) {
         try {
-          committedAttachments = await saveManusAttachmentsToGitHub(env, taskId, sourceAttachments);
+          committedAttachments = await saveManusAttachmentsToGitHub(env, taskId, sourceAttachments, MANUS_ARCHIVE_PREVIEW_BRANCH);
         } catch (error) {
           artifactError = error.code || "GITHUB_ARTIFACT_DELIVERY_FAILED";
         }
