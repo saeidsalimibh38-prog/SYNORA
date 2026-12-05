@@ -11,20 +11,31 @@ function apiKey(env) {
 }
 
 async function manusRequest(env, path, options = {}) {
-  const response = await fetch(BASE_URL + path, {
-    ...options,
-    headers: {
-      "x-manus-api-key": apiKey(env),
-      ...(options.body ? { "content-type": "application/json" } : {}),
-      ...options.headers
-    },
-    signal: AbortSignal.timeout(25000)
-  });
+  let response;
+  try {
+    response = await fetch(BASE_URL + path, {
+      ...options,
+      headers: {
+        "x-manus-api-key": apiKey(env),
+        ...(options.body ? { "content-type": "application/json" } : {}),
+        ...options.headers
+      },
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch (cause) {
+    const error = new Error(String(cause?.message || "manus_network_error").slice(0, 240));
+    error.code = cause?.name === "TimeoutError" || cause?.name === "AbortError" ? "MANUS_REQUEST_TIMEOUT" : "MANUS_NETWORK_ERROR";
+    error.stage = String(path).slice(0, 120);
+    throw error;
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data?.ok === false) {
-    const error = new Error(String(data?.error?.message || data?.message || "manus_http_" + response.status));
+    const error = new Error(String(data?.error?.message || data?.message || "manus_http_" + response.status).slice(0, 240));
     error.code = response.status >= 500 ? "MANUS_TEMPORARY_ERROR" : "MANUS_REQUEST_REJECTED";
     error.status = response.status;
+    error.stage = String(path).slice(0, 120);
+    error.upstreamCode = String(data?.error?.code || data?.code || data?.error_code || "").slice(0, 100) || null;
+    error.requestId = String(response.headers.get("x-request-id") || response.headers.get("request-id") || response.headers.get("x-correlation-id") || "").slice(0, 120) || null;
     throw error;
   }
   return data;
