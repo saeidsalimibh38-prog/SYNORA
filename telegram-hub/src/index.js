@@ -1247,7 +1247,7 @@ async function runSafeRecovery(env) {
     } catch (error) {
       // A timeout may happen after Manus/GitHub/Telegram has already accepted a side effect.
       // Do not release the lease and retry blindly: that could duplicate a delivered result.
-      const detail = String(error?.code || error?.message || "recovery_failed").replace(/[\\r\\n]+/g, " ").slice(0, 240);
+      const detail = String(error?.code || error?.message || "recovery_failed").replace(/[\r\n]+/g, " ").slice(0, 240);
       await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
         action: "review",
         detail: "Recovery stopped safely after an uncertain result; manual review required: " + detail
@@ -1365,7 +1365,7 @@ export default {
     if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true });
     const raw = String(message.text || message.caption || "").trim();
 
-    if (/^\\/archive_previous_task(?:@\\w+)?$/i.test(raw)) {
+    if (/^\/archive_previous_task(?:@\w+)?$/i.test(raw)) {
       await telegramSend(env, message.chat.id, "در حال بازیابی پیوست از همان Task قبلی Manus؛ هیچ Task تازه‌ای ساخته نمی‌شود و مقصد فقط شاخه Preview است.");
       try {
         const result = await archiveExistingManusTaskToPreview(env);
@@ -1374,13 +1374,13 @@ export default {
           item.path,
           "SHA-256: " + item.verification.sha256,
           "GitHub Blob SHA: " + item.verification.githubBlobSha
-        ].join("\\n"));
+        ].join("\n"));
         await telegramSendLongText(env, message.chat.id,
-          "✅ آرشیو Preview تأیید شد\\nTask status: " + result.taskStatus + "\\n\\n" + lines.join("\\n\\n"));
+          "✅ آرشیو Preview تأیید شد\nTask status: " + result.taskStatus + "\n\n" + lines.join("\n\n"));
         return json({ ok: true, archived: result.archived.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
       } catch (error) {
         const code = String(error?.code || error?.message || "MANUS_PREVIEW_ARCHIVE_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
-        await telegramSend(env, message.chat.id, "❌ آرشیو انجام نشد؛ هیچ Task تازه‌ای ساخته نشد.\\nعلت: " + code);
+        await telegramSend(env, message.chat.id, "❌ آرشیو انجام نشد؛ هیچ Task تازه‌ای ساخته نشد.\nعلت: " + code);
         return json({ ok: false, error: code }, 502);
       }
     }
