@@ -199,8 +199,8 @@ test("Manus projects create one canonical GitHub issue and append follow-ups ide
       { project: { ...project, ...first }, job: { id: "job-2" }, chatId: "-5338351363", ownerId: "5777213371", text: "افزودن گزارش‌ها" }
     );
     assert.equal(second.githubIssueNumber, 456);
-    assert.equal(calls.length, 3);
-    assert.equal(calls[2].options.method, "POST");
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].options.method, "POST");
   } finally {
     globalThis.fetch = originalFetch;
   }
