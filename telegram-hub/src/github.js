@@ -30,7 +30,7 @@ export async function createTelegramInboxIssue(env, { job, chatId, ownerId, text
     "## گردش کار",
     "این Issue صندوق ورودی است و نباید مستقیماً توسط Manus اجرا شود.",
     "ChatGPT باید محتوای درخواست را بررسی کند، پرسش‌های ضروری را روشن کند و خلاصه/برنامه اجرایی خود را به‌صورت Comment در همین Issue ثبت کند.",
-    "پس از تأیید، برای اجرای Manus یک Issue جداگانه با عنوان شامل [SYNORA] ایجاد شود و در بدنه آن نشانگر <!-- SYNORA_MANUS_REQUEST --> به‌همراه نشانگر Telegram chat ID بالا درج شود.",
+    "پس از تأیید، برای اجرای Manus یک Issue جداگانه با عنوان دارای برچسب اجرایی SYNORA ایجاد شود و نشانگر اجرایی مخصوص Manus به‌همراه نشانگر Telegram chat ID بالا در بدنه آن قرار گیرد.",
     "لینک Issue اجرایی و نتیجه نهایی Manus باید به گروه تلگرام بازگردند."
   ].join("\n");
 
