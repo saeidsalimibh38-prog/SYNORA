@@ -368,3 +368,55 @@ test("recent jobs are listed only for the matching chat and owner", async () => 
   assert.equal(body.jobs.length, 1);
   assert.equal(body.jobs[0].text, "Gemini question");
 });
+
+
+test("job lifecycle timestamps progress and terminal completion are recorded once", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 8101, chatId: "-5338351363", ownerId: "5777213371", text: "Build a test project" })
+  }));
+  const job = (await intake.json()).job;
+  assert.equal(job.lastProgressAt, job.createdAt);
+  assert.equal(job.startedAt, null);
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/claim", { method: "POST" }));
+  const claimed = (await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json()).job;
+  assert.equal(claimed.attemptCount, 1);
+  assert.ok(claimed.startedAt >= claimed.createdAt);
+  assert.equal(claimed.lifecycle.at(-1).type, "dispatching");
+  const completionPayload = { eventId: "unique-completion-8101", message: "Done", attachments: [] };
+  const first = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(completionPayload)
+  }));
+  assert.equal((await first.json()).job.state, "completed");
+  const second = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...completionPayload, message: "Duplicate" })
+  }));
+  const duplicate = (await second.json()).job;
+  assert.equal(duplicate.duplicateCompletion, true);
+  assert.equal(duplicate.resultMessage, "Done");
+  assert.ok(duplicate.finishedAt);
+});
+
+test("stale jobs endpoint lists only active jobs owned by the requesting chat", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 8102, chatId: "-5338351363", ownerId: "5777213371", text: "Long running task" })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "stale-task-8102" })
+  }));
+  const stored = await hub.ctx.storage.get("job:" + job.id);
+  stored.lastProgressAt = Date.now() - 6 * 60 * 1000;
+  await hub.ctx.storage.put("job:" + job.id, stored);
+  const response = await hub.fetch(new Request("https://hub-state/jobs/stale?chatId=-5338351363&ownerId=5777213371"));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].id, job.id);
+  const forbidden = await hub.fetch(new Request("https://hub-state/jobs/stale?chatId=-5338351363&ownerId=someone-else"));
+  assert.equal((await forbidden.json()).jobs.length, 0);
+});
