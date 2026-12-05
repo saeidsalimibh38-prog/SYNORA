@@ -109,3 +109,52 @@ test("Manus artifact relay rejects non-HTTPS download URLs before fetching", asy
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Manus archive listing reads only the requested branch and returns file metadata", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = "";
+  globalThis.fetch = async (url, options = {}) => {
+    requestedUrl = String(url);
+    assert.equal(options.headers.authorization, "Bearer test-token");
+    return new Response(JSON.stringify([
+      {
+        name: "01-output.zip",
+        path: "artifacts/manus/task_123/01-output.zip",
+        type: "file",
+        size: 1680,
+        html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/blob/rebuild/telegram-hub-v1/artifacts/manus/task_123/01-output.zip",
+        download_url: "https://raw.githubusercontent.com/saeidsalimibh38-prog/SYNORA/rebuild/telegram-hub-v1/artifacts/manus/task_123/01-output.zip",
+        sha: "abc123"
+      },
+      { name: "other", path: "artifacts/manus/task_123/other", type: "dir" }
+    ]), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const { listManusTaskArtifactsFromGitHub } = await import("../src/github.js");
+    const files = await listManusTaskArtifactsFromGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123", "rebuild/telegram-hub-v1"
+    );
+    assert.match(requestedUrl, /\\?ref=rebuild%2Ftelegram-hub-v1$/);
+    assert.equal(files.length, 1);
+    assert.equal(files[0].file_name, "01-output.zip");
+    assert.equal(files[0].size_bytes, 1680);
+    assert.equal(files[0].githubBlobSha, "abc123");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Manus archive listing returns an empty list for a task with no archive", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("{}", { status: 404 });
+  try {
+    const { listManusTaskArtifactsFromGitHub } = await import("../src/github.js");
+    const files = await listManusTaskArtifactsFromGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123", "rebuild/telegram-hub-v1"
+    );
+    assert.deepEqual(files, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
