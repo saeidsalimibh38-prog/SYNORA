@@ -1,7 +1,7 @@
 import { HubState } from "./state.js";
 import { createManusTask, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
-import { createTelegramInboxIssue } from "./github.js";
+import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -285,21 +285,45 @@ async function handleManusWebhook(request, env) {
       ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, prompt);
     } else {
-      const attachments = Array.isArray(detail.attachments) ? detail.attachments : [];
+      let sourceAttachments = Array.isArray(detail.attachments) ? detail.attachments : [];
+      if (sourceAttachments.length === 0) {
+        try {
+          const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 20 });
+          sourceAttachments = (history.messages || [])
+            .filter(item => item.type === "assistant_message")
+            .flatMap(item => item.assistant_message?.attachments || []);
+        } catch {
+          sourceAttachments = [];
+        }
+      }
+      let committedAttachments = [];
+      let artifactError = null;
+      if (sourceAttachments.length) {
+        try {
+          committedAttachments = await saveManusAttachmentsToGitHub(env, taskId, sourceAttachments);
+        } catch (error) {
+          artifactError = error.code || "GITHUB_ARTIFACT_DELIVERY_FAILED";
+        }
+      }
       await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
-        eventId, message, attachments
+        eventId, message, attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      const files = attachments.map(file => {
+      const files = committedAttachments.map(file =>
+        "• " + file.file_name + " (" + file.size_bytes + " bytes)\\n" + file.url + "\\nدریافت مستقیم: " + file.raw_url
+      );
+      const sourceLinks = committedAttachments.length ? [] : sourceAttachments.map(file => {
         const link = safeHttpsUrl(file.url);
-        return link ? "• " + String(file.file_name || "فایل خروجی") + "\n" + link : "";
+        return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\\nلینک موقت Manus: " + link : "";
       }).filter(Boolean);
       const output = [
         "SYNORA: نتیجهٔ درخواست آماده است.",
         "شناسه درخواست: " + job.id,
         message,
-        files.length ? "فایل‌های خروجی:\n" + files.join("\n") : "",
+        files.length ? "فایل‌های ثبت‌شده در GitHub:\\n" + files.join("\\n") : "",
+        sourceLinks.length ? "ثبت خودکار فایل در GitHub انجام نشد؛ لینک موقت Manus:\\n" + sourceLinks.join("\\n") : "",
+        artifactError ? "کد خطای انتقال فایل: " + artifactError : "",
         taskUrl ? "مشاهده در Manus: " + taskUrl : ""
-      ].filter(Boolean).join("\n\n");
+      ].filter(Boolean).join("\\n\\n");
       await telegramSend(env, job.chatId, output);
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
