@@ -25,6 +25,12 @@ test("project and code creation are routed to the agent adapter", () => {
   assert.ok(plan.steps.includes("validate_result"));
 });
 
+test("short Persian app requests are recognized as project builds", () => {
+  const plan = planRequest({ text: "یه اپ موبایل میخوام", providers });
+  assert.equal(plan.intent, "project.build");
+  assert.equal(plan.route, "manus");
+});
+
 test("media generation is routed to the agent adapter", () => {
   const plan = planRequest({ text: "یک ویدئو کوتاه بساز", providers });
   assert.equal(plan.intent, "media.create");
