@@ -408,12 +408,17 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
 
   const provider = route;
   const providerLabel = provider === "gemini" ? "Google Gemini" : provider === "openrouter" ? "OpenRouter" : provider;
-  const textProject = routedProject && (armedContinuation || projectResolution.reason === "explicitly_opened_empty_project" || projectResolution.reason === "project_name_match") ? routedProject : null;
-  if (textProject && activeBeforeRoute.project?.id !== textProject.id) {
+  let textProject = routedProject && (armedContinuation || projectResolution.reason === "explicitly_opened_empty_project" || projectResolution.reason === "project_name_match") ? routedProject : null;
+  if (!textProject) {
+    const createdProject = await stateRequest(env, "/projects/new", "POST", {
+      chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\\s+/g, " ").slice(0, 70)
+    });
+    textProject = createdProject.project;
+  } else if (activeBeforeRoute.project?.id !== textProject.id) {
     await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   }
-  const history = textProject?.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
-  const modelOverride = textProject?.provider === provider ? textProject.model || null : null;
+  const history = textProject.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
+  const modelOverride = textProject.provider === provider ? textProject.model || null : null;
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
   const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride);
   if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
@@ -876,8 +881,8 @@ async function sendProjectStatus(env, chatId, project, isActive) {
   const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه همین پروژه، دکمه ادامه را بزن." : project.provider ? "\nعامل پروژه: " + project.provider + (project.model ? "\nمدل: " + project.model : "") + "\nتاریخچه مکالمه این پروژه ذخیره شده است." : "\nهنوز عامل یا Task برای این پروژه ثبت نشده است.";
   const keyboard = (project.taskId || project.provider) ? { inline_keyboard: [
     [{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }],
-    [{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }],
-    [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]
+    ...(project.provider === "gemini" || project.provider === "openrouter" ? [[{ text: "🗂 مشاهده تاریخچه گفتگو", callback_data: "project:history:" + project.id }]] : []),
+    ...(project.taskId ? [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] : [])
   ] } : undefined;
   await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo, keyboard);
 }
@@ -930,6 +935,23 @@ async function handleTelegramCallback(query, env) {
     const labels = { received: "دریافت‌شده", dispatching: "در حال ارسال", running: "در حال اجرا", completed: "تکمیل‌شده", completed_with_warnings: "تکمیل با هشدار", completed_with_errors: "تکمیل با خطا", error: "ناموفق", waiting_review: "در صف بررسی", waiting: "منتظر پاسخ" };
     const lines = jobs.slice(0, 12).map((job, i) => (i + 1) + ". " + String(job.text || "بدون متن").replace(/\s+/g, " ").slice(0, 90) + "\n   " + (labels[job.state] || job.state) + " · " + (job.provider || "خودکار"));
     await telegramSendLongText(env, chatId, "۱۲ درخواست اخیر SYNORA:\n\n" + lines.join("\n\n"), "");
+    return;
+  }
+  if (data.startsWith("project:history:")) {
+    const projectId = data.slice("project:history:".length);
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listed.projects || []).find(item => item.id === projectId);
+    if (!project || !["gemini", "openrouter"].includes(project.provider)) {
+      await telegramSend(env, chatId, "تاریخچه متنی این پروژه پیدا نشد.");
+      return;
+    }
+    const entries = Array.isArray(project.conversation) ? project.conversation : [];
+    if (!entries.length) {
+      await telegramSend(env, chatId, "هنوز گفتگویی در این پروژه ذخیره نشده است.");
+      return;
+    }
+    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\\n\\n");
+    await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\\n\\n" + transcript, "");
     return;
   }
   if (data.startsWith("project:continue:")) {
