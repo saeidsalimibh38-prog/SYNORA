@@ -140,21 +140,26 @@ async function getSelectedProvider(env) {
   return setting.provider || "auto";
 }
 
-async function submitToTextProvider(job, provider, env) {
+async function submitToTextProvider(job, provider, env, fallbackProvider = null) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
-  try {
-    const result = await generateText(env, provider, job.text);
-    const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
-      eventId: "provider:" + job.id, message: result.text, attachments: []
-    });
-    return { ...saved.job, provider: result.provider, model: result.model };
-  } catch (error) {
-    await stateRequest(env, "/jobs/" + job.id + "/failure", "POST", {
-      errorCode: error.code || provider.toUpperCase() + "_REQUEST_FAILED"
-    }).catch(() => {});
-    throw error;
+  const candidates = [...new Set([provider, fallbackProvider].filter(Boolean))];
+  let lastError = null;
+  for (const candidate of candidates) {
+    try {
+      const result = await generateText(env, candidate, job.text);
+      const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
+        eventId: "provider:" + job.id, message: result.text, attachments: []
+      });
+      return { ...saved.job, provider: result.provider, model: result.model };
+    } catch (error) {
+      lastError = error;
+    }
   }
+  await stateRequest(env, "/jobs/" + job.id + "/failure", "POST", {
+    errorCode: lastError?.code || provider.toUpperCase() + "_REQUEST_FAILED"
+  }).catch(() => {});
+  throw lastError || new Error("TEXT_PROVIDER_REQUEST_FAILED");
 }
 
 async function acceptRequest(message, update, env) {
@@ -186,6 +191,7 @@ async function acceptRequest(message, update, env) {
   const configured = id => providers.some(item => item.id === id && item.available);
   let route = routing.route;
   let provider = null;
+  let fallbackProvider = null;
   let routeReason = routing.reason;
 
   if (selectedProvider === "manus") {
@@ -197,6 +203,7 @@ async function acceptRequest(message, update, env) {
     routeReason = "manual_provider";
   } else if (route === "model") {
     provider = configured("gemini") ? "gemini" : configured("openrouter") ? "openrouter" : null;
+    fallbackProvider = provider === "gemini" && configured("openrouter") ? "openrouter" : null;
     if (!provider) {
       route = "github";
       routeReason = "no_text_model_available";
@@ -225,7 +232,7 @@ async function acceptRequest(message, update, env) {
     };
   }
 
-  const job = await submitToTextProvider(saved.job, provider, env);
+  const job = await submitToTextProvider(saved.job, provider, env, fallbackProvider);
   const providerLabel = provider === "gemini" ? "Google Gemini" : "OpenRouter (رایگان)";
   await telegramSend(env, message.chat.id,
     "🧠 مسیر انتخاب‌شده: " + providerLabel +
