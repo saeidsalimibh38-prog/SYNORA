@@ -72,3 +72,15 @@ All v1 work stays on `rebuild/telegram-hub-v1` under `telegram-hub/`. Legacy `sr
 ## Preview deployment
 
 Every commit that changes `telegram-hub/**` on `rebuild/telegram-hub-v1` automatically runs the Preview-only deployment workflow from the default branch (push events bypass the manual confirmation input). The workflow validates all tests, deploys only `synora-telegram-hub-preview`, and provisions the GitHub Issues token from the repository secret. The branch-local workflow dispatcher is kept in sync with `main`. It does not target Production.
+
+
+## Telegram control panel and persistent projects
+
+The owner-only inline keyboard provides:
+- Model selection for the currently configured Manus, Gemini, and OpenRouter adapters.
+- New project, project list, active project, and project status actions.
+- Explicit GitHub bridge help.
+
+A project is stored in the existing `HUB_STATE` Durable Object and is scoped to the configured Telegram chat and owner. Each project keeps one Manus task ID. Ordinary messages routed to Manus continue that task through `task.sendMessage`; a new Manus task is created only when no active project task exists or the owner explicitly creates a new project. Selecting a saved project also selects Manus so the next message continues its task. Selecting Gemini or OpenRouter sends subsequent messages independently to that text provider without changing the saved Manus projects.
+
+Telegram webhook updates include both `message` and `callback_query`. After deploying this version, re-register the Telegram webhook through `/setup/telegram` so Telegram starts forwarding button callbacks. This is a Preview-only change; it does not alter Production resources.
