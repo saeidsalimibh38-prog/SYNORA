@@ -6,6 +6,7 @@ import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "./github.js";
+import { validateArtifact } from "./artifact-validation.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -125,6 +126,13 @@ async function telegramSendManusDocument(env, chatId, attachment) {
   const bytes = await download.arrayBuffer();
   if (!bytes.byteLength || bytes.byteLength > 15 * 1024 * 1024) throw new Error("manus_attachment_size_invalid");
   const filename = safeTelegramFilename(attachment.file_name || attachment.filename);
+  const bytesForValidation = new Uint8Array(bytes);
+  const validation = await validateArtifact({
+    fileName: filename,
+    mimeType: download.headers.get("content-type") || attachment.mime_type || "application/octet-stream",
+    bytes: bytesForValidation
+  });
+  if (!validation.ok) throw new Error("MANUS_ARTIFACT_VALIDATION_FAILED_" + validation.error);
   const form = new FormData();
   form.set("chat_id", String(chatId));
   form.set("document", new File([bytes], filename, {
@@ -136,7 +144,9 @@ async function telegramSendManusDocument(env, chatId, attachment) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || result.ok !== true) throw new Error("telegram_document_delivery_failed");
-  return result.result;
+  const deliveredSize = Number(result.result?.document?.file_size || 0);
+  if (deliveredSize && deliveredSize !== bytes.byteLength) throw new Error("TELEGRAM_ARTIFACT_SIZE_MISMATCH");
+  return { message: result.result, validation, deliveredSizeBytes: deliveredSize || null };
 }
 
 function cleanRequestText(text) {
