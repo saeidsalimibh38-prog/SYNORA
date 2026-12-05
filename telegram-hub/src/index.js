@@ -61,6 +61,25 @@ async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
   return result.result;
 }
 
+
+async function deliverTelegramOnce(env, deliveryKey, send) {
+  const encoded = encodeURIComponent(String(deliveryKey).slice(0, 240));
+  const claim = await stateRequest(env, "/deliveries/" + encoded + "/claim", "POST", {});
+  if (!claim.acquired) return { duplicate: true, state: claim.state || "already_claimed" };
+  try {
+    const result = await send();
+    await stateRequest(env, "/deliveries/" + encoded + "/done", "POST", {});
+    return { duplicate: false, result };
+  } catch (error) {
+    // Telegram may have accepted a request before the network timed out.
+    // Keep this delivery blocked and require review instead of risking a duplicate.
+    await stateRequest(env, "/deliveries/" + encoded + "/review", "POST", {
+      detail: String(error?.code || error?.message || "telegram_delivery_uncertain").slice(0, 180)
+    }).catch(() => {});
+    throw error;
+  }
+}
+
 async function telegramEdit(env, chatId, messageId, text) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/editMessageText", {
     method: "POST",
@@ -635,15 +654,20 @@ async function handleManusWebhook(request, env) {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      await telegramSend(env, job.chatId, (message || "درخواستت انجام شد.") + "\n\n" + formatProviderAttribution("manus"));
+      const taskUpdated = String(detail.updated_at || detail.completed_at || detail.finished_at || detail.created_at || "terminal").slice(0, 100);
+      const deliveryBase = "manus:" + taskId + ":" + taskUpdated;
+      await deliverTelegramOnce(env, deliveryBase + ":message", () =>
+        telegramSend(env, job.chatId, (message || "درخواستت انجام شد.") + "\n\n" + formatProviderAttribution("manus")));
 
       const deliveredIndices = new Set();
       const deliveryFailures = [];
       for (let index = 0; index < sourceAttachments.slice(0, 10).length; index++) {
         const attachment = sourceAttachments[index];
         try {
-          const result = await telegramSendManusDocument(env, job.chatId, attachment);
-          if (result?.validation?.ok) deliveredIndices.add(index);
+          const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + index, () =>
+            telegramSendManusDocument(env, job.chatId, attachment));
+          const result = delivery.result;
+          if (result?.validation?.ok || delivery.duplicate) deliveredIndices.add(index);
           else deliveryFailures.push({ fileName: String(attachment.file_name || attachment.filename || "output"), reason: "artifact_validation_not_confirmed" });
         } catch (error) {
           deliveryFailures.push({
@@ -659,7 +683,8 @@ async function handleManusWebhook(request, env) {
         return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\n" + link : "";
       }).filter(Boolean);
       if (fallbackLinks.length) {
-        await telegramSend(env, job.chatId, "برخی فایل‌ها به‌صورت پیوست ارسال نشدند؛ لینک دریافت مستقیم:\n" + fallbackLinks.join("\n"));
+        await deliverTelegramOnce(env, deliveryBase + ":fallback-links", () =>
+          telegramSend(env, job.chatId, "برخی فایل‌ها به‌صورت پیوست ارسال نشدند؛ لینک دریافت مستقیم:\n" + fallbackLinks.join("\n")));
       }
 
       const expectsArtifact = requestExpectsArtifact(job.text);
@@ -1091,6 +1116,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   const sourceAttachments = collectManusAttachments(task.attachments, messages);
   const updated = String(task.updated_at || task.completed_at || task.finished_at || task.created_at || status || "terminal").slice(0, 100);
   const eventId = "recovery:" + taskId + ":" + updated;
+  const deliveryBase = "manus:" + taskId + ":" + updated;
 
   if (status === "waiting" || status === "pending_user_input" || task.stop_reason === "ask") {
     const question = message || "Manus برای ادامهٔ کار به پاسخ شما نیاز دارد.";
@@ -1114,13 +1140,16 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     attachments: committedAttachments.length ? committedAttachments : sourceAttachments
   });
 
-  await telegramSend(env, job.chatId, (message || "نتیجهٔ متنی مستقلی از Manus دریافت نشد.") + "\n\n" + formatProviderAttribution("manus"));
+  await deliverTelegramOnce(env, deliveryBase + ":message", () =>
+    telegramSend(env, job.chatId, (message || "نتیجهٔ متنی مستقلی از Manus دریافت نشد.") + "\n\n" + formatProviderAttribution("manus")));
   const delivered = new Set();
   const failures = [];
   for (let i = 0; i < sourceAttachments.slice(0, 10).length; i++) {
     try {
-      const sent = await telegramSendManusDocument(env, job.chatId, sourceAttachments[i]);
-      if (sent?.validation?.ok) delivered.add(i);
+      const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + i, () =>
+        telegramSendManusDocument(env, job.chatId, sourceAttachments[i]));
+      const sent = delivery.result;
+      if (sent?.validation?.ok || delivery.duplicate) delivered.add(i);
       else failures.push({ fileName: sourceAttachments[i].file_name || sourceAttachments[i].filename || "output", reason: "artifact_validation_not_confirmed" });
     } catch (error) {
       failures.push({ fileName: sourceAttachments[i].file_name || sourceAttachments[i].filename || "output", reason: String(error?.code || error?.message || "telegram_delivery_failed").slice(0, 160) });
