@@ -135,7 +135,7 @@ test("Manus archive listing reads only the requested branch and returns file met
     const files = await listManusTaskArtifactsFromGitHub(
       { GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123", "rebuild/telegram-hub-v1"
     );
-    assert.match(requestedUrl, /\\?ref=rebuild%2Ftelegram-hub-v1$/);
+    assert.match(requestedUrl, /\?ref=rebuild%2Ftelegram-hub-v1$/);
     assert.equal(files.length, 1);
     assert.equal(files[0].file_name, "01-output.zip");
     assert.equal(files[0].size_bytes, 1680);
