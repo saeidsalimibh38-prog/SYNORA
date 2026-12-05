@@ -542,10 +542,19 @@ export class HubState {
         if (action === "snapshot") {
           const value = input.snapshot;
           if (!value || typeof value !== "object" || Array.isArray(value)) return json({ ok: false, error: "invalid_guardian_snapshot" }, 400);
+          const healthInput = value.health && typeof value.health === "object" && !Array.isArray(value.health) ? value.health : {};
           const snapshot = {
             checkedAt: Number(value.checkedAt) || Date.now(),
             issues: value.issues && typeof value.issues === "object" && !Array.isArray(value.issues) ? value.issues : {},
-            runs: value.runs && typeof value.runs === "object" && !Array.isArray(value.runs) ? value.runs : {}
+            runs: value.runs && typeof value.runs === "object" && !Array.isArray(value.runs) ? value.runs : {},
+            health: {
+              githubActions: ["ok", "error"].includes(healthInput.githubActions) ? healthInput.githubActions : "unknown",
+              issueReads: ["ok", "partial"].includes(healthInput.issueReads) ? healthInput.issueReads : "unknown",
+              notifications: ["ok", "partial"].includes(healthInput.notifications) ? healthInput.notifications : "unknown",
+              issueReadFailures: Math.max(0, Math.min(20, Number(healthInput.issueReadFailures) || 0)),
+              notificationFailures: Math.max(0, Math.min(30, Number(healthInput.notificationFailures) || 0)),
+              lastError: String(healthInput.lastError || "").replace(/[\\r\\n]+/g, " ").slice(0, 160) || null
+            }
           };
           await this.ctx.storage.put("guardian-snapshot:" + chatId + ":" + ownerId, snapshot);
           return json({ ok: true, saved: true, checkedAt: snapshot.checkedAt });
