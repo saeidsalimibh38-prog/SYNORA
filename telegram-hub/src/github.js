@@ -1,3 +1,4 @@
+// Telegram inbox relay: GitHub is the auditable handoff between ChatGPT review and Manus execution.
 const REPOSITORY = "saeidsalimibh38-prog/SYNORA";
 
 function bridgeError(code, status) {
