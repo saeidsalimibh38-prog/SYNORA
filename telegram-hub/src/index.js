@@ -561,8 +561,8 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
       const body = safeDiagnosticMessage(diagnosticText(payload));
       const time = diagnosticTimestamp(item?.timestamp || item?.created_at);
       rows.push("ابزار · " + String(item?.type || item?.event_type || "unknown") + (time ? " · " + time : "")
-        + (fields.length ? "\\n  " + fields.join("; ") : "")
-        + (body ? "\\n  جزئیات: " + body : ""));
+        + (fields.length ? "\n  " + fields.join("; ") : "")
+        + (body ? "\n  جزئیات: " + body : ""));
     }
   } else {
     rows.push("رویداد اجرای ابزار در خروجی verbose مشاهده نشد؛ ممکن است API برای این Task جزئیات ابزار را ارائه نکند.");
