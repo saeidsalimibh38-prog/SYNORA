@@ -3,7 +3,11 @@ name: SYNORA Coordinator Tests
 on:
   push:
     branches:
+      - main
       - feat/phase-2-coordinator-planner
+  pull_request:
+    branches:
+      - main
 
 jobs:
   coordinator-tests:
