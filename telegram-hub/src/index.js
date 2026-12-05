@@ -264,7 +264,7 @@ async function registerManusWebhook(env, callbackUrl) {
     signal: AbortSignal.timeout(10000)
   });
   const listData = await listResponse.json().catch(() => ({}));
-  if (!listResponse.ok || !Array.isArray(listData.data)) {
+  if (!listResponse.ok || listData.ok !== true || (listData.data !== undefined && !Array.isArray(listData.data))) {
     const error = new Error("manus_webhook_list_failed");
     error.stage = "list";
     error.upstream_status = listResponse.status;
@@ -274,7 +274,10 @@ async function registerManusWebhook(env, callbackUrl) {
     Object.assign(error, readError(listData));
     throw error;
   }
-  const existing = listData.data.find(item => item.url === callbackUrl && item.status === "active");
+  // Some successful Manus responses omit data when the account has no webhooks.
+  // Treat that response as an empty list and proceed to webhook.create.
+  const webhooks = Array.isArray(listData.data) ? listData.data : [];
+  const existing = webhooks.find(item => item.url === callbackUrl && item.status === "active");
   if (existing) return { created: false, status: "already_active" };
   const createResponse = await fetch("https://api.manus.ai/v2/webhook.create", {
     method: "POST",
