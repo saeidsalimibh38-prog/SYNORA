@@ -108,8 +108,7 @@ jobs:
           TELEGRAM_PAIRING_CODE: ${{ secrets.TELEGRAM_PAIRING_CODE }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.SYNORA_PREVIEW_OPENAI_API_KEY }}
-          OPENAI_API_ENABLED: "true"
+          OPENAI_API_ENABLED: "false"
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -124,7 +123,6 @@ jobs:
             'TELEGRAM_PAIRING_CODE',
             'GEMINI_API_KEY',
             'OPENROUTER_API_KEY',
-            'OPENAI_API_KEY',
             'OPENAI_API_ENABLED'
           ];
           const secrets = Object.fromEntries(
@@ -134,6 +132,7 @@ jobs:
           NODE
           npx wrangler secret bulk preview-secrets.json --config wrangler.telegram-preview.toml
           rm -f preview-secrets.json
+          npx wrangler secret delete OPENAI_API_KEY --config wrangler.telegram-preview.toml --force || true
 
       - name: Confirm isolated deployment target
         run: |
