@@ -39,8 +39,7 @@ jobs:
             echo "::error::Inbox issue has no valid Telegram chat marker."
             exit 1
           fi
-          comments="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")"
-          existing="$(printf '%s' "$comments" | jq -r '[.[] | .body | capture("<!-- SYNORA_EXECUTION_ISSUE:(?<number>[0-9]+) -->")?.number] | map(select(. != null)) | last // empty')"
+          existing="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" --jq '.[] | .body' | sed -n 's/.*<!-- SYNORA_EXECUTION_ISSUE:\([0-9][0-9]*\) -->.*/\1/p' | tail -n1)"
           echo "chat_id=$chat_id" >> "$GITHUB_OUTPUT"
           echo "existing_issue=$existing" >> "$GITHUB_OUTPUT"
 
