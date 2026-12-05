@@ -195,3 +195,24 @@ test("ask webhook state records a waiting prompt and suggested options", async (
   assert.equal(result.state, "waiting");
   assert.deepEqual(result.questionOptions, ["PDF", "DOCX"]);
 });
+
+
+test("GitHub bridge issue is persisted on the SYNORA job", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 104, chatId: -5338351363, ownerId: 5777213371, text: "Build an app" })
+  }));
+  const job = (await intake.json()).job;
+  const bridged = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/bridge", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ issueNumber: 456, issueUrl: "https://github.com/saeidsalimibh38-prog/SYNORA/issues/456" })
+  }));
+  const result = (await bridged.json()).job;
+  assert.equal(result.state, "waiting_review");
+  assert.equal(result.dispatchState, "bridged");
+  assert.equal(result.githubIssueNumber, 456);
+  assert.equal(result.githubIssueUrl, "https://github.com/saeidsalimibh38-prog/SYNORA/issues/456");
+});
