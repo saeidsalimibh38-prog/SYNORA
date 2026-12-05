@@ -74,7 +74,7 @@ export function isAllowedActor(actor, configuredActors = "") {
 
 export function isAuthorizedComment({ issueAuthor, repositoryOwner, commentAuthor, body, configuredActors = "" }) {
   if (!issueAuthor || !repositoryOwner || issueAuthor !== repositoryOwner) return false;
-  const hasStatusMarker = typeof body === "string" && /<!--\\s*SYNORA_STATUS\\b/.test(body);
+  const hasStatusMarker = typeof body === "string" && /<!--\s*SYNORA_STATUS\b/.test(body);
   const structured = parseStatusComment(body);
   if (hasStatusMarker) return structured.ok && isAllowedActor(commentAuthor, configuredActors);
   return commentAuthor === repositoryOwner || isAllowedActor(commentAuthor, configuredActors);
