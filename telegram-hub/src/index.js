@@ -247,7 +247,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
   let lastError = null;
   for (const candidate of candidates) {
     try {
-      await onProgress("⏳ " + candidate + " در حال پاسخ‌گویی است...");
+      await onProgress("⏳ " + candidate + " در حال پاسخ‌گویی است...").catch(() => {});
       const result = await generateText(env, candidate, job.text);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
         eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: []
@@ -255,7 +255,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
       return { ...saved.job, provider: result.provider, model: result.model };
     } catch (error) {
       lastError = error;
-      await onProgress("⚠️ " + candidate + " پاسخ نداد؛ علت: " + String(error.code || error.message || "خطای نامشخص").slice(0, 180));
+      await onProgress("⚠️ " + candidate + " پاسخ نداد؛ علت: " + String(error.code || error.message || "خطای نامشخص").slice(0, 180)).catch(() => {});
     }
   }
   await stateRequest(env, "/jobs/" + job.id + "/failure", "POST", {
