@@ -94,6 +94,56 @@ function bytesToBase64(bytes) {
  * Downloads signed Manus task outputs and commits their bytes to the repository.
  * Only HTTPS URLs from a signature-verified Manus webhook are accepted.
  */
+
+/**
+ * Lists previously archived Manus outputs from the requested Preview branch.
+ * This is read-only and never contacts Manus or creates a task.
+ */
+export async function listManusTaskArtifactsFromGitHub(env, taskId, branch) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  if (typeof token !== "string" || !token.trim()) {
+    throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
+  }
+  const safeTaskId = String(taskId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,100}$/.test(safeTaskId)) {
+    throw bridgeError("INVALID_MANUS_TASK_ID");
+  }
+  const safeBranch = String(branch || "").trim();
+  if (!safeBranch || safeBranch.length > 200) throw bridgeError("GITHUB_ARCHIVE_BRANCH_INVALID");
+  const path = "artifacts/manus/" + safeTaskId;
+  const url = "https://api.github.com/repos/" + REPOSITORY + "/contents/" + path
+    + "?ref=" + encodeURIComponent(safeBranch);
+  const response = await fetch(url, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: "Bearer " + token.trim(),
+      "user-agent": "SYNORA-Manus-Artifact-Relay",
+      "x-github-api-version": "2022-11-28"
+    },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (response.status === 404) return [];
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data)) {
+    throw bridgeError(response.status === 401 || response.status === 403
+      ? "GITHUB_ARTIFACT_PERMISSION_DENIED"
+      : "GITHUB_ARCHIVE_LIST_FAILED", response.status);
+  }
+  return data
+    .filter(item => item?.type === "file" && typeof item.name === "string"
+      && typeof item.path === "string" && item.path.startsWith(path + "/")
+      && typeof item.html_url === "string")
+    .slice(0, 20)
+    .map(item => ({
+      file_name: item.name,
+      path: item.path,
+      size_bytes: Number(item.size) || 0,
+      url: item.html_url,
+      download_url: typeof item.download_url === "string" ? item.download_url : null,
+      githubBlobSha: typeof item.sha === "string" ? item.sha : null
+    }));
+}
+
 export async function saveManusAttachmentsToGitHub(env, taskId, attachments, branch = null) {
   const token = env?.GITHUB_ACTIONS_TOKEN;
   if (typeof token !== "string" || !token.trim()) {
