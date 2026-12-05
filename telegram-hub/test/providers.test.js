@@ -54,6 +54,13 @@ test("OpenRouter adapter uses configured model and normalizes chat completion", 
   }
 });
 
+test("OpenRouter refuses implicit model selection to prevent paid auto-routing", async () => {
+  await assert.rejects(
+    () => generateText({ OPENROUTER_API_KEY: "test-key" }, "openrouter", "Hello"),
+    error => error.code === "OPENROUTER_MODEL_NOT_CONFIGURED"
+  );
+});
+
 test("text adapters reject missing credentials without making a network call", async () => {
   await assert.rejects(() => generateText({}, "gemini", "Hello"), error => error.code === "GEMINI_NOT_CONFIGURED");
   await assert.rejects(() => generateText({}, "openrouter", "Hello"), error => error.code === "OPENROUTER_NOT_CONFIGURED");
