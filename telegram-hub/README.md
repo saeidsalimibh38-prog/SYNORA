@@ -18,7 +18,7 @@ A clean, private-first Telegram AI hub. This folder is the new implementation bo
 3. Durable job lifecycle and Telegram update idempotency.
 4. Signed Manus webhook receiver with RSA-SHA256 verification and timestamp replay protection.
 5. Task-ID correlation and idempotent event processing.
-6. GitHub inbox relay for Manus-bound Telegram requests, with a durable issue link.
+6. Explicit GitHub bridge for requests that need the ChatGPT review/approval workflow.
 7. Explicit ChatGPT review and approval before a separate executable Manus issue is created.
 8. Existing Manus Preview bridge integration and GitHub comment return path to Telegram.
 9. Waiting-state notification when Manus asks for additional input.
