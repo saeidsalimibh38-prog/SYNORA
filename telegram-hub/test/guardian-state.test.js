@@ -54,7 +54,7 @@ test("guardian snapshots persist independently from settings", async () => {
       action: "snapshot", chatId: "-1", ownerId: "2",
       snapshot: { checkedAt: 2345, issues: {}, runs: {}, health: {
         githubActions: "error", issueReads: "partial", notifications: "partial",
-        issueReadFailures: 2, notificationFailures: 1, lastError: "GitHub unavailable\\nretry"
+        issueReadFailures: 2, notificationFailures: 1, lastError: "GitHub unavailable\nretry"
       } }
     })
   }));
