@@ -237,7 +237,7 @@ export class HubState {
         if (input.jobId) project.lastJobId = String(input.jobId);
         if (input.name) project.name = String(input.name).trim().slice(0, 100) || project.name;
         if (Number.isSafeInteger(Number(input.githubIssueNumber)) && Number(input.githubIssueNumber) > 0) project.githubIssueNumber = Number(input.githubIssueNumber);
-        if (typeof input.githubIssueUrl === "string" && /^https:\\/\\/github\\.com\\//.test(input.githubIssueUrl)) project.githubIssueUrl = input.githubIssueUrl.slice(0, 500);
+        if (typeof input.githubIssueUrl === "string" && /^https:\/\/github\.com\//.test(input.githubIssueUrl)) project.githubIssueUrl = input.githubIssueUrl.slice(0, 500);
         project.updatedAt = Date.now();
         await this.ctx.storage.put("project:" + project.id, project);
         if (input.taskId) await this.ctx.storage.put("task:" + String(input.taskId), String(input.jobId || project.lastJobId || ""));
