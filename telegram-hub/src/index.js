@@ -378,6 +378,11 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
       activeProject: active.project || null
     });
     let project = resolution.project;
+    if (resolution.reason === "continue_button_selected" && project?.id) {
+      await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", {
+        chatId: message.chat.id, ownerId: message.from.id, continueNext: false
+      });
+    }
     if (!project) {
       const createdProject = await stateRequest(env, "/projects/new", "POST", {
         chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\s+/g, " ").slice(0, 70)
@@ -852,9 +857,13 @@ async function sendProjectStatus(env, chatId, project, isActive) {
   let status = project.state || "نامشخص";
   if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
   const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
-  const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه، در پیام بعدی به این پروژه اشاره کن؛ درخواست مستقل پروژه جداگانه می‌سازد." : "\nهنوز Task در Manus ساخته نشده است.";
-  await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo,
-    project.taskId ? { inline_keyboard: [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] } : undefined);
+  const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ارسال درخواست بعدی به همین Task، دکمه ادامه را بزن." : "\nهنوز Task در Manus ساخته نشده است.";
+  const keyboard = project.taskId ? { inline_keyboard: [
+    [{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }],
+    [{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }],
+    [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]
+  ] } : undefined;
+  await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo, keyboard);
 }
 
 async function handleTelegramCallback(query, env) {
@@ -889,7 +898,11 @@ async function handleTelegramCallback(query, env) {
     const result = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     if (!result.projects.length) { await telegramSend(env, chatId, "هنوز پروژه‌ای ثبت نشده است. با دکمه «پروژه جدید» شروع کن."); return; }
     const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
-    const rows = result.projects.slice(0, 12).map(project => [{ text: (active.project?.id === project.id ? "● " : "") + project.name.slice(0, 38), callback_data: "project:select:" + project.id }, { text: "حذف", callback_data: "project:delete:" + project.id }]);
+    const rows = result.projects.slice(0, 12).flatMap(project => [
+      [{ text: (active.project?.id === project.id ? "● " : "") + project.name.slice(0, 34), callback_data: "project:select:" + project.id }],
+      ...(project.taskId ? [[{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }]] : []),
+      [{ text: "حذف", callback_data: "project:delete:" + project.id }]
+    ]);
     rows.push([{ text: "بازگشت", callback_data: "menu:home" }]);
     await telegramSend(env, chatId, "برای ادامه، پروژه موردنظر را انتخاب کن:", { inline_keyboard: rows });
     return;
@@ -903,10 +916,22 @@ async function handleTelegramCallback(query, env) {
     await telegramSendLongText(env, chatId, "۱۲ درخواست اخیر SYNORA:\n\n" + lines.join("\n\n"), "");
     return;
   }
+  if (data.startsWith("project:continue:")) {
+    const projectId = data.slice("project:continue:".length);
+    const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", {
+      chatId, ownerId, continueNext: true
+    });
+    if (!selected.project?.taskId) {
+      await telegramSend(env, chatId, "این پروژه هنوز Task ندارد؛ درخواست ساخت اول را با دکمه پروژه جدید یا انتخاب پروژه خالی آغاز کن.");
+      return;
+    }
+    await telegramSend(env, chatId, "ادامه پروژه فعال شد: " + selected.project.name + "\nحالا درخواست بعدی‌ات را بفرست؛ SYNORA آن را به همان Task قبلی Manus می‌فرستد و Task تازه‌ای نمی‌سازد.");
+    return;
+  }
   if (data.startsWith("project:select:")) {
     const projectId = data.slice(15);
-    const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", { chatId, ownerId });
-    await telegramSend(env, chatId, "پروژه انتخاب شد: " + selected.project.name + "\nبرای ادامه خودکار، در پیام به نام این پروژه یا «ادامه همین پروژه» اشاره کن. درخواست مستقل، پروژه جداگانه می‌سازد.");
+    const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", { chatId, ownerId, continueNext: false });
+    await telegramSend(env, chatId, "پروژه انتخاب شد: " + selected.project.name + "\nبرای ادامه کار، دکمه «ادامه همین پروژه» را بزن. برای ساخت مستقل، از «پروژه جدید» استفاده کن.");
     return;
   }
   if (data.startsWith("project:delete:")) {
