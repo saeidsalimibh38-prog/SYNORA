@@ -34,7 +34,8 @@ function mainKeyboard() {
   return { inline_keyboard: [
     [{ text: "🧠 انتخاب مدل", callback_data: "menu:models" }, { text: "📁 پروژه‌های من", callback_data: "project:list" }],
     [{ text: "🆕 پروژه جدید", callback_data: "project:new" }, { text: "📌 پروژه فعال", callback_data: "project:active" }],
-    [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],\n    [{ text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
+    [{ text: "📊 وضعیت پروژه", callback_data: "project:status" }, { text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
+    [{ text: "🔗 پل گیت‌هاب", callback_data: "bridge:help" }],
     [{ text: "🏠 منوی اصلی", callback_data: "menu:home" }]
   ] };
 }
