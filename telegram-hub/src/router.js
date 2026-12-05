@@ -24,3 +24,10 @@ export function classifyRequest(input) {
   }
   return { route: "model", reason: "general_request", text };
 }
+
+
+export function resolveRoute(explicitBridge, selectedProvider = "auto") {
+  if (explicitBridge) return "github";
+  if (selectedProvider === "gemini" || selectedProvider === "openrouter") return selectedProvider;
+  return "manus";
+}
