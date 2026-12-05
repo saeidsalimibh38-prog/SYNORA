@@ -506,6 +506,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     const pinnedProvider = routedProject.provider || (routedProject.taskId ? "manus" : null);
     if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
     else if (["gemini", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
+    else if (routedProject.githubIssueNumber && listProviders(env).some(item => item.id === "manus" && item.available)) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.start", reason: "github_project_selected" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
   }
   const saved = await stateRequest(env, "/intake", "POST", {
