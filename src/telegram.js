@@ -1,5 +1,4 @@
 const TELEGRAM_API = "https://api.telegram.org";
-const pendingRequests = new Map();
 
 function required(name) {
   const value = process.env[name];
@@ -87,10 +86,9 @@ export async function handleTelegramUpdate(update) {
       await telegram("answerCallbackQuery", { callback_query_id: callback.id });
       const prompt = await telegram("sendMessage", {
         chat_id: chat.id,
-        text: "متن درخواستت را در پاسخ به همین پیام بفرست. برای لغو، /cancel را ارسال کن.",
+        text: `متن درخواستت را در پاسخ به همین پیام بفرست. برای لغو، /cancel را ارسال کن.\n[SYNORA_REPLY_PROMPT:${user.id}]`,
         reply_markup: { force_reply: true, selective: true }
       });
-      pendingRequests.set(`${chat.id}:${user.id}`, prompt.message_id);
     }
     return;
   }
@@ -115,20 +113,18 @@ export async function handleTelegramUpdate(update) {
     return;
   }
   if (text === "/cancel") {
-    pendingRequests.delete(`${chat.id}:${user.id}`);
     await telegram("sendMessage", { chat_id: chat.id, text: "ثبت درخواست لغو شد." });
     return;
   }
 
-  const key = `${chat.id}:${user.id}`;
-  const expectedReplyId = pendingRequests.get(key);
-  if (!expectedReplyId || message.reply_to_message?.message_id !== expectedReplyId) return;
+  const replyPrompt = message.reply_to_message;
+  const promptMarker = replyPrompt?.text?.match(/\\[SYNORA_REPLY_PROMPT:(\\d+)\\]/);
+  if (!replyPrompt?.from?.is_bot || !promptMarker || promptMarker[1] !== String(user.id)) return;
   if (!text || text.startsWith("/")) {
     await telegram("sendMessage", { chat_id: chat.id, text: "لطفاً متن درخواست را به‌صورت پیام متنی و در پاسخ به پیام ربات بفرست." });
     return;
   }
 
-  pendingRequests.delete(key);
   try {
     const issue = await createInboxIssue({ chatId: chat.id, userId: user.id, messageId: message.message_id, text });
     await telegram("sendMessage", {
@@ -136,7 +132,6 @@ export async function handleTelegramUpdate(update) {
       text: `درخواست در صندوق SYNORA ثبت شد.\nشماره: #${issue.number}\n${issue.url}\n\nاین درخواست هنوز به Manus ارسال نشده است؛ ابتدا باید توسط ChatGPT بررسی شود.`
     });
   } catch (error) {
-    pendingRequests.set(key, expectedReplyId);
     await telegram("sendMessage", { chat_id: chat.id, text: `ثبت درخواست ناموفق بود: ${error.message}` });
     throw error;
   }
