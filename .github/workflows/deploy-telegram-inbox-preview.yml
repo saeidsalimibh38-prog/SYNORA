@@ -29,7 +29,7 @@ jobs:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TG_PAIRING: ${{ secrets.TELEGRAM_PAIRING_CODE }}
-          GH_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
         run: |
           set -euo pipefail
           missing=()
@@ -61,13 +61,18 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TELEGRAM_PAIRING_CODE: ${{ secrets.TELEGRAM_PAIRING_CODE }}
-          GITHUB_ACTIONS_TOKEN: ${{ secrets.GITHUB_ACTIONS_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { writeFileSync } from 'node:fs';
-          const keys = ['TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET','TELEGRAM_PAIRING_CODE','GITHUB_ACTIONS_TOKEN'];
-          writeFileSync('telegram-inbox-secrets.json', JSON.stringify(Object.fromEntries(keys.map(k => [k, process.env[k]]))), { mode: 0o600 });
+          const values = {
+            TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN,
+            TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET,
+            TELEGRAM_PAIRING_CODE: process.env.TELEGRAM_PAIRING_CODE,
+            GITHUB_ACTIONS_TOKEN: process.env.GH_TOKEN,
+          };
+          writeFileSync('telegram-inbox-secrets.json', JSON.stringify(values), { mode: 0o600 });
           NODE
           npx --yes wrangler@4 deploy --config wrangler.telegram-inbox-preview.toml
           npx --yes wrangler@4 secret bulk telegram-inbox-secrets.json --config wrangler.telegram-inbox-preview.toml
