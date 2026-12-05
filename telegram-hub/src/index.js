@@ -309,21 +309,21 @@ async function handleManusWebhook(request, env) {
         eventId, message, attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
       const files = committedAttachments.map(file =>
-        "• " + file.file_name + " (" + file.size_bytes + " bytes)\\n" + file.url + "\\nدریافت مستقیم: " + file.raw_url
+        "• " + file.file_name + " (" + file.size_bytes + " bytes)\n" + file.url + "\nدریافت مستقیم: " + file.raw_url
       );
       const sourceLinks = committedAttachments.length ? [] : sourceAttachments.map(file => {
         const link = safeHttpsUrl(file.url);
-        return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\\nلینک موقت Manus: " + link : "";
+        return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\nلینک موقت Manus: " + link : "";
       }).filter(Boolean);
       const output = [
         "SYNORA: نتیجهٔ درخواست آماده است.",
         "شناسه درخواست: " + job.id,
         message,
-        files.length ? "فایل‌های ثبت‌شده در GitHub:\\n" + files.join("\\n") : "",
-        sourceLinks.length ? "ثبت خودکار فایل در GitHub انجام نشد؛ لینک موقت Manus:\\n" + sourceLinks.join("\\n") : "",
+        files.length ? "فایل‌های ثبت‌شده در GitHub:\n" + files.join("\n") : "",
+        sourceLinks.length ? "ثبت خودکار فایل در GitHub انجام نشد؛ لینک موقت Manus:\n" + sourceLinks.join("\n") : "",
         artifactError ? "کد خطای انتقال فایل: " + artifactError : "",
         taskUrl ? "مشاهده در Manus: " + taskUrl : ""
-      ].filter(Boolean).join("\\n\\n");
+      ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, output);
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
