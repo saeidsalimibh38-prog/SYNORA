@@ -88,7 +88,7 @@ export class HubState {
       const project = {
         id: crypto.randomUUID(), chatId, ownerId,
         name: String(input.name || "پروژه جدید").trim().slice(0, 100) || "پروژه جدید",
-        taskId: null, taskUrl: null, state: "new", lastJobId: null,
+        taskId: null, taskUrl: null, provider: null, model: null, conversation: [], lastAgent: null, state: "new", lastJobId: null,
         createdAt: now, updatedAt: now
       };
       await this.ctx.storage.transaction(async txn => {
@@ -161,10 +161,15 @@ export class HubState {
         if (action === "bind") {
           if (!input.taskId) return json({ ok: false, error: "missing_task_id" }, 400);
           project.taskId = String(input.taskId);
+          project.provider = "manus";
+          project.lastAgent = "manus";
           project.taskUrl = input.taskUrl ? String(input.taskUrl) : project.taskUrl;
           project.state = "running";
         } else {
           project.state = String(input.state || project.state);
+          if (["manus", "gemini", "openrouter"].includes(String(input.provider || ""))) { project.provider = String(input.provider); project.lastAgent = String(input.provider); }
+          if (input.model) project.model = String(input.model).slice(0, 160);
+          if (Array.isArray(input.conversation)) project.conversation = input.conversation.slice(-40).map(item => ({ role: item?.role === "assistant" ? "assistant" : "user", content: String(item?.content || "").slice(0, 12000) }));
         }
         if (input.jobId) project.lastJobId = String(input.jobId);
         if (input.name && project.state === "new") project.name = String(input.name).slice(0, 100);
@@ -316,6 +321,8 @@ export class HubState {
               const project = await txn.get("project:" + job.projectId);
               if (project && project.chatId === job.chatId && project.ownerId === job.ownerId) {
                 project.taskId = job.taskId;
+                project.provider = "manus";
+                project.lastAgent = "manus";
                 project.taskUrl = job.taskUrl;
                 project.lastJobId = job.id;
                 project.state = "running";
