@@ -55,3 +55,8 @@ This is an asynchronous GitHub relay, not a background connection to the ChatGPT
 ## Development boundary
 
 All v1 work stays on `rebuild/telegram-hub-v1` under `telegram-hub/`. Legacy `src/worker.js`, existing Workers, existing secrets/bindings, production webhooks and old PRs are out of scope unless explicitly approved.
+
+
+## Preview deployment
+
+Commits that change `telegram-hub/**` on `rebuild/telegram-hub-v1` automatically run the Preview-only deployment workflow from the default branch. The workflow validates all tests, deploys only `synora-telegram-hub-preview`, and provisions the GitHub Issues token from the repository secret. It does not target Production.
