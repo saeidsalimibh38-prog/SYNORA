@@ -25,7 +25,7 @@ export class HubState {
         const job = {
           id: crypto.randomUUID(), updateId, chatId, ownerId, text,
           state: "received", dispatchState: "pending", provider: "manus",
-          taskId: null, taskUrl: null, errorCode: null, resultMessage: null,
+          taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, errorCode: null, resultMessage: null,
           attachments: [], completionEventId: null,
           createdAt: now, updatedAt: now
         };
@@ -109,13 +109,19 @@ export class HubState {
         });
         return json({ ok: result.found, ...result }, result.found ? 200 : 404);
       }
-      if (request.method === "POST" && ["dispatch", "failure", "completion", "waiting"].includes(action)) {
+      if (request.method === "POST" && ["dispatch", "bridge", "failure", "completion", "waiting"].includes(action)) {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         const result = await this.ctx.storage.transaction(async txn => {
           const job = await txn.get("job:" + jobId);
           if (!job) return null;
-          if (action === "dispatch") {
+          if (action === "bridge") {
+            if (!Number.isSafeInteger(Number(input.issueNumber)) || typeof input.issueUrl !== "string" || !input.issueUrl.startsWith("https://github.com/")) return false;
+            job.githubIssueNumber = Number(input.issueNumber);
+            job.githubIssueUrl = input.issueUrl;
+            job.dispatchState = "bridged";
+            job.state = "waiting_review";
+          } else if (action === "dispatch") {
             if (!input.taskId) return false;
             job.taskId = String(input.taskId);
             job.taskUrl = input.taskUrl ? String(input.taskUrl) : null;
