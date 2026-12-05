@@ -246,3 +246,53 @@ test("GitHub project issue close archives the issue without deleting repository 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Manus ZIP archive request writes a marker only to the isolated Preview archive branch", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (options.method === "GET") return new Response("{}", { status: 404 });
+    assert.equal(options.method, "PUT");
+    const body = JSON.parse(options.body);
+    assert.equal(body.branch, "rebuild/telegram-hub-v1");
+    assert.equal(body.message, "Request Manus ZIP archive for task task_123");
+    const marker = JSON.parse(atob(body.content));
+    assert.equal(marker.taskId, "task_123");
+    assert.ok(marker.requestedAt);
+    return new Response(JSON.stringify({
+      content: { path: "artifacts/manus/task_123/ZIP_REQUESTED.json" },
+      commit: { sha: "commit-zip-request" }
+    }), { status: 201, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const { requestManusArchiveZip } = await import("../src/github.js");
+    const result = await requestManusArchiveZip(
+      { GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123", "rebuild/telegram-hub-v1"
+    );
+    assert.equal(result.taskId, "task_123");
+    assert.equal(result.commitSha, "commit-zip-request");
+    assert.equal(calls.length, 2);
+    assert.match(calls[0].url, /ZIP_REQUESTED\.json\?ref=rebuild%2Ftelegram-hub-v1$/);
+    assert.equal(calls[1].options.headers.authorization, "Bearer test-token");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Manus ZIP archive request rejects any branch other than the Preview archive branch", async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error("network must not be called"); };
+  try {
+    const { requestManusArchiveZip } = await import("../src/github.js");
+    await assert.rejects(
+      () => requestManusArchiveZip({ GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123", "main"),
+      error => error.code === "GITHUB_ARCHIVE_BRANCH_INVALID"
+    );
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
