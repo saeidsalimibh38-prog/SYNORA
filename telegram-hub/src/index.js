@@ -1242,7 +1242,7 @@ async function handleTelegramCallback(query, env) {
       "",
       "نگهبان تغییر وضعیت Issueها، فعالیت تازه و نتیجه Buildهای GitHub Actions را بررسی می‌کند. این نسخه فقط گزارش می‌دهد و هیچ کدی را خودکار تغییر یا Deploy نمی‌کند."
     ];
-    await telegramEdit(env, chatId, message.message_id, lines.join("\\n"), sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, lines.join("\n"), sectionKeyboard([
       [{ text: enabled ? "⏸ خاموش‌کردن نگهبان" : "▶️ فعال‌کردن نگهبان", callback_data: enabled ? "guardian:disable" : "guardian:enable" }],
       [{ text: "🔄 تازه‌سازی وضعیت", callback_data: "guardian:status" }]
     ]));
@@ -1615,7 +1615,7 @@ async function runProjectGuardian(env) {
       event.detail,
       event.branch ? "شاخه: " + event.branch : "",
       event.url || ""
-    ].filter(Boolean).join("\\n");
+    ].filter(Boolean).join("\n");
     const keyboard = event.url ? { inline_keyboard: [[{ text: "🔗 مشاهده در GitHub", url: event.url }]] } : null;
     await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard)).catch(() => {});
   }
@@ -1786,7 +1786,7 @@ export default {
     await stateRequest(env, "/events/" + encodeURIComponent(telegramUpdateEventId) + "/done", "POST", {});
 
     const raw = String(message.text || message.caption || "").trim();
-    const guardianCommand = raw.match(/^\/guardian(?:@\\w+)?(?:\\s+(on|off))?$/i);
+    const guardianCommand = raw.match(/^\/guardian(?:@\w+)?(?:\s+(on|off))?$/i);
     if (guardianCommand) {
       const requested = String(guardianCommand[1] || "").toLowerCase();
       if (requested) {
@@ -1801,9 +1801,9 @@ export default {
       const enabled = status.settings?.enabled === true;
       await telegramSend(env, message.chat.id,
         "🛡 نگهبان هوشمند پروژه‌ها: " + (enabled ? "فعال" : "خاموش")
-        + "\\nبررسی خودکار هر ۵ دقیقه انجام می‌شود."
-        + "\\nفرمان‌ها: /guardian on و /guardian off"
-        + "\\nاین نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد.");
+        + "\nبررسی خودکار هر ۵ دقیقه انجام می‌شود."
+        + "\nفرمان‌ها: /guardian on و /guardian off"
+        + "\nاین نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد.");
       return json({ ok: true, guardian: enabled });
     }
 
