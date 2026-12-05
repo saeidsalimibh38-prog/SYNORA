@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createManusTask, getManusTaskMessages, sendManusTaskMessage } from "../src/manus.js";
+
+test("Manus adapter rejects calls when its server secret is absent", async () => {
+  await assert.rejects(
+    () => createManusTask({}, { text: "Build a calculator" }),
+    error => error.code === "MANUS_NOT_CONFIGURED"
+  );
+});
+
+test("Manus task creation uses the private v2 API contract", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url: String(url), options };
+    return new Response(JSON.stringify({ ok: true, task_id: "task_test_123" }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+
+  try {
+    const result = await createManusTask(
+      { MANUS_API_KEY: "test-secret" },
+      { text: "Build a small calculator", title: "Calculator" }
+    );
+    assert.equal(result.task_id, "task_test_123");
+    assert.equal(captured.url, "https://api.manus.ai/v2/task.create");
+    assert.equal(captured.options.headers["x-manus-api-key"], "test-secret");
+    assert.deepEqual(JSON.parse(captured.options.body), {
+      message: { content: "Build a small calculator" },
+      title: "Calculator",
+      share_visibility: "private"
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Manus message polling and follow-up use task-scoped endpoints", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return new Response(JSON.stringify({ ok: true, data: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+
+  try {
+    await getManusTaskMessages({ MANUS_API_KEY: "test-secret" }, "task_123", { limit: 20 });
+    await sendManusTaskMessage({ MANUS_API_KEY: "test-secret" }, "task_123", "Please continue");
+    assert.match(calls[0].url, /task\.listMessages\?/);
+    assert.match(calls[0].url, /task_id=task_123/);
+    assert.equal(calls[1].url, "https://api.manus.ai/v2/task.sendMessage");
+    assert.deepEqual(JSON.parse(calls[1].options.body), {
+      task_id: "task_123",
+      message: { content: "Please continue" }
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
