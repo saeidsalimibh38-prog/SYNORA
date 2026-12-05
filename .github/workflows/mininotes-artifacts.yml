@@ -1,0 +1,169 @@
+name: Mini Notes APK and source artifacts
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - integration/synora-unified
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "SYNORA execution issue to report and deliver to Telegram"
+        required: true
+        default: "113"
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: mininotes-artifacts-${{ inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ISSUE_NUMBER: ${{ inputs.issue_number || '113' }}
+    steps:
+      - name: Check out isolated branch
+        uses: actions/checkout@v4
+
+      - name: Validate issue input
+        run: |
+          set -euo pipefail
+          [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]] || { echo "Issue number must be numeric" >&2; exit 1; }
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK on ubuntu-latest x86_64
+        working-directory: android
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.parallel=false"
+        run: |
+          set -euo pipefail
+          gradle --version | grep -E "Gradle 8\.9|JVM"
+          gradle --no-daemon --stacktrace --max-workers=2 assembleDebug
+
+      - name: Verify and stage APK
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.synora.app.debug'"
+          mkdir -p "$RUNNER_TEMP/mininotes-artifacts"
+          cp "$apk" "$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-debug.apk"
+          sha256sum "$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-debug.apk" > "$RUNNER_TEMP/mininotes-artifacts/SHA256SUMS.txt"
+
+      - name: Package complete checked-in source ZIP
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix=SYNORA-Mini-Notes/ HEAD > "$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-source.zip"
+          test -s "$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-source.zip"
+          unzip -t "$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-source.zip" >/dev/null
+          ls -lh "$RUNNER_TEMP/mininotes-artifacts"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: synora-mini-notes-apk
+          path: |
+            ${{ runner.temp }}/mininotes-artifacts/SYNORA-Mini-Notes-debug.apk
+            ${{ runner.temp }}/mininotes-artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload complete source ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: synora-mini-notes-source
+          path: ${{ runner.temp }}/mininotes-artifacts/SYNORA-Mini-Notes-source.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Report build and artifact links on the execution issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          run_url="https://github.com/$REPOSITORY/actions/runs/$RUN_ID"
+          body=$(cat <<EOF
+          ## Mini Notes GitHub Actions build
+
+          - Status: **success**
+          - Branch: \\`${GITHUB_REF_NAME}\\`
+          - Commit: \\`$SHA\\`
+          - Runner: \\`ubuntu-latest\\` (standard x86_64)
+          - Workflow run and artifact downloads: $run_url
+          - APK artifact: [synora-mini-notes-apk]($run_url)
+          - Source ZIP artifact: [synora-mini-notes-source]($run_url)
+          - APK SHA-256 is included in the APK artifact as \\`SHA256SUMS.txt\\`.
+
+          Telegram delivery is performed in this same run as real documents; no token or temporary download URL is included here.
+          EOF
+          )
+          gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null
+
+      - name: Send APK document to the originating Telegram group
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -n "${TELEGRAM_BOT_TOKEN:-}" || { echo "TELEGRAM_BOT_TOKEN is missing" >&2; exit 1; }
+          issue_body="$(gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --jq '.body // ""')"
+          chat_id="$(printf '%s' "$issue_body" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\(-*[0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+          test -n "$chat_id" || { echo "Issue has no Telegram destination marker" >&2; exit 1; }
+          response="$(curl --silent --show-error --max-time 60 \
+            -F "chat_id=$chat_id" \
+            -F "document=@$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-debug.apk;type=application/vnd.android.package-archive" \
+            -F "caption=SYNORA Mini Notes APK — GitHub Actions run $GITHUB_RUN_ID" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument")"
+          if ! jq -e '.ok == true' >/dev/null <<<"$response"; then
+            echo "Telegram APK delivery failed: $(jq -r '.description // "unknown Telegram error"' <<<"$response")" >&2
+            exit 1
+          fi
+
+      - name: Send source ZIP document to the originating Telegram group
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          issue_body="$(gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --jq '.body // ""')"
+          chat_id="$(printf '%s' "$issue_body" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\(-*[0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+          test -n "$chat_id" || { echo "Issue has no Telegram destination marker" >&2; exit 1; }
+          response="$(curl --silent --show-error --max-time 60 \
+            -F "chat_id=$chat_id" \
+            -F "document=@$RUNNER_TEMP/mininotes-artifacts/SYNORA-Mini-Notes-source.zip;type=application/zip" \
+            -F "caption=SYNORA Mini Notes source ZIP — GitHub Actions run $GITHUB_RUN_ID" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument")"
+          if ! jq -e '.ok == true' >/dev/null <<<"$response"; then
+            echo "Telegram source ZIP delivery failed: $(jq -r '.description // "unknown Telegram error"' <<<"$response")" >&2
+            exit 1
+          fi
