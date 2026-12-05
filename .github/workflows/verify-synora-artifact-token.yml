@@ -4,13 +4,20 @@ on:
   push:
     branches:
       - rebuild/telegram-hub-v1
+    paths:
+      - ".github/workflows/verify-synora-artifact-token.yml"
 
 permissions:
   contents: read
 
+concurrency:
+  group: synora-artifact-token-verification
+  cancel-in-progress: true
+
 jobs:
   verify-token:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Test SYNORA_GITHUB_ACTIONS_TOKEN on preview branch
         env:
@@ -21,17 +28,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, json, base64, urllib.request, urllib.error
-
           token = os.environ.get("GH_TOKEN", "")
           if not token:
               raise SystemExit("FAIL: SYNORA_GITHUB_ACTIONS_TOKEN secret is missing or empty.")
-
           repo = os.environ["REPO"]
           branch = os.environ["BRANCH"]
           path = f"artifacts/diagnostics/github-token-check-{os.environ['RUN_ID']}.txt"
           payload = b"SYNORA preview token write verification. Temporary diagnostic file.\\n"
           api = f"https://api.github.com/repos/{repo}/contents/{path}"
-
           def request(method, url, data=None):
               body = None if data is None else json.dumps(data).encode()
               req = urllib.request.Request(url, data=body, method=method, headers={
@@ -52,7 +56,6 @@ jobs:
                   except Exception:
                       message = "GitHub API error"
                   raise RuntimeError(f"HTTP {e.code}: {message}")
-
           created_sha = None
           try:
               status, result = request("PUT", api, {
@@ -63,11 +66,9 @@ jobs:
               created_sha = result.get("content", {}).get("sha")
               if status not in (200, 201) or not created_sha:
                   raise RuntimeError("GitHub did not confirm file creation.")
-
               _, check = request("GET", api + f"?ref={branch}")
               if base64.b64decode(check.get("content", "")) != payload:
                   raise RuntimeError("Read-back verification did not match.")
-
               request("DELETE", api, {
                   "message": "test: remove temporary preview artifact token check",
                   "sha": created_sha,
