@@ -3,12 +3,16 @@ name: SYNORA checks
 on:
   push:
     branches:
+      - main
+      - integration/synora-unified
       - cloudflare-workers
       - synora-image-integration-20261202
       - synora-web-worker
       - fix/manus-generic-file-attachments
   pull_request:
     branches:
+      - main
+      - integration/synora-unified
       - cloudflare-workers
       - synora-web-worker
 
