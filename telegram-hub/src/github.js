@@ -53,3 +53,103 @@ export async function createTelegramInboxIssue(env, { job, chatId, ownerId, text
   }
   return { number: Number(data.number), url: data.html_url };
 }
+
+
+function safeArtifactName(value) {
+  const name = String(value || "manus-output.bin")
+    .normalize("NFKC")
+    .replace(/[\\/\\\\]/g, "-")
+    .replace(/[\\u0000-\\u001f\\u007f]/g, "")
+    .replace(/[^\\p{L}\\p{N}._-]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120);
+  return name && name !== "." && name !== ".." ? name : "manus-output.bin";
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Downloads signed Manus task outputs and commits their bytes to the repository.
+ * Only HTTPS URLs from a signature-verified Manus webhook are accepted.
+ */
+export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  if (typeof token !== "string" || !token.trim()) {
+    throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
+  }
+  const safeTaskId = String(taskId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
+  if (!safeTaskId) throw bridgeError("INVALID_MANUS_TASK_ID");
+  const items = Array.isArray(attachments) ? attachments.slice(0, 10) : [];
+  const saved = [];
+  let totalBytes = 0;
+
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index] || {};
+    let downloadUrl;
+    try {
+      downloadUrl = new URL(String(item.url || ""));
+    } catch {
+      throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
+    }
+    if (downloadUrl.protocol !== "https:" || downloadUrl.username || downloadUrl.password) {
+      throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
+    }
+    const declaredSize = Number(item.size_bytes || 0);
+    if (declaredSize > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
+
+    const download = await fetch(downloadUrl.href, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!download.ok) throw bridgeError("MANUS_ATTACHMENT_DOWNLOAD_FAILED", download.status);
+    const finalUrl = new URL(download.url || downloadUrl.href);
+    if (finalUrl.protocol !== "https:") throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
+    const contentLength = Number(download.headers.get("content-length") || declaredSize || 0);
+    if (contentLength > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
+
+    const bytes = new Uint8Array(await download.arrayBuffer());
+    if (!bytes.length) throw bridgeError("MANUS_ATTACHMENT_EMPTY");
+    if (bytes.length > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
+    totalBytes += bytes.length;
+    if (totalBytes > 40 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENTS_TOTAL_TOO_LARGE");
+
+    const filename = safeArtifactName(item.file_name || item.filename);
+    const path = "artifacts/manus/" + safeTaskId + "/" + String(index + 1).padStart(2, "0") + "-" + filename;
+    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+    const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath, {
+      method: "PUT",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: "Bearer " + token.trim(),
+        "content-type": "application/json",
+        "user-agent": "SYNORA-Manus-Artifact-Relay",
+        "x-github-api-version": "2022-11-28"
+      },
+      body: JSON.stringify({
+        message: "Add Manus output " + filename + " for task " + safeTaskId,
+        content: bytesToBase64(bytes)
+      }),
+      signal: AbortSignal.timeout(25000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || typeof data?.content?.html_url !== "string") {
+      throw bridgeError(response.status === 401 || response.status === 403 ? "GITHUB_ARTIFACT_PERMISSION_DENIED" : "GITHUB_ARTIFACT_COMMIT_FAILED", response.status);
+    }
+    saved.push({
+      file_name: filename,
+      path,
+      size_bytes: bytes.length,
+      url: data.content.html_url,
+      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/HEAD/" + path.split("/").map(encodeURIComponent).join("/")
+    });
+  }
+  return saved;
+}
