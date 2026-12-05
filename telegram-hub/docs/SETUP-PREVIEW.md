@@ -7,32 +7,36 @@ This guide is for the isolated v1 Preview Worker. It does not modify the legacy 
 - Worker name: `synora-telegram-hub-preview`
 - Allowed group ID: `-5338351363`
 - Allowed owner user ID: `5777213371`
-- Webhook route: `/telegram/webhook`
+- Telegram webhook route: `/telegram/webhook`
+- Manus completion webhook route: `/manus/webhook`
 - Health route: `/health`
 
-## Required secrets
+## Required secrets on the new Preview Worker
 
-Add these two values only to the new Preview Worker:
+Add these only to the new Preview Worker:
 
 - `TELEGRAM_BOT_TOKEN`: token issued by BotFather for the new bot.
 - `TELEGRAM_WEBHOOK_SECRET`: a newly generated random string, 32–64 characters, using only letters, numbers, underscores or hyphens.
+- `MANUS_API_KEY`: the API key used by this isolated integration to create and inspect Manus tasks.
 
-Never commit either value, paste either value into chat, or reuse a secret from the legacy bot/Worker.
+Never commit any of these values, paste them into chat, or reuse Telegram secrets from the legacy bot/Worker.
 
 ## Safe activation order
 
-1. Deploy the new Worker as Preview only. Do not configure a Telegram webhook yet.
-2. Add the two secrets to this Worker only.
+1. Deploy the new Worker as Preview only. Do not configure either webhook yet.
+2. Add the three secrets above to this Worker only.
 3. Open `GET /health`; expect JSON with `ok: true` and service `SYNORA Telegram Hub`.
-4. Test the webhook route with a deliberately invalid secret; expect HTTP 401. Do not send a real Telegram update during this test.
-5. Only after the owner explicitly approves activation, set the new bot's webhook to the Preview Worker's `/telegram/webhook` URL and supply the same webhook secret as Telegram's `secret_token`.
-6. Send a harmless text test from the configured owner account in the configured private group. Confirm one job is created and one acknowledgement is delivered.
-7. Do not switch or delete any old bot webhook.
+4. Test the Telegram route with a deliberately invalid secret; expect HTTP 401. Do not send a real Telegram update during this test.
+5. After explicit owner approval, set the new Telegram bot webhook to the Preview Worker's `/telegram/webhook` URL and use the same `TELEGRAM_WEBHOOK_SECRET` as Telegram's `secret_token`.
+6. After explicit owner approval, configure the Manus Developers webhook URL as the same Preview Worker's `/manus/webhook` endpoint. Manus sends signed lifecycle events; the Worker verifies the RSA-SHA256 signature and timestamp before processing. The Manus public key is fetched from the official v2 public-key endpoint and cached in the Worker isolate for one hour.
+7. Send a harmless text test from the configured owner account in the configured private group. Confirm one job is created, Manus receives it, and the initial acknowledgement is delivered.
+8. Complete a harmless test task in Manus and confirm the signed `task_stopped` event returns the result and any HTTPS file links to the same Telegram group.
+9. Do not switch or delete any old bot webhook.
 
 ## Current implementation boundary
 
-The current Preview build accepts text requests and durably records them with update-ID idempotency. It does not yet execute Manus jobs or accept attachments. The acknowledgement explicitly says execution will be connected in a later step. Do not describe this intake-only build as a completed AI agent.
+The Preview code supports text intake, Manus task creation, task lookup, signed Manus completion events, idempotent event handling, and automatic Telegram delivery of the final message and HTTPS attachment links. It does not yet support Telegram file intake or automatically answer Manus clarification questions. A `task_stopped` event with `stop_reason: "ask"` is reported to the group as waiting for input; interactive reply handling is a later step.
 
 ## Rollback
 
-For this isolated Preview Worker, remove only its Telegram webhook and disable/delete only this Preview Worker if needed. Do not touch the production `synora-web` Worker or any legacy Telegram resources.
+For this isolated Preview Worker, remove only its new Telegram webhook and Manus webhook registration, then disable/delete only this Preview Worker if needed. Do not touch the production `synora-web` Worker or any legacy Telegram resources.
