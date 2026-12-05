@@ -84,7 +84,7 @@ The owner can archive the output files from any existing Manus task without crea
 
 `/archive_task TASK_ID`
 
-The Worker verifies that the requested task belongs to the configured Manus account and is in the `stopped` state, collects downloadable attachments from task details and paginated assistant messages, and stores up to 10 validated files under `artifacts/manus/TASK_ID/` on `rebuild/telegram-hub-v1`. Each file is checked against its GitHub blob SHA and SHA-256 digest. Repeating the command for the same task is safe: an existing file is accepted only when GitHub reports the expected blob hash and size. The command is owner/group restricted and never creates a Manus task. This feature deploys only to the Preview Worker.
+The Worker verifies that the requested task belongs to the configured Manus account and is in the `stopped` state, collects downloadable attachments from task details and paginated assistant messages, and stores up to 10 validated files under `artifacts/manus/TASK_ID/` on `rebuild/telegram-hub-v1`. Each file is checked against its GitHub blob SHA and SHA-256 digest. Repeating the command for the same task is safe: an existing file is accepted only when GitHub reports the expected blob hash and size. The command is owner/group restricted and never creates a Manus task. Use `/archive_status TASK_ID` to list files already stored for that task; this is a read-only GitHub lookup and does not call Manus. Both commands are owner/group restricted and Preview-only.
 
 ## Telegram control panel and persistent projects
 
