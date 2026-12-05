@@ -553,7 +553,7 @@ export class HubState {
               notifications: ["ok", "partial"].includes(healthInput.notifications) ? healthInput.notifications : "unknown",
               issueReadFailures: Math.max(0, Math.min(20, Number(healthInput.issueReadFailures) || 0)),
               notificationFailures: Math.max(0, Math.min(30, Number(healthInput.notificationFailures) || 0)),
-              lastError: String(healthInput.lastError || "").replace(/[\\r\\n]+/g, " ").slice(0, 160) || null
+              lastError: String(healthInput.lastError || "").replace(/[\r\n]+/g, " ").slice(0, 160) || null
             }
           };
           await this.ctx.storage.put("guardian-snapshot:" + chatId + ":" + ownerId, snapshot);
