@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTelegramInboxIssue } from "../src/github.js";
+import { createTelegramInboxIssue, saveManusAttachmentsToGitHub } from "../src/github.js";
 
 test("Telegram inbox creates a review-only GitHub issue with return markers", async () => {
   const originalFetch = globalThis.fetch;
@@ -36,4 +36,68 @@ test("GitHub inbox rejects missing token without a network request", async () =>
     () => createTelegramInboxIssue({}, { job: { id: "job-1" }, chatId: "-1", ownerId: "2", text: "hello" }),
     error => error.code === "GITHUB_BRIDGE_NOT_CONFIGURED"
   );
+});
+
+
+test("Manus output attachment is downloaded and committed to the artifacts tree", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url) === "https://files.example/output.zip") {
+      return new Response(new Uint8Array([0, 1, 2, 255]), {
+        status: 200,
+        headers: { "content-length": "4" }
+      });
+    }
+    if (String(url).includes("api.github.com/repos/") && options.method === "PUT") {
+      const body = JSON.parse(options.body);
+      assert.equal(body.content, "AAEC/w==");
+      return new Response(JSON.stringify({
+        content: {
+          html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/blob/main/artifacts/manus/task_123/01-output.zip"
+        }
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected fetch: " + url);
+  };
+  try {
+    const result = await saveManusAttachmentsToGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      "task_123",
+      [{ file_name: "output.zip", url: "https://files.example/output.zip", size_bytes: 4 }]
+    );
+    assert.equal(result.length, 1);
+    assert.equal(result[0].file_name, "output.zip");
+    assert.equal(result[0].size_bytes, 4);
+    assert.match(result[0].url, /artifacts\\/manus\\/task_123/);
+    assert.match(result[0].raw_url, /raw\\.githubusercontent\\.com/);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].options.method, "PUT");
+    assert.equal(calls[1].options.headers.authorization, "Bearer test-token");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Manus artifact relay rejects non-HTTPS download URLs before fetching", async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => {
+    called = true;
+    throw new Error("network must not be called");
+  };
+  try {
+    await assert.rejects(
+      () => saveManusAttachmentsToGitHub(
+        { GITHUB_ACTIONS_TOKEN: "test-token" },
+        "task_123",
+        [{ file_name: "bad.bin", url: "http://files.example/bad.bin" }]
+      ),
+      error => error.code === "MANUS_ATTACHMENT_URL_INVALID"
+    );
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
