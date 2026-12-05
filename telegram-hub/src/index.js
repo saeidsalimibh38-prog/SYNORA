@@ -653,7 +653,7 @@ export default {
       await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
       return json({ ok: true, provider: selected });
     }
-    if (/^\/(?:start|help)(?:@\w+)?$/i.test(raw)) {
+    if (/^\/?(?:start|help)(?:@\w+)?$/i.test(raw)) {
       await telegramSend(env, message.chat.id, "SYNORA آماده است؛ درخواست را مستقیم بفرست تا Manus انجام دهد. برای استفاده از پل بنویس «پل گیت‌هاب: ...». برای پیگیری از /status شناسه استفاده کن.");
       return json({ ok: true, help: true });
     }
