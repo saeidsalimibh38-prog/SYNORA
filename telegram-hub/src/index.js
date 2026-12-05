@@ -1,5 +1,5 @@
 import { HubState } from "./state.js";
-import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages } from "./manus.js";
+import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
@@ -551,6 +551,24 @@ function collectAllManusAttachments(detailAttachments, messages) {
   return attachments;
 }
 
+async function archiveLatestManusTaskToPreview(env) {
+  const listed = await getManusTasks(env, {
+    limit: 50,
+    order: "desc",
+    sort: "last_activity",
+    status: ["stopped"]
+  });
+  const tasks = Array.isArray(listed?.data) ? listed.data : [];
+  const latest = tasks.find(task =>
+    task && String(task.status || "").toLowerCase() === "stopped"
+    && task.has_running_background_jobs !== true
+    && /^[a-zA-Z0-9_-]{8,100}$/.test(String(task.id || ""))
+  );
+  if (!latest) throw new Error("MANUS_NO_COMPLETED_TASK_FOUND");
+  const result = await archiveManusTaskToPreview(env, latest.id);
+  return { ...result, taskTitle: String(latest.title || "").slice(0, 120), taskUrl: latest.task_url || null };
+}
+
 async function archiveManusTaskToPreview(env, taskId) {
   const safeTaskId = String(taskId || "").trim();
   if (!/^[a-zA-Z0-9_-]{8,100}$/.test(safeTaskId)) throw new Error("INVALID_MANUS_TASK_ID");
@@ -560,6 +578,9 @@ async function archiveManusTaskToPreview(env, taskId) {
   const actualTaskId = String(task.id || task.task_id || "");
   if (actualTaskId !== safeTaskId) throw new Error("MANUS_TASK_DETAIL_MISMATCH");
   const taskStatus = String(task.status || task.agent_status || "");
+  if (task.has_running_background_jobs === true) {
+    throw new Error("MANUS_TASK_BACKGROUND_JOBS_RUNNING");
+  }
   if (taskStatus !== "stopped") {
     throw new Error("MANUS_TASK_NOT_STOPPED_" + String(taskStatus || "unknown").slice(0, 40));
   }
@@ -1403,13 +1424,42 @@ export default {
           await telegramSend(env, message.chat.id, "برای این Task در آرشیو Preview فایلی پیدا نشد. این فرمان فقط GitHub را می‌خواند و Manus را فراخوانی نمی‌کند.");
           return json({ ok: true, taskId: match[1], archived: 0, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
         }
-        const lines = files.map(file => "• " + file.file_name + " — " + file.size_bytes + " بایت\n" + file.url);
+        const lines = files.map(file => "• " + file.file_name + " — " + file.size_bytes + " بایت\nGitHub: " + file.url + "\nدانلود مستقیم: " + (file.download_url || file.url));
         await telegramSendLongText(env, message.chat.id,
           "📁 فایل‌های آرشیوشده در Preview\nTask: " + match[1] + "\nتعداد فایل: " + files.length + "\nشاخه: " + MANUS_ARCHIVE_PREVIEW_BRANCH + "\n\n" + lines.join("\n\n"));
         return json({ ok: true, taskId: match[1], archived: files.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
       } catch (error) {
         const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_LIST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ خواندن آرشیو انجام نشد.\nعلت: " + code);
+        return json({ ok: false, error: code }, 502);
+      }
+    }
+    if (/^\/archive_latest(?:@\w+)?$/i.test(raw)) {
+      await telegramSend(env, message.chat.id, "در حال پیدا کردن آخرین Task تکمیل‌شده Manus و بررسی پیوست‌های آن؛ هیچ Task تازه‌ای ساخته نمی‌شود و مقصد فقط Preview است.");
+      try {
+        const result = await archiveLatestManusTaskToPreview(env);
+        const lines = result.archived.map(item => [
+          "• " + item.file_name + " — " + item.size_bytes + " بایت",
+          item.path,
+          "GitHub: " + item.url,
+          "دانلود مستقیم: " + (item.raw_url || item.url),
+          "SHA-256: " + item.verification.sha256,
+          "GitHub Blob SHA: " + item.verification.githubBlobSha
+        ].join("\n"));
+        await telegramSendLongText(env, message.chat.id,
+          "✅ آخرین Task در Preview آرشیو شد\nTask: " + result.taskId
+          + (result.taskTitle ? "\nعنوان: " + result.taskTitle : "")
+          + "\nوضعیت: " + result.taskStatus
+          + "\n\n" + lines.join("\n\n"));
+        return json({ ok: true, taskId: result.taskId, archived: result.archived.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
+      } catch (error) {
+        const code = String(error?.code || error?.message || "MANUS_LATEST_ARCHIVE_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
+        const messageText = code === "MANUS_NO_COMPLETED_TASK_FOUND"
+          ? "در فهرست Manus هیچ Task تکمیل‌شدهٔ آمادهٔ آرشیو پیدا نشد."
+          : code === "MANUS_TASK_HAS_NO_DOWNLOADABLE_ATTACHMENTS"
+            ? "آخرین Task تکمیل‌شده پیوست قابل دانلود ندارد؛ Task قدیمی‌تری را خودکار انتخاب نکردم."
+            : "آرشیو آخرین Task انجام نشد. علت: " + code;
+        await telegramSend(env, message.chat.id, "❌ " + messageText + "\nهیچ Task تازه‌ای ساخته نشد.");
         return json({ ok: false, error: code }, 502);
       }
     }
