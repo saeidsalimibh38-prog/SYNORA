@@ -509,8 +509,8 @@ async function handleTelegramCallback(query, env) {
     let status = project.state || "نامشخص";
     if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
     const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
-    const taskInfo = project.taskId ? "\\nTask ID: " + project.taskId + (project.taskUrl ? "\\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\\nTask متصل است؛ پیام بعدی ادامه همین کار خواهد بود." : "\\nهنوز Task در Manus ساخته نشده است.";
-    await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\\nوضعیت: " + (labels[status] || status) + taskInfo);
+    const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nTask متصل است؛ پیام بعدی ادامه همین کار خواهد بود." : "\nهنوز Task در Manus ساخته نشده است.";
+    await telegramSend(env, chatId, "پروژه فعال: " + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo);
     return;
   }
   if (data === "bridge:help") {
