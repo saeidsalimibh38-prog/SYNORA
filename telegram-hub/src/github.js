@@ -76,6 +76,11 @@ async function gitBlobSha(bytes) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function bytesToBase64(bytes) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -89,7 +94,7 @@ function bytesToBase64(bytes) {
  * Downloads signed Manus task outputs and commits their bytes to the repository.
  * Only HTTPS URLs from a signature-verified Manus webhook are accepted.
  */
-export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
+export async function saveManusAttachmentsToGitHub(env, taskId, attachments, branch = null) {
   const token = env?.GITHUB_ACTIONS_TOKEN;
   if (typeof token !== "string" || !token.trim()) {
     throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
@@ -139,9 +144,12 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
     });
     if (!validation.ok) throw bridgeError("MANUS_ARTIFACT_VALIDATION_FAILED_" + validation.error.toUpperCase());
     const expectedBlobSha = await gitBlobSha(bytes);
+    const expectedSha256 = await sha256Hex(bytes);
     const path = "artifacts/manus/" + safeTaskId + "/" + String(index + 1).padStart(2, "0") + "-" + filename;
     const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-    const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath, {
+    const apiPath = "https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath;
+    const branchQuery = branch ? "?ref=" + encodeURIComponent(String(branch)) : "";
+    const response = await fetch(apiPath + branchQuery, {
       method: "PUT",
       headers: {
         accept: "application/vnd.github+json",
@@ -152,14 +160,15 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
       },
       body: JSON.stringify({
         message: "Add Manus output " + filename + " for task " + safeTaskId,
-        content: bytesToBase64(bytes)
+        content: bytesToBase64(bytes),
+        ...(branch ? { branch: String(branch) } : {})
       }),
       signal: AbortSignal.timeout(25000)
     });
     let data = await response.json().catch(() => ({}));
     if (response.status === 422) {
       // A webhook retry may arrive after GitHub committed the file but before Telegram delivery completed.
-      const existing = await fetch("https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath, {
+      const existing = await fetch(apiPath + branchQuery, {
         headers: {
           accept: "application/vnd.github+json",
           authorization: "Bearer " + token.trim(),
@@ -185,9 +194,10 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments) {
       path,
       size_bytes: bytes.length,
       url: data.content.html_url,
-      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/main/" + path.split("/").map(encodeURIComponent).join("/"),
+      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/" + (branch ? String(branch).split("/").map(encodeURIComponent).join("/") : "main") + "/" + path.split("/").map(encodeURIComponent).join("/"),
       verification: {
         ...validation,
+        sha256: expectedSha256,
         githubBlobSha: data.content.sha,
         githubSizeBytes: Number(data.content.size),
         githubIntegrity: true
