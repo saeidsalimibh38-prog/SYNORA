@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: synora-inbox-approval-\${{ github.event.issue.number }}
+  group: synora-inbox-approval-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:
@@ -26,11 +26,11 @@ jobs:
       - name: Validate request and prevent duplicate dispatch
         id: validate
         env:
-          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
-          REPOSITORY: \${{ github.repository }}
-          ISSUE_NUMBER: \${{ github.event.issue.number }}
-          ISSUE_TITLE: \${{ github.event.issue.title }}
-          ISSUE_BODY: \${{ github.event.issue.body }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || (echo "::error::Missing SYNORA_GITHUB_ACTIONS_TOKEN." && exit 1)
@@ -46,13 +46,13 @@ jobs:
       - name: Create a separate executable Manus issue
         if: steps.validate.outputs.existing_issue == ''
         env:
-          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
-          REPOSITORY: \${{ github.repository }}
-          ISSUE_NUMBER: \${{ github.event.issue.number }}
-          ISSUE_TITLE: \${{ github.event.issue.title }}
-          ISSUE_BODY: \${{ github.event.issue.body }}
-          CHAT_ID: \${{ steps.validate.outputs.chat_id }}
-          APPROVAL_COMMENT: \${{ github.event.comment.body }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          CHAT_ID: ${{ steps.validate.outputs.chat_id }}
+          APPROVAL_COMMENT: ${{ github.event.comment.body }}
         run: |
           set -euo pipefail
           plan="$(printf '%s' "$APPROVAL_COMMENT" | sed '/<!-- SYNORA_MANUS_APPROVED -->/d')"
@@ -76,10 +76,10 @@ jobs:
       - name: Report existing execution issue
         if: steps.validate.outputs.existing_issue != ''
         env:
-          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
-          REPOSITORY: \${{ github.repository }}
-          ISSUE_NUMBER: \${{ github.event.issue.number }}
-          EXISTING: \${{ steps.validate.outputs.existing_issue }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          EXISTING: ${{ steps.validate.outputs.existing_issue }}
         run: |
           gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="این درخواست قبلاً به Manus سپرده شده است: https://github.com/$REPOSITORY/issues/$EXISTING" >/dev/null
