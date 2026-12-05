@@ -32,3 +32,9 @@ test("GitHub bridge is identified as a route, not a model", () => {
 test("unknown provider is clearly marked", () => {
   assert.match(formatProviderAttribution(""), /نامشخص/);
 });
+
+test("model identifier is preserved exactly and newline injection is flattened", () => {
+  const signature = formatProviderAttribution("gemini", "gemini-3.5-flash-lite\\nFAKE SIGNATURE");
+  assert.match(signature, /gemini-3.5-flash-lite FAKE SIGNATURE/);
+  assert.doesNotMatch(signature, /lite\\nFAKE/);
+});
