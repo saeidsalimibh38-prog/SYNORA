@@ -39,23 +39,29 @@ test("GitHub inbox rejects missing token without a network request", async () =>
 });
 
 
-test("Manus output attachment is downloaded and committed to the artifacts tree", async () => {
+test("Manus output attachment is downloaded, validated, and committed with verified Git blob integrity", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
+  const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]);
+  const header = new TextEncoder().encode("blob " + bytes.length + "\0");
+  const payload = new Uint8Array(header.length + bytes.length);
+  payload.set(header);
+  payload.set(bytes, header.length);
+  const digest = await crypto.subtle.digest("SHA-1", payload);
+  const blobSha = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
     if (String(url) === "https://files.example/output.zip") {
-      return new Response(new Uint8Array([0, 1, 2, 255]), {
-        status: 200,
-        headers: { "content-length": "4" }
-      });
+      return new Response(bytes, { status: 200, headers: { "content-length": String(bytes.length) } });
     }
     if (String(url).includes("api.github.com/repos/") && options.method === "PUT") {
       const body = JSON.parse(options.body);
-      assert.equal(body.content, "AAEC/w==");
+      assert.equal(body.content, "UEsDBAAAAAA=");
       return new Response(JSON.stringify({
         content: {
-          html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/blob/main/artifacts/manus/task_123/01-output.zip"
+          html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/blob/main/artifacts/manus/task_123/01-output.zip",
+          sha: blobSha,
+          size: bytes.length
         }
       }), { status: 201, headers: { "content-type": "application/json" } });
     }
@@ -65,11 +71,13 @@ test("Manus output attachment is downloaded and committed to the artifacts tree"
     const result = await saveManusAttachmentsToGitHub(
       { GITHUB_ACTIONS_TOKEN: "test-token" },
       "task_123",
-      [{ file_name: "output.zip", url: "https://files.example/output.zip", size_bytes: 4 }]
+      [{ file_name: "output.zip", url: "https://files.example/output.zip", size_bytes: bytes.length }]
     );
     assert.equal(result.length, 1);
     assert.equal(result[0].file_name, "output.zip");
-    assert.equal(result[0].size_bytes, 4);
+    assert.equal(result[0].size_bytes, bytes.length);
+    assert.equal(result[0].verification.githubIntegrity, true);
+    assert.equal(result[0].verification.githubBlobSha, blobSha);
     assert.ok(result[0].url.includes("artifacts/manus/task_123"));
     assert.ok(result[0].raw_url.includes("raw.githubusercontent.com"));
     assert.equal(calls.length, 2);
