@@ -542,30 +542,45 @@ function buildManusDiagnostics(detail, history, webhookEvents = []) {
     "انواع رویدادها: " + (eventTypes.join(", ") || "موجود نیست")
   ];
 
-  const recent = messages.slice(0, 18);
-  for (const [index, item] of recent.entries()) {
-    const type = String(item?.type || item?.event_type || "unknown");
-    const payload = item?.assistant_message || item?.user_message || item?.tool_message || item?.message || item;
-    const fields = [...new Set(diagnosticFields(item).concat(diagnosticFields(payload)))].slice(0, 7);
-    const time = diagnosticTimestamp(item?.timestamp || item?.created_at);
-    rows.push("رویداد " + (index + 1) + " · " + type + (time ? " · " + time : "")
-      + (fields.length ? "\n  " + fields.join("; ") : ""));
-  }
-
-  const toolEvents = messages.filter(item => /tool_used|tool_call|tool_result|cascade|execution|step/i.test(String(item?.type || item?.event_type || ""))).slice(0, 12).reverse();
+  // Put the newest tool calls first. The Telegram message is length-limited,
+  // so generic event rows must never crowd out the evidence needed to diagnose failures.
+  const toolEvents = messages.filter(item => item?.type === "tool_used" || item?.type === "tool_call" || item?.type === "tool_result").slice(0, 10);
   if (toolEvents.length) {
-    rows.push("رویدادهای اجرای ابزارها (verbose):");
+    rows.push("آخرین فراخوانی‌های ابزار (جدیدترین ابتدا):");
     for (const item of toolEvents) {
-      const payload = item?.tool_used || item?.tool_call || item?.tool_result || item?.event || item;
-      const fields = [...new Set(diagnosticFields(item).concat(diagnosticFields(payload)))].slice(0, 12);
-      const body = safeDiagnosticMessage(diagnosticText(payload));
+      const tool = item?.tool_used || item?.tool_call || item?.tool_result || {};
+      const eventId = String(item?.id || item?.event_id || "").slice(0, 100);
+      const toolName = String(tool.tool || item?.tool || "نامشخص").slice(0, 80);
+      const status = String(tool.status || item?.status || "نامشخص").slice(0, 40);
+      const brief = safeDiagnosticMessage(tool.brief || tool.message?.action || "").slice(0, 180);
+      const description = safeDiagnosticMessage(tool.description || tool.message?.param || "").slice(0, 240);
       const time = diagnosticTimestamp(item?.timestamp || item?.created_at);
-      rows.push("ابزار · " + String(item?.type || item?.event_type || "unknown") + (time ? " · " + time : "")
-        + (fields.length ? "\n  " + fields.join("; ") : "")
-        + (body ? "\n  جزئیات: " + body : ""));
+      rows.push("ابزار · " + toolName + " · " + status + (time ? " · " + time : "")
+        + (eventId ? "\n  event_id=" + eventId : "")
+        + (brief ? "\n  خلاصه: " + brief : "")
+        + (description ? "\n  شرح: " + description : ""));
     }
   } else {
-    rows.push("رویداد اجرای ابزار در خروجی verbose مشاهده نشد؛ ممکن است API برای این Task جزئیات ابزار را ارائه نکند.");
+    rows.push("رویداد اجرای ابزار در خروجی verbose مشاهده نشد.");
+  }
+
+  const errors = messages.filter(item => item?.type === "error_message").slice(0, 5);
+  for (const item of errors) {
+    const error = item.error_message || {};
+    rows.push("خطای Manus · " + safeDiagnosticMessage(error.error_type || "unknown")
+      + " · " + safeDiagnosticMessage(error.content || ""));
+  }
+
+  const recent = messages.slice(0, 8);
+  for (const [index, item] of recent.entries()) {
+    const type = String(item?.type || item?.event_type || "unknown");
+    const payload = item?.assistant_message || item?.user_message || item?.status_update || item?.message || item;
+    const fields = [...new Set(diagnosticFields(item).concat(diagnosticFields(payload)))].slice(0, 5);
+    const time = diagnosticTimestamp(item?.timestamp || item?.created_at);
+    const eventId = String(item?.id || "").slice(0, 80);
+    rows.push("رویداد " + (index + 1) + " · " + type + (time ? " · " + time : "")
+      + (eventId ? " · id=" + eventId : "")
+      + (fields.length ? "\n  " + fields.join("; ") : ""));
   }
 
   const assistant = messages.filter(item => item?.type === "assistant_message").slice(0, 7).reverse();
