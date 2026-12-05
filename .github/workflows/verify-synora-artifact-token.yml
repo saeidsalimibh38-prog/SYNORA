@@ -1,0 +1,84 @@
+name: Verify SYNORA GitHub artifact token
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test SYNORA_GITHUB_ACTIONS_TOKEN on preview branch
+        env:
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: rebuild/telegram-hub-v1
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import os, json, base64, urllib.request, urllib.error
+
+          token = os.environ.get("GH_TOKEN", "")
+          if not token:
+              raise SystemExit("FAIL: SYNORA_GITHUB_ACTIONS_TOKEN secret is missing or empty.")
+
+          repo = os.environ["REPO"]
+          branch = os.environ["BRANCH"]
+          path = f"artifacts/diagnostics/github-token-check-{os.environ['RUN_ID']}.txt"
+          payload = b"SYNORA preview token write verification. Temporary diagnostic file.\n"
+          api = f"https://api.github.com/repos/{repo}/contents/{path}"
+
+          def request(method, url, data=None):
+              body = None if data is None else json.dumps(data).encode()
+              req = urllib.request.Request(
+                  url, data=body, method=method,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "Content-Type": "application/json",
+                      "User-Agent": "SYNORA-preview-token-check"
+                  }
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as res:
+                      raw = res.read()
+                      return res.status, json.loads(raw) if raw else {}
+              except urllib.error.HTTPError as e:
+                  try:
+                      detail = json.loads(e.read().decode())
+                      message = detail.get("message", "GitHub API error")
+                  except Exception:
+                      message = "GitHub API error"
+                  raise RuntimeError(f"HTTP {e.code}: {message}")
+
+          created_sha = None
+          try:
+              status, result = request("PUT", api, {
+                  "message": "test: verify preview artifact token write permission",
+                  "content": base64.b64encode(payload).decode(),
+                  "branch": branch
+              })
+              created_sha = result.get("content", {}).get("sha")
+              if status not in (200, 201) or not created_sha:
+                  raise RuntimeError("GitHub did not confirm file creation.")
+
+              _, check = request("GET", api + f"?ref={branch}")
+              decoded = base64.b64decode(check.get("content", ""))
+              if decoded != payload:
+                  raise RuntimeError("Read-back verification did not match.")
+
+              request("DELETE", api, {
+                  "message": "test: remove temporary preview artifact token check",
+                  "sha": created_sha,
+                  "branch": branch
+              })
+              print("PASS: secret can write, read back, and delete a file on rebuild/telegram-hub-v1.")
+          except Exception as e:
+              print(f"FAIL: {e}")
+              if created_sha:
+                  print("NOTE: temporary diagnostic file may remain on the preview branch.")
+              raise SystemExit(1)
+          PY
