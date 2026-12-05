@@ -120,4 +120,4 @@ Project Guardian is an opt-in, read-only monitor for the private owner's linked 
 - The monitor uses the existing `GITHUB_ACTIONS_TOKEN` binding and the existing private-owner Durable Object for settings and snapshots.
 - Version one is report-only: it does not edit code, open pull requests, rerun workflows, create Manus tasks, or deploy anything. AI diagnosis and repair remain an explicit later action after the alert flow is verified.
 
-This feature is developed on `feat/project-guardian-preview` and must remain Preview-only until explicitly reviewed and approved.
+This feature is developed on `feat/project-guardian-preview` and must remain Preview-only until explicitly reviewed and approved. The branch has a dedicated test-only workflow; it does not deploy the Worker.
