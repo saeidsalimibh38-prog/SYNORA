@@ -114,3 +114,84 @@ test("dispatch result is persisted and readable", async () => {
   assert.equal(saved.job.dispatchState, "submitted");
   assert.equal(saved.job.taskId, "manus_task_123");
 });
+
+
+test("dispatch registers a reverse lookup from Manus task ID to SYNORA job", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 101, chatId: -5338351363, ownerId: 5777213371, text: "Make a test app" })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "manus_task_callback_1", taskUrl: "https://manus.im/app/manus_task_callback_1" })
+  }));
+  const lookup = await hub.fetch(new Request("https://hub-state/tasks/manus_task_callback_1"));
+  const body = await lookup.json();
+  assert.equal(lookup.status, 200);
+  assert.equal(body.job.id, job.id);
+  assert.equal(body.job.chatId, "-5338351363");
+});
+
+test("webhook event claim is idempotent and can be marked delivered", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const claim = () => hub.fetch(new Request("https://hub-state/events/event-123/claim", { method: "POST" }));
+  const first = await (await claim()).json();
+  const second = await (await claim()).json();
+  assert.equal(first.acquired, true);
+  assert.equal(second.acquired, false);
+  await hub.fetch(new Request("https://hub-state/events/event-123/done", { method: "POST" }));
+  const third = await (await claim()).json();
+  assert.equal(third.acquired, false);
+  assert.equal(third.done, true);
+});
+
+test("completion webhook state persists final text and generated attachments", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 102, chatId: -5338351363, ownerId: 5777213371, text: "Create a report" })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "manus_task_done", taskUrl: "https://manus.im/app/manus_task_done" })
+  }));
+  const completed = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      eventId: "event-done-1",
+      message: "Report created successfully.",
+      attachments: [{ file_name: "report.pdf", url: "https://files.example/report.pdf", size_bytes: 1234 }]
+    })
+  }));
+  const result = (await completed.json()).job;
+  assert.equal(result.state, "completed");
+  assert.equal(result.resultMessage, "Report created successfully.");
+  assert.equal(result.attachments[0].file_name, "report.pdf");
+});
+
+test("ask webhook state records a waiting prompt and suggested options", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 103, chatId: -5338351363, ownerId: 5777213371, text: "Prepare a proposal" })
+  }));
+  const job = (await intake.json()).job;
+  const waiting = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/waiting", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: "Which format should I use?", options: ["PDF", "DOCX"] })
+  }));
+  const result = (await waiting.json()).job;
+  assert.equal(result.state, "waiting");
+  assert.deepEqual(result.questionOptions, ["PDF", "DOCX"]);
+});
