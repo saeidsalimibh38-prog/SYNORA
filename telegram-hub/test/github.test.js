@@ -70,8 +70,8 @@ test("Manus output attachment is downloaded and committed to the artifacts tree"
     assert.equal(result.length, 1);
     assert.equal(result[0].file_name, "output.zip");
     assert.equal(result[0].size_bytes, 4);
-    assert.match(result[0].url, /artifacts\\/manus\\/task_123/);
-    assert.match(result[0].raw_url, /raw\\.githubusercontent\\.com/);
+    assert.ok(result[0].url.includes("artifacts/manus/task_123"));
+    assert.ok(result[0].raw_url.includes("raw.githubusercontent.com"));
     assert.equal(calls.length, 2);
     assert.equal(calls[1].options.method, "PUT");
     assert.equal(calls[1].options.headers.authorization, "Bearer test-token");
