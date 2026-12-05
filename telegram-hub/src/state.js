@@ -553,6 +553,13 @@ export class HubState {
               notifications: ["ok", "partial"].includes(healthInput.notifications) ? healthInput.notifications : "unknown",
               issueReadFailures: Math.max(0, Math.min(20, Number(healthInput.issueReadFailures) || 0)),
               notificationFailures: Math.max(0, Math.min(30, Number(healthInput.notificationFailures) || 0)),
+              githubTokenConfigured: healthInput.githubTokenConfigured === true,
+              telegramConfigured: healthInput.telegramConfigured === true,
+              projectCount: Math.max(0, Math.min(20, Number(healthInput.projectCount) || 0)),
+              issueCount: Math.max(0, Math.min(20, Number(healthInput.issueCount) || 0)),
+              workflowRunCount: Math.max(0, Math.min(25, Number(healthInput.workflowRunCount) || 0)),
+              durationMs: Math.max(0, Math.min(60000, Number(healthInput.durationMs) || 0)),
+              status: ["ok", "partial", "error", "running"].includes(healthInput.status) ? healthInput.status : "unknown",
               lastError: String(healthInput.lastError || "").replace(/[\r\n]+/g, " ").slice(0, 160) || null
             }
           };
