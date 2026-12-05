@@ -1420,7 +1420,7 @@ async function registerCurrentCloudflareRelease(env) {
   releaseRegistrationVersionId = versionId;
   const key = "release:v1:" + versionId;
   try {
-    const existing = await getBridgeRecord(env, issueNumber, key);
+    const existing = await env.SYNORA_HISTORY.get(key);
     if (existing) return;
     const parsedTimestamp = typeof metadata.timestamp === "string" ? new Date(metadata.timestamp) : new Date();
     const timestamp = Number.isFinite(parsedTimestamp.getTime()) ? parsedTimestamp : new Date();
@@ -1910,7 +1910,7 @@ async function handleBridge(request, env, url) {
       return json({ ok: false, error: "Unsupported bridge filename or file type." }, 415);
     }
     const key = "bridge:attachment:v1:" + issueNumber;
-    const existing = await env.SYNORA_HISTORY.get(key);
+    const existing = await getBridgeRecord(env, issueNumber, key);
     if (existing) {
       try {
         const saved = JSON.parse(existing);
@@ -3168,7 +3168,7 @@ async function handle(request, env) {
 
   const bridgeDeleteMatch = url.pathname.match(/^\/api\/bridge-inbox\/(\d+)$/);
   if (request.method === "DELETE" && bridgeDeleteMatch) {
-    if (!env.SYNORA_HISTORY) return json({ ok: false, error: "Bridge storage is not configured." }, 503);
+    if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") return json({ ok: false, error: "Bridge durable storage is not configured." }, 503);
     const issueNumber = Number(bridgeDeleteMatch[1]);
     if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);
     await deleteBridgeRecord(env, issueNumber, "bridge:issue:v1:" + issueNumber);
