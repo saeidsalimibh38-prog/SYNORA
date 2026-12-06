@@ -450,8 +450,8 @@ function buildAttachmentTaskPrompt(text, filename) {
   ].join("\n");
 }
 
-async function submitToManus(job, env, project, attachmentDocument = null, executionBrief = "") {
-  const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
+async function submitToManus(job, env, project, attachmentDocument = null, executionBrief = "", claimAlreadyAcquired = false) {
+  const claim = claimAlreadyAcquired ? { acquired: true } : await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   try {
     const uploaded = attachmentDocument ? await uploadTelegramDocumentToManus(env, attachmentDocument) : null;
@@ -730,6 +730,12 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     const continuing = Boolean(project.taskId);
     if (!workerOrigin) throw new Error("MANUS_WEBHOOK_ORIGIN_MISSING");
     await registerManusWebhook(env, workerOrigin.replace(/\/$/, "") + "/manus/webhook");
+    const coordinatorClaim = plan.intent === "project.build"
+      ? await stateRequest(env, "/jobs/" + saved.job.id + "/claim", "POST", {})
+      : null;
+    if (coordinatorClaim && !coordinatorClaim.acquired) {
+      return { accepted: true, duplicate: true, jobId: saved.job.id, plan };
+    }
     let executionBrief = "";
     if (plan.intent === "project.build" && !attachmentDocument) {
       await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
@@ -746,7 +752,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
       executionBrief = dispatched.brief;
       await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "implement", status: "running", detail: "بررسی‌های مستقل دریافت شد؛ Manus اجرای پروژه را آغاز می‌کند." });
     }
-    const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief);
+    const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief, Boolean(coordinatorClaim?.acquired));
     await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
     await setExecutionStep(env, job.id, "execute", "running", "Manus اجرای Task را پذیرفته است.");
     if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
