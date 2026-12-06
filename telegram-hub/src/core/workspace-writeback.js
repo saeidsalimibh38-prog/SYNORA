@@ -3,6 +3,7 @@ import { validateArtifact } from "../artifact-validation.js";
 const REPOSITORY = "saeidsalimibh38-prog/SYNORA";
 const BRANCH = "synora-workspace";
 const API = "https://api.github.com/repos/" + REPOSITORY + "/contents/";
+const GIT_API = "https://api.github.com/repos/" + REPOSITORY + "/git/";
 
 function fail(code, status) {
   const error = new Error(code);
@@ -76,6 +77,40 @@ export async function writeManusProjectArtifacts(env, {
     throw fail("WORKSPACE_TARGET_MISMATCH");
   }
   const auth = token.trim();
+  const gitRequest = async (path, method = "GET", body) => {
+    const response = await fetchImpl(GIT_API + path, {
+      method, headers: headers(auth, Boolean(body)),
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(20000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw fail(response.status === 401 || response.status === 403
+      ? "WORKSPACE_WRITE_PERMISSION_DENIED" : "WORKSPACE_GIT_API_FAILED", response.status);
+    return data;
+  };
+  const branchRef = await gitRequest("ref/heads/" + encodeURIComponent(BRANCH));
+  const parentSha = String(branchRef.object?.sha || "");
+  if (!/^[0-9a-f]{40}$/i.test(parentSha)) throw fail("WORKSPACE_BRANCH_HEAD_INVALID");
+  const parentCommit = await gitRequest("commits/" + parentSha);
+  const baseTreeSha = String(parentCommit.tree?.sha || "");
+  if (!/^[0-9a-f]{40}$/i.test(baseTreeSha)) throw fail("WORKSPACE_BASE_TREE_INVALID");
+  const baseTree = await gitRequest("trees/" + baseTreeSha + "?recursive=1");
+  if (baseTree.truncated) throw fail("WORKSPACE_TREE_TOO_LARGE");
+  const existing = new Map((baseTree.tree || []).filter(entry => entry.type === "blob").map(entry => [entry.path, entry]));
+  const pendingTree = new Map();
+  const blobCache = new Map();
+  const createBlob = async (bytes) => {
+    const header = new TextEncoder().encode("blob " + bytes.length + "\0");
+    const payload = new Uint8Array(header.length + bytes.length);
+    payload.set(header); payload.set(bytes, header.length);
+    const digest = await crypto.subtle.digest("SHA-1", payload);
+    const expected = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    if (blobCache.has(expected)) return expected;
+    const blob = await gitRequest("blobs", "POST", { content: toBase64(bytes), encoding: "base64" });
+    if (blob.sha !== expected) throw fail("WORKSPACE_BLOB_VALIDATION_FAILED");
+    blobCache.set(expected, expected);
+    return expected;
+  };
   const request = async (path) => {
     const response = await fetchImpl(API + encodePath(path) + "?ref=" + encodeURIComponent(BRANCH), {
       headers: headers(auth), signal: AbortSignal.timeout(12000)
@@ -86,27 +121,20 @@ export async function writeManusProjectArtifacts(env, {
     return response.json();
   };
   const writeNew = async (path, bytes, message) => {
-    const check = await request(path);
     const expectedSha = await gitBlobSha(bytes);
+    const check = existing.get(path);
     if (check) {
-      if (check.sha !== expectedSha || Number(check.size) !== bytes.length) {
-        throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
-      }
-      return { path, sha: check.sha, size_bytes: bytes.length, url: check.html_url || null, reused: true };
+      if (check.sha !== expectedSha || Number(check.size) !== bytes.length) throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
+      return { path, sha: check.sha, size_bytes: bytes.length, url: "https://github.com/" + REPOSITORY + "/blob/" + BRANCH + "/" + path, reused: true };
     }
-    const response = await fetchImpl(API + encodePath(path), {
-      method: "PUT", headers: headers(auth, true),
-      body: JSON.stringify({
-        message, content: toBase64(bytes), branch: BRANCH
-      }),
-      signal: AbortSignal.timeout(20000)
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.content?.sha || Number(data.content.size) !== bytes.length) {
-      throw fail(response.status === 401 || response.status === 403
-        ? "WORKSPACE_WRITE_PERMISSION_DENIED" : "WORKSPACE_FILE_WRITE_FAILED", response.status);
-    }
-    return { path, sha: data.content.sha, size_bytes: bytes.length, url: data.content.html_url || null };
+    const sha = await createBlob(bytes);
+    pendingTree.set(path, { path, mode: "100644", type: "blob", sha });
+    return { path, sha, size_bytes: bytes.length, url: null };
+  };
+  const writeUpdated = async (path, bytes) => {
+    const sha = await createBlob(bytes);
+    pendingTree.set(path, { path, mode: "100644", type: "blob", sha });
+    return { path, sha, size_bytes: bytes.length };
   };
   const writeTextNew = async (path, value, message) =>
     writeNew(path, new TextEncoder().encode(String(value)), message);
@@ -193,17 +221,7 @@ export async function writeManusProjectArtifacts(env, {
   }
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";
   if (manifestResponse) {
-    const response = await fetchImpl(API + encodePath(manifestPath), {
-      method: "PUT", headers: headers(auth, true),
-      body: JSON.stringify({
-        message: "Update project manifest for Manus task " + safeTaskId,
-        content: toBase64(new TextEncoder().encode(manifestText)),
-        sha: manifestResponse.sha, branch: BRANCH
-      }),
-      signal: AbortSignal.timeout(20000)
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.content?.sha) throw fail("WORKSPACE_MANIFEST_UPDATE_FAILED", response.status);
+    await writeUpdated(manifestPath, new TextEncoder().encode(manifestText));
   } else {
     await writeTextNew(manifestPath, manifestText, "Register SYNORA project " + slug);
   }
@@ -216,18 +234,22 @@ export async function writeManusProjectArtifacts(env, {
   });
   if (!existingRows.some(match => match[2] === slug)) updatedLines.push(row);
   const updatedIndex = updatedLines.join("\n").replace(/\s*$/, "\n");
-  const indexWrite = await fetchImpl(API + encodePath(indexPath), {
-    method: "PUT", headers: headers(auth, true),
-    body: JSON.stringify({
-      message: "Update SYNORA project registry for " + slug,
-      content: toBase64(new TextEncoder().encode(updatedIndex)),
-      sha: indexData.sha, branch: BRANCH
-    }),
-    signal: AbortSignal.timeout(20000)
+  await writeUpdated(indexPath, new TextEncoder().encode(updatedIndex));
+  if (!pendingTree.size) throw fail("WORKSPACE_NO_CHANGES");
+  const tree = await gitRequest("trees", "POST", {
+    base_tree: baseTreeSha, tree: [...pendingTree.values()]
   });
-  if (!indexWrite.ok) throw fail("WORKSPACE_INDEX_UPDATE_FAILED", indexWrite.status);
+  if (!/^[0-9a-f]{40}$/i.test(String(tree.sha || ""))) throw fail("WORKSPACE_TREE_CREATE_FAILED");
+  const commit = await gitRequest("commits", "POST", {
+    message: "Persist Manus deliverables for task " + safeTaskId,
+    tree: tree.sha, parents: [parentSha]
+  });
+  if (!/^[0-9a-f]{40}$/i.test(String(commit.sha || ""))) throw fail("WORKSPACE_COMMIT_CREATE_FAILED");
+  await gitRequest("refs/heads/" + encodeURIComponent(BRANCH), "PATCH", {
+    sha: commit.sha, force: false
+  });
   return {
     written: true, repository: REPOSITORY, branch: BRANCH, project_id: slug,
-    project_path: root + "/", task_path: taskFolder + "/", files: written
+    project_path: root + "/", task_path: taskFolder + "/", commit: commit.sha, files: written
   };
 }

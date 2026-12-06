@@ -24,6 +24,12 @@ function makeFetch() {
     ["experiments/PROJECT_INDEX.md", Buffer.from(indexText)]
   ]);
   const writes = [];
+  const blobs = new Map();
+  let headSha = "a".repeat(40);
+  let treeSha = "b".repeat(40);
+  let pendingTree = [];
+  let pendingCommitSha = null;
+  let commits = 0;
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(input);
     if (url.hostname === "manus.example") {
@@ -31,29 +37,67 @@ function makeFetch() {
         status: 200, headers: { "content-type": "text/plain" }
       });
     }
-    const prefix = "/repos/saeidsalimibh38-prog/SYNORA/contents/";
-    assert.ok(url.pathname.startsWith(prefix), url.pathname);
-    const path = url.pathname.slice(prefix.length).split("/").map(decodeURIComponent).join("/");
-    assert.equal(url.searchParams.get("ref") || (init.body && JSON.parse(init.body).branch), "synora-workspace");
-    if (init.method === "PUT") {
+    const contentsPrefix = "/repos/saeidsalimibh38-prog/SYNORA/contents/";
+    const gitPrefix = "/repos/saeidsalimibh38-prog/SYNORA/git/";
+    if (url.pathname.startsWith(contentsPrefix)) {
+      const path = url.pathname.slice(contentsPrefix.length).split("/").map(decodeURIComponent).join("/");
+      assert.equal(url.searchParams.get("ref"), "synora-workspace");
+      assert.equal(init.method || "GET", "GET");
+      const found = files.get(path);
+      if (!found) return new Response("Not found", { status: 404 });
+      return Response.json({
+        encoding: "base64", content: found.bytes.toString("base64"), sha: found.sha,
+        size: found.bytes.length, html_url: "https://github.com/example/" + path
+      });
+    }
+    assert.ok(url.pathname.startsWith(gitPrefix), url.pathname);
+    const route = url.pathname.slice(gitPrefix.length);
+    if (route === "ref/heads/synora-workspace" && (!init.method || init.method === "GET")) {
+      return Response.json({ object: { sha: headSha } });
+    }
+    if (route === "commits/" + headSha && (!init.method || init.method === "GET")) {
+      return Response.json({ tree: { sha: treeSha } });
+    }
+    if (route === "trees/" + treeSha + "?recursive=1" || (route.startsWith("trees/") && url.searchParams.get("recursive") === "1" && init.method !== "POST")) {
+      return Response.json({ truncated: false, tree: [...files.entries()].map(([path, value]) => ({
+        path, type: "blob", mode: "100644", sha: value.sha, size: value.bytes.length
+      })) });
+    }
+    if (route === "blobs" && init.method === "POST") {
       const body = JSON.parse(init.body);
       const bytes = Buffer.from(body.content, "base64");
       const sha = gitSha(bytes);
-      const value = { bytes, sha };
-      files.set(path, value);
-      writes.push({ path, bytes: bytes.toString("utf8") });
-      return Response.json({ content: { sha, size: bytes.length, html_url: "https://github.com/example/" + path } });
+      blobs.set(sha, bytes);
+      return Response.json({ sha });
     }
-    const found = files.get(path);
-    if (!found) return new Response("Not found", { status: 404 });
-    const bytes = Buffer.isBuffer(found) ? found : found.bytes;
-    const sha = Buffer.isBuffer(found) ? gitSha(bytes) : found.sha;
-    return Response.json({
-      encoding: "base64", content: bytes.toString("base64"), sha, size: bytes.length,
-      html_url: "https://github.com/example/" + path
-    });
+    if (route === "trees" && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      pendingTree = body.tree;
+      treeSha = "c".repeat(40);
+      return Response.json({ sha: treeSha });
+    }
+    if (route === "commits" && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      assert.equal(body.parents[0], headSha);
+      commits += 1;
+      pendingCommitSha = "d".repeat(39) + String(commits);
+      return Response.json({ sha: pendingCommitSha });
+    }
+    if (route === "refs/heads/synora-workspace" && init.method === "PATCH") {
+      const body = JSON.parse(init.body);
+      assert.equal(body.sha, pendingCommitSha);
+      for (const entry of pendingTree) {
+        const bytes = blobs.get(entry.sha);
+        assert.ok(bytes, "tree references a created blob");
+        files.set(entry.path, { bytes, sha: entry.sha });
+        writes.push({ path: entry.path, bytes: bytes.toString("utf8") });
+      }
+      headSha = pendingCommitSha;
+      return Response.json({ ref: "refs/heads/synora-workspace", object: { sha: headSha } });
+    }
+    throw new Error("Unexpected GitHub request: " + init.method + " " + route);
   };
-  return { fetchImpl, files, writes };
+  return { fetchImpl, files, writes, get commits() { return commits; } };
 }
 
 test("write-back creates a new project folder, deliverables, manifest and index row on synora-workspace", async () => {
@@ -69,6 +113,8 @@ test("write-back creates a new project folder, deliverables, manifest and index 
   assert.equal(result.branch, "synora-workspace");
   assert.equal(result.project_id, "weather-dashboard");
   assert.equal(result.files.length, 1);
+  assert.match(result.commit, /^[0-9a-f]{40}$/);
+  assert.equal(mock.commits, 1);
   assert.ok(mock.files.has("experiments/weather-dashboard/SYNORA_PROJECT.json"));
   assert.ok(mock.files.has("experiments/weather-dashboard/README.md"));
   assert.ok(mock.files.has("experiments/weather-dashboard/deliverables/Task_12345678/01-source.txt"));
