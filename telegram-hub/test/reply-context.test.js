@@ -61,3 +61,21 @@ test("ordinary Telegram replies are not misclassified as SYNORA context", () => 
   assert.equal(result.history.length, 0);
   assert.equal(buildReplyPrompt("سؤال مستقل", result), "سؤال مستقل");
 });
+
+test("original user request is recovered from stored exchange when parent job lookup misses", () => {
+  const originalRequest = "گروک بگو ۲+۳ میشه چند؟";
+  const result = buildReplyHistory({
+    storedHistory: [
+      { role: "user", content: originalRequest },
+      { role: "assistant", content: "۲ + ۳ برابر است با ۵." }
+    ],
+    parentJob: null,
+    replyMessage: { text: "۲ + ۳ برابر است با ۵.\\n\\n━━ امضای پاسخ ━━\\n⚪ پاسخ‌دهنده: groq" }
+  });
+  assert.equal(result.originalRequest, originalRequest);
+  assert.equal(result.originalRequestChars, originalRequest.length);
+  const prompt = buildReplyPrompt("پیام گروک درباره چی بود؟", result);
+  assert.ok(prompt.includes(originalRequest));
+  assert.ok(prompt.includes("۲ + ۳ برابر است با ۵."));
+  assert.ok(prompt.includes("هرگز ادعا نکن به آن دسترسی نداری"));
+});
