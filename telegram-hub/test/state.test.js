@@ -278,6 +278,24 @@ test("dispatch registers a reverse lookup from Manus task ID to SYNORA job", asy
   assert.equal(body.job.chatId, "-5338351363");
 });
 
+test("long-running Manus stop-event locks remain claimed for the full processing lease", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const claim = () => hub.fetch(new Request("https://hub-state/events/manus-task-stop-task-1/claim", { method: "POST" }));
+
+  storage.data.set("event:manus-task-stop-task-1", {
+    state: "processing", claimedAt: Date.now() - 14 * 60 * 1000
+  });
+  const active = await (await claim()).json();
+  assert.equal(active.acquired, false);
+
+  storage.data.set("event:manus-task-stop-task-1", {
+    state: "processing", claimedAt: Date.now() - 16 * 60 * 1000
+  });
+  const expired = await (await claim()).json();
+  assert.equal(expired.acquired, true);
+});
+
 test("webhook event claim is idempotent and can be marked delivered", async () => {
   const hub = new HubState({ storage: new MemoryStorage() });
   const claim = () => hub.fetch(new Request("https://hub-state/events/event-123/claim", { method: "POST" }));
