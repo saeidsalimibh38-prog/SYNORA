@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "project_id": "replace-with-folder-slug",
+  "name": "Project display name",
+  "status": "in_progress",
+  "summary": "Short factual description of the project's purpose and current scope.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/replace-with-folder-slug/",
+  "entry_points": [],
+  "test_record": {
+    "status": "not_run",
+    "command": null,
+    "result": "Tests have not yet been run."
+  },
+  "artifacts": [],
+  "latest_commit": null,
+  "updated_at": "YYYY-MM-DD",
+  "notes": []
+}
