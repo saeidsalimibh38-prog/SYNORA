@@ -20,7 +20,7 @@
       "curl -fsS http://127.0.0.1:4173/index.html",
       "curl -fsS http://127.0.0.1:4173/test.html"
     ],
-    "result": "npm test: 10 passing, 0 failing; node --check calculator.js and calculator.test.js: passed; local HTTP checks: all five deliverable files returned HTTP 200 and were non-empty. Chromium requested test.html and calculator.js successfully; its dump-dom mode captured the pre-module DOM, so no dynamic browser-test pass is claimed."
+    "result": "Correction verified: npm test 10 passing, 0 failing; node --check calculator.js: passed; Chromium browser test 8/8 passing; local HTTP checks: all deliverable files returned HTTP 200 and were non-empty."
   },
   "artifacts": [
     { "path": "experiments/calculator/index.html", "verified": true },
@@ -29,10 +29,10 @@
     { "path": "experiments/calculator/test.html", "verified": true },
     { "path": "experiments/calculator/README.md", "verified": true }
   ],
-  "latest_commit": "c6cc2db",
+  "latest_commit": "4908052",
   "updated_at": "2026-12-06",
   "notes": [
     "This project remains isolated from main and Production configuration.",
-    "The dynamic browser test page is included for manual browser execution; no external dependencies are required."
+    "The browser test now safely imports calculator.js without requiring calculator UI elements, and reports 8/8 passing in Chromium."
   ]
 }
