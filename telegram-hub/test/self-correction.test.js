@@ -86,3 +86,23 @@ test("self-correction marks uncertain same-task handoff for review without retry
   }), /network outcome uncertain/);
   assert.deepEqual(review, ["network outcome uncertain"]);
 });
+
+
+test("self-correction distinguishes accepted Manus handoff from failed audit persistence", async () => {
+  const review = [];
+  await assert.rejects(() => requestSelfCorrection({
+    request: "Build a proof archive",
+    taskId: "existing-manus-task",
+    report: { status: "failed", warnings: ["Invalid schema"] },
+    attempts: 0,
+    claimCorrection: async () => ({ acquired: true, correction: { attempts: 1 } }),
+    sendCorrection: async () => true,
+    markRequested: async () => { throw new Error("state store unavailable"); },
+    markReview: async detail => review.push(detail)
+  }), error => {
+    assert.equal(error.code, "MANUS_CORRECTION_SENT_STATE_UPDATE_FAILED");
+    assert.equal(error.correctionSent, true);
+    return true;
+  });
+  assert.match(review[0], /MANUS_CORRECTION_SENT_STATE_UPDATE_FAILED/);
+});
