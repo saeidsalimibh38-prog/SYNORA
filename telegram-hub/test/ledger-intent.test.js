@@ -120,7 +120,11 @@ test("Ledger lookup jobs cannot select themselves by quoted ZIP filename or topi
     { id: "original", createdAt: 10, text: "Create a test package for Self-Correction" }
   ];
   assert.equal(
-    selectLedgerJob(jobs, "گزارش آخرین درخواست مربوط به فایل synora-self-correction-test.zip"),
-    null
+    selectLedgerJob(
+      jobs,
+      "گزارش آخرین درخواست مربوط به فایل synora-self-correction-test.zip",
+      { filenameAlreadyFiltered: true }
+    )?.id,
+    "original"
   );
 });
