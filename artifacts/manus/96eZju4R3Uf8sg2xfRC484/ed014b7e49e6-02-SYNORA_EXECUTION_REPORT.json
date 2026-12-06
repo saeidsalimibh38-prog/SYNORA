@@ -1,0 +1,34 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "manus_task_id": "96eZju4R3Uf8sg2xfRC484",
+  "attempts": {
+    "initial_build_and_quality_gate": 1,
+    "correction_requests": 1,
+    "correction_builds": 1,
+    "quality_remediation_builds": 1
+  },
+  "stages": {
+    "analysis": "COMPLETED",
+    "execution": "COMPLETED",
+    "initial_review": "REJECTED as designed",
+    "correction_history": "DELIVERED to same Task; Task ID unchanged",
+    "quality_remediation": "COMPLETED; MIME/signature and missing evidence addressed",
+    "final_validation": "PASS",
+    "archive_integrity": "PASS",
+    "delivery": "FINAL artifact selected; Telegram not run because no connector/tool available"
+  },
+  "quality_warning_resolution": {
+    "warning": "MIME/signature evidence was missing or mismatched in prior report",
+    "resolution": "Declared and detected MIME both application/zip; magic 504b0304; zipfile and unzip test passed",
+    "missing_evidence_added": [
+      ".archive/quality_evidence.json",
+      "final_validation.json MIME fields",
+      "delivery_receipt.json MIME fields"
+    ]
+  },
+  "initial_review_file": "initial_quality_gate.json",
+  "correction_request_file": "correction_request.json",
+  "final_validation_file": "final_validation.json",
+  "delivery_receipt_file": "delivery_receipt.json",
+  "final_sha256": "b610e56558c932cacb8450ef3c4004e2a756afbbadbb49c18f81be819d29675c"
+}
