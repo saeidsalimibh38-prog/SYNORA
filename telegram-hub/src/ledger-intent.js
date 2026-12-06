@@ -21,14 +21,20 @@ export function isLedgerLookupRequest(text = "") {
   const lookupLead = /^(?:(?:لطفاً|لطفا|خواهشاً|خواهشا)\s*)?(?:(?:گزارش|وضعیت|پیگیری|نتیجه)\s+(?:آخرین|قبلی|همین|مربوط|task|تسک)|(?:آخرین|قبلی)\s+(?:وضعیت|گزارش)\s+(?:درخواست|task|تسک)|(?:وضعیت|گزارش)\s+(?:درخواست|task|تسک)\s+(?:با\s+)?(?:شناسه|شماره))/i.test(value);
   const explicitStatusQuestion = /^(?:(?:لطفاً|لطفا)\s*)?(?:وضعیت|گزارش وضعیت|پیگیری وضعیت)\s+(?:درخواست|task|تسک)\b/i.test(value)
     && asksForExistingJob;
+  const reportRetrieval = /گزارش\s+یکپارچه/i.test(value)
+    && /(?:نمایش\s+بده|نشان\s+بده|پیدا\s+کن|بازیابی\s+کن|retrieve|show|find)/i.test(value);
   const imperativeNewWork = /(?:بساز|ایجاد\s+کن|تولید\s+کن|آماده\s+کن|اجرا\s+کن|انجام\s+بده|شروع\s+کن|بنویس|طراحی\s+کن|create|build|make|generate|run|start|prepare)/i.test(value);
 
-  return !imperativeNewWork && (lookupLead || explicitStatusQuestion);
+  return !imperativeNewWork && (lookupLead || explicitStatusQuestion || reportRetrieval);
 }
 
 
 export function selectLedgerJob(jobs = [], text = "", { filenameAlreadyFiltered = false } = {}) {
-  const values = Array.isArray(jobs) ? jobs.filter(job => job && typeof job.id === "string") : [];
+  // A report-lookup job is not evidence for the artifact it mentions.
+  // Exclude it before topic/filename selection so a lookup cannot select itself.
+  const values = Array.isArray(jobs)
+    ? jobs.filter(job => job && typeof job.id === "string" && !isLedgerLookupRequest(job.text))
+    : [];
   if (!values.length) return null;
   const query = String(text || "").toLowerCase();
   // If the user names an exact artifact, require that exact artifact in the
