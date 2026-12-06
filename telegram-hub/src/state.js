@@ -709,7 +709,7 @@ export class HubState {
         await this.ctx.storage.put("job:" + jobId, job);
         return json({ ok: true, job });
       }
-      if (request.method === "POST" && ["dispatch", "bridge", "failure", "completion", "waiting", "verification"].includes(action)) {
+      if (request.method === "POST" && ["dispatch", "bridge", "failure", "completion", "waiting", "verification", "preverification"].includes(action)) {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         const result = await this.ctx.storage.transaction(async txn => {
