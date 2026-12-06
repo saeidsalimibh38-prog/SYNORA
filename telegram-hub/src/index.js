@@ -2815,13 +2815,6 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     qualityStatus === "passed" ? "خروجی بررسی شد و کنترل‌های موجود موفق بودند."
       : warnings.join(" ") || "نتیجه متنی دریافت شد؛ فایل مورد انتظار تأیید نشد.");
   await setExecutionStep(env, job.id, "deliver", "running", "در حال ارسال نتیجه و فایل‌های تأییدشده به تلگرام.");
-  await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
-    status: qualityStatus, checkedAt: Date.now(), expectedArtifacts: requestExpectsArtifact(job.text),
-    receivedArtifacts: sourceAttachments.length,
-    validatedArtifacts: committedAttachments.filter(item => item.verification?.ok).length,
-    archiveVerified, telegramDelivered, artifactError: null,
-    deliveryFailures: failures.slice(0, 10), warnings
-  });
   if (warnings.length) {
     await deliverTelegramOnce(env, deliveryBase + ":warning", () =>
       telegramSend(env, job.chatId, "⚠️ بازیابی نتیجه انجام شد، اما نیازمند توجه است:\n" + warnings.join("\n")));
@@ -2835,6 +2828,14 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     failures.length
       ? "تحویل یک یا چند فایل تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
       : "متن و فایل‌های نتیجه با موفقیت به تلگرام تحویل شدند.");
+  // Recovery also commits terminal quality only after all idempotent deliveries.
+  await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
+    status: qualityStatus, checkedAt: Date.now(), expectedArtifacts: requestExpectsArtifact(job.text),
+    receivedArtifacts: sourceAttachments.length,
+    validatedArtifacts: committedAttachments.filter(item => item.verification?.ok).length,
+    archiveVerified, telegramDelivered, artifactError: null,
+    deliveryFailures: failures.slice(0, 10), warnings
+  });
   return { state: qualityStatus, eventId };
 }
 
