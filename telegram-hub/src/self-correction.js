@@ -1,7 +1,7 @@
 export const MAX_SELF_CORRECTION_ATTEMPTS = 2;
 
 function clean(value, max = 240) {
-  return String(value || "").replace(/[\\r\\n]+/g, " ").trim().slice(0, max);
+  return String(value || "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
 }
 
 export function shouldRequestSelfCorrection(report, attempts = 0, maxAttempts = MAX_SELF_CORRECTION_ATTEMPTS) {
