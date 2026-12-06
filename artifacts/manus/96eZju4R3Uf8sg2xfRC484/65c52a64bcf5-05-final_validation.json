@@ -1,0 +1,30 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "task_id": "96eZju4R3Uf8sg2xfRC484",
+  "stage": "final_validation",
+  "result": "PASS",
+  "checks": {
+    "root_test_json_present": true,
+    "root_status_completed": true,
+    "root_version_distinguishable": true,
+    "v1_archived_pending": true,
+    "v2_archived_completed": true,
+    "versions_distinct": true,
+    "zip_testzip": "PASS",
+    "required_members_present": true
+  },
+  "sha256": {
+    "v1_pending_json": "c3714aa59a2c776cba3f7c05aeeaddeaa1f3169a33b47616efea03eae0c6a059",
+    "v2_completed_json": "77bb893d16fa69b4e3ae013c82ba82fe8e03732f8765e94a8efbaaf6f0276b01",
+    "final_zip": "c0857d0d4ec92ef14a000c5a66dcb97190438412a56fc8c5bf89bb2e9fccf0e9"
+  },
+  "zip_members": [
+    ".archive/",
+    ".archive/README.txt",
+    ".archive/v1_pending.json",
+    ".archive/v2_completed.json",
+    "README.md",
+    "test.json"
+  ],
+  "correction_attempts": 1
+}
