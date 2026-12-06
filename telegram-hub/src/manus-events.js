@@ -1,5 +1,5 @@
 export function parseManusEventTimestamp(value) {
-  if (typeof value === "number" || (typeof value === "string" && /^\\d+(?:\\.\\d+)?$/.test(value.trim()))) {
+  if (typeof value === "number" || (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()))) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric <= 0) return 0;
     return numeric < 1e12 ? numeric * 1000 : numeric;
