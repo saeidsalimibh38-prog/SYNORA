@@ -40,3 +40,33 @@ export function buildSelfCorrectionPrompt({ request, report, attempt, maxAttempt
     "SYNORA will re-validate the next stopped result before delivering files."
   ].join("\n");
 }
+
+
+export async function requestSelfCorrection({
+  request,
+  taskId,
+  report,
+  attempts = 0,
+  claimCorrection,
+  sendCorrection,
+  markRequested,
+  markReview
+} = {}) {
+  if (!shouldRequestSelfCorrection(report, attempts)) {
+    return { requested: false, reason: "quality_passed_or_limit_reached" };
+  }
+  const claim = await claimCorrection();
+  if (!claim?.acquired) return { requested: false, reason: "claim_not_acquired", claim };
+
+  const attempt = Number(claim.correction?.attempts) || Number(attempts) + 1;
+  const prompt = buildSelfCorrectionPrompt({ request, report, attempt });
+  try {
+    await sendCorrection(taskId, prompt);
+    await markRequested((Array.isArray(report?.warnings) ? report.warnings : []).join(" | "));
+    return { requested: true, attempt, claim };
+  } catch (error) {
+    const detail = String(error?.code || error?.message || "MANUS_CORRECTION_SEND_UNCERTAIN").slice(0, 180);
+    await markReview(detail).catch(() => {});
+    throw error;
+  }
+}
