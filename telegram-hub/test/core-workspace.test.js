@@ -76,7 +76,7 @@ test("project prompt includes read-only Workspace context and forbids false writ
     test_record: { status: "previously_passed", command: "npm test", result: "9 tests reported previously." },
     readme: "# Synora Calculator"
   });
-  assert.match(prompt, /experiments\\/calculator\\//);
+  assert.ok(prompt.includes("experiments/calculator/"));
   assert.match(prompt, /synora-workspace/);
   assert.match(prompt, /read-only/i);
   assert.match(prompt, /do not claim that you edited, committed, pushed/i);
