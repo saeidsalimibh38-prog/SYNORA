@@ -85,9 +85,17 @@ export function createExecutionPlan({
       task("deliver", "Deliver verified media", "delivery", "synora", ["verify"], ["telegram.deliver"])
     );
   } else {
+    const needsIndependentReview = intent === "research"
+      || (intent === "knowledge" && /(?:مستقل|فنی|معماری|ارزیابی|ممیزی|تحقیق|مقایسه|independent|technical|architecture|audit|research|review)/i.test(text));
+    const independentReviewer = textAgents.find(agent => agent.id !== route)?.id || "synora";
+    tasks.push(task("respond", "Prepare response", "response_generation", route, ["analyze"], ["text.generate"]));
+    if (needsIndependentReview) {
+      tasks.push(task("independent_review", "Independently review response", "independent_response_review",
+        independentReviewer, ["respond"], ["text.generate"]));
+    }
+    const verificationDependencies = needsIndependentReview ? ["independent_review"] : ["respond"];
     tasks.push(
-      task("respond", "Prepare response", "response_generation", route, ["analyze"], ["text.generate"]),
-      task("verify", "Check response", "quality_assurance", "synora", ["respond"], ["response.verify"]),
+      task("verify", "Record response verification level", "quality_assurance", "synora", verificationDependencies, ["response.verify"]),
       task("deliver", "Deliver response", "delivery", "synora", ["verify"], ["telegram.deliver"])
     );
   }
