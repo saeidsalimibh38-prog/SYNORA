@@ -9,6 +9,7 @@ import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
+import { dispatchIndependentArtifactReview } from "./artifact-review.js";
 import { evaluateExecutionQuality, evaluateTextResponseQuality } from "./quality-engine.js";
 import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-correction.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
@@ -1320,6 +1321,16 @@ async function handleManusWebhook(request, env) {
       const committedByUrl = new Map(committedAttachments.map(item => [String(item.sourceUrl || ""), item]));
       const finalCommitted = finalAttachments.map(file => committedByUrl.get(String(file.url || "")) || null);
       const expectsArtifact = requestExpectsArtifact(job.text);
+      const artifactReview = await dispatchIndependentArtifactReview({
+        request: job.text,
+        artifacts: finalAttachments.map((file, index) => ({
+          fileName: file.file_name || file.filename || "output",
+          contentPreview: finalCommitted[index]?.verification?.contentPreview || ""
+        })),
+        gateway: createAgentGateway(env),
+        preferredProvider: (job.plan?.execution?.coordinator?.tasks || []).find(item => item.id === "independent_review")?.executor || "",
+        primaryProvider: "manus"
+      });
       const preDeliveryQuality = evaluateExecutionQuality({
         request: job.text,
         resultText: message,
@@ -1335,6 +1346,7 @@ async function handleManusWebhook(request, env) {
         archiveError: artifactError,
         archiveVerified: sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
           && committedAttachments.every(item => item.verification?.githubIntegrity === true),
+        artifactReview,
         receivedArtifactCount: finalAttachments.length
       });
       // Persist the first quality decision before any early return into the
