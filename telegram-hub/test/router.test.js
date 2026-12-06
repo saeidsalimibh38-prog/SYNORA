@@ -34,7 +34,11 @@ test("leading Persian and English provider names select an explicit route and ar
     ["اوپن روتر: compare these options", "openrouter", "compare these options"],
     ["OpenRouter, summarize this", "openrouter", "summarize this"],
     ["مانوس این اپ را بساز", "manus", "این اپ را بساز"],
-    ["Manus: create a project", "manus", "create a project"]
+    ["Manus: create a project", "manus", "create a project"],
+    ["دیپ سیک این را تحلیل کن", "deepseek", "این را تحلیل کن"],
+    ["Grok: explain the result", "grok", "explain the result"],
+    ["چت جی پی تی این متن را بازنویسی کن", "chatgpt", "این متن را بازنویسی کن"],
+    ["Claude: review this", "claude", "review this"]
   ];
   for (const [input, provider, text] of cases) {
     const result = parseProviderPrefix(input);
