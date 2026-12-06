@@ -1,7 +1,7 @@
 const MAX_ARTIFACTS = 10;
 
 function clean(value, max = 180) {
-  return String(value || "").replace(/[\\r\\n]+/g, " ").trim().slice(0, max);
+  return String(value || "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
 }
 
 /**
