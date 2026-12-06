@@ -444,7 +444,6 @@ export class HubState {
         const project = await txn.get("project:" + String(input.projectId || ""));
         if (!job || !project || project.chatId !== job.chatId || project.ownerId !== job.ownerId || !project.taskId) return null;
         job.projectId = project.id;
-        job.taskId = project.taskId;
         // A deliberate follow-up starts a new Manus run on the same task.
         // Clear the previous stop-event lock so its next completion is accepted.
         await txn.delete("event:manus-task-stop:" + String(project.taskId));
