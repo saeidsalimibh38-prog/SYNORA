@@ -81,3 +81,43 @@ export function evaluateExecutionQuality(input = {}) {
     warnings: [...new Set(warnings)].slice(0, 10)
   };
 }
+
+/**
+ * Text responses can be structurally checked, but must not be called verified
+ * unless an independent reviewer actually ran. A second-model review is
+ * recorded as "reviewed", never as proof of factual correctness.
+ */
+export function evaluateTextResponseQuality(input = {}) {
+  const resultText = String(input.resultText || "").trim();
+  const responsePresent = resultText.length > 0;
+  const review = input.independentReview && typeof input.independentReview === "object"
+    ? input.independentReview : null;
+  const reviewCompleted = review?.status === "completed"
+    && Boolean(String(review.provider || "").trim())
+    && Boolean(String(review.output || "").trim());
+  const warnings = [];
+  if (!responsePresent) warnings.push("مدل پاسخ متنی غیرخالی تحویل نداد.");
+  if (!reviewCompleted) warnings.push("بازبینی مستقل توسط عامل دوم در این اجرا انجام نشد.");
+  else warnings.push("بازبینی مدل دوم انجام شد؛ این بررسی به‌تنهایی صحت factual ادعاها را اثبات نمی‌کند.");
+  return {
+    kind: "text_response",
+    status: !responsePresent ? "failed" : reviewCompleted ? "reviewed" : "unverified",
+    verificationLevel: reviewCompleted ? "independent_model_review" : "structural_only",
+    checkedAt: Number(input.checkedAt) || Date.now(),
+    checks: { responsePresent, independentReviewCompleted: reviewCompleted },
+    independentReview: reviewCompleted ? {
+      status: "completed",
+      provider: String(review.provider).slice(0, 80),
+      model: String(review.model || "").slice(0, 120),
+      output: String(review.output).slice(0, 5000),
+      detail: String(review.detail || "").slice(0, 300)
+    } : {
+      status: String(review?.status || "not_run").slice(0, 40),
+      provider: String(review?.provider || "").slice(0, 80),
+      model: String(review?.model || "").slice(0, 120),
+      output: "",
+      detail: String(review?.detail || "No independent reviewer was executed.").slice(0, 300)
+    },
+    warnings
+  };
+}
