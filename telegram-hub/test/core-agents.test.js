@@ -5,7 +5,7 @@ import { createAgentGateway } from "../src/core/agents.js";
 test("Agent Gateway exposes safe metadata for configured and planned agents", () => {
   const gateway = createAgentGateway({ MANUS_API_KEY: "test-secret", GEMINI_API_KEY: "test-secret" });
   const list = gateway.list();
-  assert.deepEqual(list.map(item => item.id), ["manus", "gemini", "openrouter", "deepseek", "grok", "chatgpt", "claude"]);
+  assert.deepEqual(list.map(item => item.id), ["manus", "gemini", "openrouter", "groq", "deepseek", "grok", "chatgpt", "claude"]);
   assert.equal(list.find(item => item.id === "manus").available, true);
   assert.equal(list.find(item => item.id === "deepseek").available, false);
   assert.equal(JSON.stringify(list).includes("test-secret"), false);
