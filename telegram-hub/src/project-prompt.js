@@ -1,12 +1,16 @@
 const MAX_REQUEST_LENGTH = 12000;
 
+export function isProjectExecutionIntent(intent) {
+  return ["project.build", "project.start", "project.continue"].includes(String(intent || ""));
+}
+
 export function buildManusProjectPrompt(request, plan = {}, workspaceProject = null) {
   const text = String(request || "").trim();
   if (!text) throw new TypeError("A non-empty project request is required.");
   if (text.length > MAX_REQUEST_LENGTH) throw new RangeError("Project request is too long.");
 
   const intent = String(plan.intent || "");
-  if (intent !== "project.build") return text;
+  if (!["project.build", "project.start", "project.continue"].includes(intent)) return text;
 
   return [
     "SYNORA PROJECT EXECUTION BRIEF",
@@ -39,6 +43,14 @@ export function buildManusProjectPrompt(request, plan = {}, workspaceProject = n
       "The Workspace connection supplied to SYNORA is read-only. Use this information to understand and continue the existing project, but do not claim that you edited, committed, pushed, or changed files in the synora-workspace branch. Create and verify deliverables in your task workspace, and clearly state that Workspace write-back has not occurred."
     ] : []),
     "",
+    ...(intent === "project.continue" ? [
+      "EXISTING PROJECT CONTINUATION:",
+      "1. Continue the existing project in this same task; do not restart it or create a parallel replacement.",
+      "2. Inspect the current project files and preserve working features, architecture, naming, and established conventions.",
+      "3. Implement the new request as an incremental change. Update related tests and documentation where needed.",
+      "4. If the requested change conflicts with an existing design decision, explain the conflict and choose the smallest safe change.",
+      ""
+    ] : []),
     "EXECUTION RULES:",
     "1. Execute the project; do not respond with only a tutorial, proposal, pseudocode, or a list of instructions.",
     "2. First infer the deliverable, platform, core features, and acceptance criteria from the request. Make sensible, clearly documented assumptions for non-blocking details. Ask the user only when a missing decision blocks implementation or could materially change the result.",
