@@ -184,21 +184,21 @@ jobs:
 
           def field(name, value):
               return (
-                  f"--{boundary}\\r\\n"
-                  f'Content-Disposition: form-data; name="{name}"\\r\\n\\r\\n'
-                  f"{value}\\r\\n"
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                  f"{value}\r\n"
               ).encode()
 
           body = b"".join([
               field("chat_id", chat_id),
-              field("caption", "📦 فایل ZIP آماده است\\nTask: " + task_id),
+              field("caption", "📦 فایل ZIP آماده است\nTask: " + task_id),
               (
-                  f"--{boundary}\\r\\n"
-                  f'Content-Disposition: form-data; name="document"; filename="{filename}"\\r\\n'
-                  f"Content-Type: {mime}\\r\\n\\r\\n"
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="document"; filename="{filename}"\r\n'
+                  f"Content-Type: {mime}\r\n\r\n"
               ).encode(),
               zip_path.read_bytes(),
-              f"\\r\\n--{boundary}--\\r\\n".encode(),
+              f"\r\n--{boundary}--\r\n".encode(),
           ])
 
           sent = False
@@ -220,8 +220,8 @@ jobs:
 
           if sent:
               text = (
-                  "📦 وضعیت ساخت ZIP\\n\\n"
-                  "🟢 فایل ZIP با موفقیت ساخته و مستقیماً به همین گفتگو ارسال شد.\\n"
+                  "📦 وضعیت ساخت ZIP\n\n"
+                  "🟢 فایل ZIP با موفقیت ساخته و مستقیماً به همین گفتگو ارسال شد.\n"
                   "Task: " + task_id
               )
               payload = {
@@ -239,9 +239,9 @@ jobs:
                   "chat_id": chat_id,
                   "message_id": message_id,
                   "text": (
-                      "📦 وضعیت ساخت ZIP\\n\\n"
-                      "🟡 فایل ساخته شد، اما ارسال مستقیم به تلگرام ناموفق بود.\\n"
-                      "از لینک پشتیبان استفاده کن:\\n" + url
+                      "📦 وضعیت ساخت ZIP\n\n"
+                      "🟡 فایل ساخته شد، اما ارسال مستقیم به تلگرام ناموفق بود.\n"
+                      "از لینک پشتیبان استفاده کن:\n" + url
                   ),
                   "disable_web_page_preview": True,
                   "reply_markup": {
