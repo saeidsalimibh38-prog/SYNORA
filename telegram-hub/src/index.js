@@ -398,7 +398,12 @@ async function stateRequest(env, path, method = "GET", body) {
     ...(body ? { body: JSON.stringify(body) } : {})
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.ok !== true) throw new Error("hub_state_request_failed");
+  if (!response.ok || data.ok !== true) {
+    const error = new Error(String(data.error || "hub_state_request_failed"));
+    error.code = String(data.error || "hub_state_request_failed");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
