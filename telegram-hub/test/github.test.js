@@ -248,6 +248,25 @@ test("GitHub project issue close archives the issue without deleting repository 
 });
 
 
+
+test("Manus archive listing hides every ZIP request marker", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify([
+    { type: "file", name: "01-output.txt", path: "artifacts/manus/task_123/01-output.txt", size: 12, html_url: "https://github.com/file", download_url: "https://raw.githubusercontent.com/file" },
+    { type: "file", name: "ZIP_REQUESTED.json", path: "artifacts/manus/task_123/ZIP_REQUESTED.json", size: 10, html_url: "https://github.com/marker" },
+    { type: "file", name: "ZIP_REQUESTED_TEST.json", path: "artifacts/manus/task_123/ZIP_REQUESTED_TEST.json", size: 10, html_url: "https://github.com/test-marker" }
+  ]), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const { listManusTaskArtifactsFromGitHub } = await import("../src/github.js");
+    const files = await listManusTaskArtifactsFromGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123", "rebuild/telegram-hub-v1"
+    );
+    assert.deepEqual(files.map(file => file.file_name), ["01-output.txt"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Manus ZIP archive request writes a marker only to the isolated Preview archive branch", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
