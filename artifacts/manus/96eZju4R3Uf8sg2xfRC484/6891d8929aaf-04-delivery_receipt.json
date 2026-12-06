@@ -1,0 +1,18 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "manus_task_id": "96eZju4R3Uf8sg2xfRC484",
+  "artifact": "SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+  "selected_version": "v2-completed-correction-1",
+  "delivery_selection": "FINAL_VALIDATED_ONLY",
+  "delivery_receipt_id": "SYNORA-DEL-7346CC318EAEE072C49B",
+  "created_at_utc": "2026-12-06T14:59:13.229339+00:00",
+  "declared_mime_type": "application/zip",
+  "detected_mime_type": "application/zip",
+  "mime_match": true,
+  "zip_magic_signature_hex": "504b0304",
+  "archive_health": "PASS",
+  "final_validation": "PASS",
+  "quality_warning": "RESOLVED with recorded evidence",
+  "telegram_delivery": "NOT_RUN: no Telegram connector/tool is available in this session",
+  "local_delivery_path": "/home/ubuntu/synora_self_correction_2026/SYNORA_SELF_CORRECTION_PROOF_2026.zip"
+}
