@@ -3,7 +3,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 export function extractLedgerJobId(text = "") {
   // Only accept an explicit command argument. A UUID quoted in a copied
   // report is context, not a request to reopen that historical job.
-  return String(text || "").match(/^\\s*\\/ledger(?:@\\w+)?\\s+([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\\s*$/i)?.[1] || null;
+  return String(text || "").match(/^\s*\/ledger(?:@\w+)?\s+([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\s*$/i)?.[1] || null;
 }
 
 export function extractLedgerFilename(text = "") {
