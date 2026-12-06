@@ -198,7 +198,7 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
     if (semanticIssues.some(item => item.includes("JSON از نظر نحوی"))) checks.signature = false;
   }
   if (expected === "zip" && zipEntries !== null) {
-    const semanticEntry = readZipEntries(data)?.find(entry => entry.name.replace(/\\\\/g, "/").split("/").pop().toLowerCase() === "test.json");
+    const semanticEntry = readZipEntries(data)?.find(entry => entry.name.split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase() === "test.json");
     if (semanticEntry) {
       try { semanticIssues = await inspectSemanticJson(semanticEntry.name, await unpackZipEntry(semanticEntry)); }
       catch { semanticIssues = ["محتوای test.json داخل ZIP قابل استخراج یا اعتبارسنجی نیست."]; }
