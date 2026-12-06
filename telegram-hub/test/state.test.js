@@ -342,7 +342,8 @@ test("completion webhook state persists final text and generated attachments", a
     })
   }));
   const result = (await completed.json()).job;
-  assert.equal(result.state, "completed");
+  assert.equal(result.state, "verifying");
+  assert.equal(result.finishedAt, null);
   assert.equal(result.resultMessage, "Report created successfully.");
   assert.equal(result.attachments[0].file_name, "report.pdf");
   assert.equal(result.plan.execution.workflow.steps[0].status, "completed");
@@ -350,6 +351,18 @@ test("completion webhook state persists final text and generated attachments", a
   assert.equal(result.plan.execution.workflow.status, "running");
   assert.equal(result.lifecycle.some(item =>
     item.type === "execution_step" && item.stepId === "execute" && item.status === "completed"), true);
+
+  const verified = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/verification", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      status: "passed", checkedAt: Date.now(), checks: { artifactReviewed: true },
+      warnings: [], expectedArtifacts: true, receivedArtifacts: 1, validatedArtifacts: 1
+    })
+  }));
+  const finalJob = (await verified.json()).job;
+  assert.equal(finalJob.state, "completed");
+  assert.ok(finalJob.finishedAt);
 });
 
 test("ask webhook state records a waiting prompt and suggested options", async () => {
