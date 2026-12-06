@@ -6,6 +6,7 @@ on:
       - rebuild/telegram-hub-v1
     paths:
       - "telegram-hub/**"
+      - ".github/workflows/synora-telegram-hub-preview-deploy.yml"
   workflow_dispatch:
     inputs:
       confirm_preview:
@@ -44,7 +45,7 @@ jobs:
           node --test test/*.test.js
 
   deploy-preview:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_preview == 'DEPLOY-PREVIEW'
+    if: (github.event_name == 'workflow_dispatch' && inputs.confirm_preview == 'DEPLOY-PREVIEW') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[PREVIEW-DEPLOY-ONCE]'))
     needs: validate
     runs-on: ubuntu-latest
     defaults:
