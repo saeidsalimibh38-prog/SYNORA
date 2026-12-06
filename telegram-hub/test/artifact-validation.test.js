@@ -206,3 +206,25 @@ test("test ZIP requires exactly one root-level test.json", async () => {
   assert.equal(result.error, "artifact_json_schema_invalid");
   assert.ok(result.warnings.some(item => item.includes("ریشه ZIP")));
 });
+
+
+test("standard application/json MIME is compatible with valid JSON text", async () => {
+  const result = await validateArtifact({
+    fileName: "final_validation.json",
+    mimeType: "application/json; charset=utf-8",
+    bytes: new TextEncoder().encode(JSON.stringify({ ok: true, status: "passed" }))
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.detectedType, "text");
+  assert.equal(result.warnings.some(item => item.includes("MIME")), false);
+});
+
+test("common ZIP MIME aliases are compatible with ZIP signatures", async () => {
+  const result = await validateArtifact({
+    fileName: "proof.zip",
+    mimeType: "application/x-zip-compressed",
+    bytes: makeZip(["README.txt"])
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.warnings.some(item => item.includes("MIME")), false);
+});
