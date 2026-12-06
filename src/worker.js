@@ -2001,15 +2001,17 @@ async function handleBridge(request, env, url) {
     if (!saved || !TASK_ID.test(saved.task_id || "")) {
       return json({ ok: false, error: "Bridge task record is invalid." }, 500);
     }
-    if (typeof saved.answer === "string" && saved.answer.trim()) {
+    const hasCachedAnswer = typeof saved.answer === "string" && saved.answer.trim();
+    const hasCachedAttachments = Array.isArray(saved.attachments) && saved.attachments.length > 0;
+    if (hasCachedAnswer || hasCachedAttachments) {
       return json({
         ok: true,
         issue_number: issueNumber,
         task_id: saved.task_id,
-        answer: saved.answer,
+        answer: hasCachedAnswer ? saved.answer : null,
         attachments: Array.isArray(saved.attachments) ? saved.attachments : [],
         cached: true,
-        diagnostics: { cached: true }
+        diagnostics: { cached: true, attachment_count: hasCachedAttachments ? saved.attachments.length : 0 }
       });
     }
     const query = new URLSearchParams({ task_id: saved.task_id, order: "desc", limit: "20" });
