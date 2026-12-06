@@ -1598,7 +1598,7 @@ async function handleManusWebhook(request, env) {
       });
       let qualityStatus = qualityReport.status;
       const warnings = qualityReport.warnings;
-      if (qualityStatus === "passed" && !correctionExhausted && finalAttachments.length && job.projectId) {
+      if (qualityStatus !== "failed" && archiveVerified && !correctionExhausted && finalAttachments.length && job.projectId) {
         try {
           await persistManusWorkspaceArtifacts(env, job, taskId, finalAttachments);
         } catch (error) {
@@ -2772,7 +2772,16 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   if (sourceAttachments.length && telegramDelivered !== sourceAttachments.length) warnings.push("تحویل همهٔ فایل‌ها به تلگرام تأیید نشد.");
   if (sourceAttachments.length && !archiveVerified) warnings.push("یکپارچگی آرشیو GitHub تأیید نشد.");
   if (!message && !sourceAttachments.length) warnings.push("متن یا فایل خروجی قابل بازیابی نبود.");
-  const qualityStatus = !message && !sourceAttachments.length ? "failed" : warnings.length ? "warning" : "passed";
+  let qualityStatus = !message && !sourceAttachments.length ? "failed" : warnings.length ? "warning" : "passed";
+  if (qualityStatus !== "failed" && archiveVerified && sourceAttachments.length && job.projectId) {
+    try {
+      await persistManusWorkspaceArtifacts(env, job, taskId, sourceAttachments);
+    } catch (error) {
+      warnings.push("ثبت خروجی بازیابی‌شده در synora-workspace انجام نشد: "
+        + String(error?.code || error?.message || "WORKSPACE_WRITEBACK_FAILED").slice(0, 180));
+      qualityStatus = "warning";
+    }
+  }
   await setExecutionStep(env, job.id, "verify",
     qualityStatus === "failed" ? "blocked" : "completed",
     qualityStatus === "passed" ? "خروجی بررسی شد و کنترل‌های موجود موفق بودند."
