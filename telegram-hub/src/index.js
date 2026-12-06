@@ -437,7 +437,7 @@ function safeTelegramFilename(value) {
 }
 
 async function telegramSendManusDocument(env, chatId, attachment) {
-  const source = safeHttpsUrl(attachment?.url);
+  const source = safeHttpsUrl(attachment?.raw_url) || safeHttpsUrl(attachment?.url);
   if (!source) throw new Error("manus_attachment_url_invalid");
   const download = await fetch(source, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(25000) });
   const finalUrl = new URL(download.url || source);
@@ -2862,32 +2862,58 @@ async function runSafeRecovery(env) {
           && Array.isArray(job.attachments) && job.attachments.length > 0);
       if (workspacePending) {
         try {
-          const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, job.attachments || []);
+          const attachments = Array.isArray(job.attachments) ? job.attachments.slice(0, 10) : [];
+          if (!attachments.length) throw new Error("WORKSPACE_WRITEBACK_NO_FILES");
+          const qualityArtifacts = Array.isArray(job.quality?.artifacts) ? job.quality.artifacts : [];
+          const pendingTelegramFiles = attachments.filter(attachment => {
+            const name = String(attachment.file_name || attachment.filename || "output");
+            const report = qualityArtifacts.find(item => String(item.fileName || "") === name);
+            return !report || report.delivered !== true;
+          });
+          for (let index = 0; index < pendingTelegramFiles.length; index++) {
+            const attachment = pendingTelegramFiles[index];
+            const name = String(attachment.file_name || attachment.filename || "output");
+            const digest = String(attachment.verification?.sha256 || attachment.verification?.githubBlobSha || name).slice(0, 80);
+            const delivery = await deliverTelegramOnce(env,
+              "manus-recovery:" + job.id + ":telegram:" + index + ":" + digest,
+              () => telegramSendManusDocument(env, job.chatId, attachment));
+            if (!delivery.duplicate && !delivery.result?.validation?.ok) {
+              throw new Error("TELEGRAM_RECOVERY_DELIVERY_UNVERIFIED_" + name);
+            }
+          }
+          const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, attachments);
           if (!saved?.written) throw new Error("WORKSPACE_WRITEBACK_NO_FILES");
           const previousQuality = job.quality || {};
           const remainingWarnings = (Array.isArray(previousQuality.warnings) ? previousQuality.warnings : [])
-            .filter(item => !String(item).includes("synora-workspace"));
+            .filter(item => !String(item).includes("synora-workspace")
+              && !String(item).includes("تحویل همهٔ فایل‌ها به تلگرام"));
+          const updatedArtifacts = qualityArtifacts.map(item => ({
+            ...item,
+            ...(pendingTelegramFiles.some(file => String(file.file_name || file.filename || "output") === String(item.fileName || ""))
+              ? { delivered: true, deliveryFailure: null } : {})
+          }));
           await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
-            ...previousQuality,
+            ...previousQuality, artifacts: updatedArtifacts,
             status: remainingWarnings.length ? "warning" : "passed",
             checkedAt: Date.now(), archiveVerified: true, warnings: remainingWarnings,
+            telegramDelivered: updatedArtifacts.filter(item => item.delivered === true).length,
             workspaceWriteback: { status: "completed", branch: "synora-workspace",
               projectPath: saved.project_path, commit: saved.commit }
           });
           await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
-            action: "completed", detail: "Workspace write-back recovered from verified GitHub blobs; Manus was not rerun. Commit " + saved.commit
+            action: "completed", detail: "Telegram artifact delivery and Workspace write-back recovered from verified GitHub blobs; Manus was not rerun. Commit " + saved.commit
           });
           await telegramSend(env, job.chatId,
-            "✅ ذخیره‌سازی پروژه بازیابی شد؛ بدون اجرای دوباره Manus.\nشاخه: synora-workspace\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
+            "✅ بازیابی خروجی کامل شد؛ فایل‌های تأییدنشده به تلگرام ارسال و پروژه در GitHub ثبت شد. Manus دوباره اجرا نشد.\nشاخه: synora-workspace\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
         } catch (error) {
-          const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_RECOVERY_FAILED").replace(/[\r\n]+/g, " ").slice(0, 220);
+          const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_RECOVERY_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 220);
           const exhausted = Number(job.recoveryAttempts || 0) >= 5;
           await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
             action: exhausted ? "review" : "writeback_pending",
-            detail: exhausted ? "Workspace write-back reached five safe attempts and needs review: " + detail : detail
+            detail: exhausted ? "Telegram delivery / workspace write-back reached five safe attempts and needs review: " + detail : detail
           });
           if (exhausted) await telegramSend(env, job.chatId,
-            "⚠️ ذخیره‌سازی خودکار پس از پنج تلاش ناموفق متوقف شد تا حلقهٔ بی‌پایان ایجاد نشود. Manus دوباره اجرا نشده است. علت آخر: " + detail);
+            "⚠️ بازیابی خودکار پس از پنج تلاش متوقف شد تا ارسال تکراری یا حلقه بی‌پایان ایجاد نشود. Manus دوباره اجرا نشده است. علت آخر: " + detail);
         }
         continue;
       }
