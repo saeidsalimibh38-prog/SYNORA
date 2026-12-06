@@ -27,7 +27,7 @@ export function isSynoraReply(message) {
  */
 export function buildReplyHistory({ storedHistory = [], parentJob = null, replyMessage = null } = {}) {
   const history = Array.isArray(storedHistory) ? [...storedHistory] : [];
-  const telegramAnswer = extractRepliedAssistantText(replyMessage);
+  const telegramAnswer = isSynoraReply(replyMessage) ? extractRepliedAssistantText(replyMessage) : "";
   const parentAnswer = String(parentJob?.resultMessage || "").trim();
   const answer = telegramAnswer || parentAnswer;
   if (!answer) return { history, source: "none", answerChars: 0, parentJobFound: Boolean(parentJob) };
