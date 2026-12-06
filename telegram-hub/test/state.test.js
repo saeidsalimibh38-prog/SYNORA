@@ -237,6 +237,51 @@ test("projects are isolated by owner and can be selected as active", async () =>
   assert.equal(forbidden.status, 403);
 });
 
+test("Workspace selection links one canonical project per owner and reuses it idempotently", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const select = (ownerId, extra = {}) => hub.fetch(new Request("https://hub-state/projects/workspace/select", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chatId: "-5338351363", ownerId, projectId: "calculator", name: "Calculator experiment",
+      repository: "attacker/other", branch: "main", path: "../../unsafe", ...extra
+    })
+  }));
+  const firstResponse = await select("5777213371");
+  const first = await firstResponse.json();
+  assert.equal(firstResponse.status, 200);
+  assert.equal(first.ok, true);
+  assert.equal(first.reused, false);
+  assert.equal(first.project.workspaceRepo, "saeidsalimibh38-prog/SYNORA");
+  assert.equal(first.project.workspaceBranch, "synora-workspace");
+  assert.equal(first.project.workspaceProjectId, "calculator");
+  assert.equal(first.project.workspacePath, "experiments/calculator/");
+  assert.equal(first.project.continuationArmed, true);
+
+  const second = await (await select("5777213371", { name: "Calculator experiment updated" })).json();
+  assert.equal(second.reused, true);
+  assert.equal(second.project.id, first.project.id);
+  assert.equal(second.project.name, "Calculator experiment updated");
+
+  const otherOwner = await (await select("another-owner")).json();
+  assert.notEqual(otherOwner.project.id, first.project.id);
+  const projects = await (await hub.fetch(new Request("https://hub-state/projects?chatId=-5338351363&ownerId=5777213371"))).json();
+  assert.equal(projects.projects.length, 1);
+});
+
+test("Workspace selection rejects invalid slugs and missing owner identity", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const invalid = await hub.fetch(new Request("https://hub-state/projects/workspace/select", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", projectId: "../calculator", name: "Invalid" })
+  }));
+  assert.equal(invalid.status, 400);
+  const missingOwner = await hub.fetch(new Request("https://hub-state/projects/workspace/select", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", projectId: "calculator", name: "Calculator" })
+  }));
+  assert.equal(missingOwner.status, 400);
+});
+
 test("follow-up jobs reuse the active Manus task and update task callback correlation", async () => {
   const storage = new MemoryStorage();
   const hub = new HubState({ storage });
