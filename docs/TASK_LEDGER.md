@@ -34,12 +34,12 @@ Each record retains the latest stage state and up to 40 stage-change events. Rec
 
 - Manus task acceptance starts execution; it does not prove completion.
 - A final Manus answer completes execution, but output verification remains `needs_verification` until tests and claimed artifacts are independently checked.
-- The Telegram workflow marks delivery `needs_verification` after Telegram confirms a text message with a `message_id`. The current workflow sends text only; it does not prove that a file attachment reached Telegram.
+- Telegram delivery is marked `completed` only after Bot API confirms the text and every available attachment with message IDs persisted in the ledger. Confirmed items are skipped on a safe retry.
 - Never mark an artifact delivered based only on a local filesystem path.
 
 ## Current limitations
 
-This is the Preview persistence/API foundation. It is not yet a user-facing task dashboard, does not automatically resume failed Manus tasks, and does not implement Telegram file-attachment forwarding. Those are separate follow-up steps.
+This is the Preview persistence/API foundation. It is not yet a user-facing task dashboard and does not automatically resume failed Manus tasks. Telegram file forwarding is implemented in the Preview workflow but still requires a controlled live test.
 
 No Production Worker, Production Telegram webhook, Production binding, KV namespace, Durable Object namespace, or secret is modified by this implementation.
 
@@ -58,7 +58,8 @@ The Preview result-delivery workflow now reads the cached Manus result and can s
 - Supported generic result types are those classified by the Worker (ZIP, APK, JSON, TXT and LOG); maximum four files, 15 MiB per file.
 - Each confirmed Telegram message ID is stored in `ledger.delivery_receipt`. A retry skips the text or files already confirmed, so a definite rejection can resume at the failed item rather than resend earlier items.
 - The delivery stage is marked `completed` only after Telegram confirms the result text and every available attachment. If Telegram rejects a request, the stage is `failed`; if the network outcome is ambiguous, it becomes `needs_verification` and automatic retry is blocked to avoid duplicates.
-- A failed delivery can be resumed with the workflow's manual `workflow_dispatch` input `issue_number`. The workflow fetches the owner-created execution issue and canonical result comment, then resumes from stored receipts.
+- A delivery marked `failed` can be resumed with the workflow's manual `workflow_dispatch` input `issue_number`. The workflow fetches the owner-created execution issue and canonical result comment, then resumes from stored receipts. Per-issue concurrency prevents overlapping sends.
+- An interrupted `in_progress` delivery is deliberately changed to `needs_verification` on manual recovery instead of being resent: a runner could have stopped after Telegram accepted a message but before its receipt was saved. The destination must be checked before any further attempt. `needs_verification` is never automatically retried.
 - GitHub requires a workflow to exist on the repository's default branch before scheduled or manually dispatched runs can be started. This Preview branch has not been merged, so this workflow is not live for real Telegram delivery yet.
 - No live Telegram send was performed during implementation.
 
