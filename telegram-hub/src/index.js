@@ -933,6 +933,9 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const verifyDetail = reviewCompleted
     ? "بازبینی مدل دوم ثبت شد؛ این بررسی به‌تنهایی صحت factual ادعاها را اثبات نمی‌کند."
     : "داوری مستقل انجام نشد؛ فقط دریافت پاسخ غیرخالی بررسی شد.";
+  if (reviewCompleted) {
+    await updateCoordinatorTask(env, job.id, "verify", "running", "بازبینی مستقل تکمیل شد؛ ثبت نتیجه کنترل کیفیت آغاز می‌شود.");
+  }
   await updateCoordinatorTask(env, job.id, "verify", reviewCompleted ? "completed" : "skipped", verifyDetail);
   await setExecutionStep(env, job.id, "verify", reviewCompleted ? "completed" : "skipped", verifyDetail);
   if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
