@@ -26,6 +26,6 @@ export function parseProviderPrefix(input) {
 
 export function resolveRoute(explicitBridge, selectedProvider = "auto") {
   if (explicitBridge) return "github";
-  if (selectedProvider === "gemini" || selectedProvider === "openrouter") return selectedProvider;
+  if (selectedProvider === "gemini" || selectedProvider === "groq" || selectedProvider === "openrouter") return selectedProvider;
   return "manus";
 }
