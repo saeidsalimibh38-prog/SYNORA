@@ -156,7 +156,7 @@ function validateTestJson(value) {
 
 async function inspectSemanticJson(fileName, bytes) {
   const issues = [];
-  const name = String(fileName || "").replace(/\\\\/g, "/").split("/").pop().toLowerCase();
+  const name = String(fileName || "").split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase();
   try {
     const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (name === "test.json") issues.push(...validateTestJson(value));
