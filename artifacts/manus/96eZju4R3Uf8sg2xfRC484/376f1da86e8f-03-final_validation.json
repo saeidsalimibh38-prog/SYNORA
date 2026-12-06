@@ -1,0 +1,42 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "task_id": "96eZju4R3Uf8sg2xfRC484",
+  "stage": "final_validation_after_quality_remediation_attempt_2",
+  "result": "PASS",
+  "checks": {
+    "root_test_json_present": true,
+    "root_status_completed": true,
+    "root_version_distinguishable": true,
+    "v1_archived_pending": true,
+    "v2_archived_completed": true,
+    "versions_distinct": true,
+    "zip_testzip": "PASS",
+    "required_members_present": true,
+    "declared_mime_type": "application/zip",
+    "detected_mime_type": "application/zip",
+    "mime_signature_match": true,
+    "zip_magic_signature_hex": "504b0304",
+    "quality_warning_addressed": true,
+    "mime_manifest_present": true
+  },
+  "sha256": {
+    "final_zip": "3a9ce4e15cc383efde361c0b2ebe46cc85d84b16bb7a4c691149d2b153d98c10"
+  },
+  "zip_size_bytes": 2669,
+  "zip_members": [
+    ".archive/",
+    ".archive/README.txt",
+    ".archive/quality_evidence.json",
+    ".archive/v1_pending.json",
+    ".archive/v2_completed.json",
+    "README.md",
+    "mime_manifest.json",
+    "test.json"
+  ],
+  "correction_attempts": 2,
+  "evidence_files": [
+    "mime_evidence_attempt_2.json",
+    "mime_manifest.json",
+    ".archive/quality_evidence.json"
+  ]
+}
