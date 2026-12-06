@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | grep '/ZIP_REQUESTED.*\\.json$' || true)
+          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | python3 -c 'import sys; print("\\n".join(p.rstrip("\\n") for p in sys.stdin if "/ZIP_REQUESTED" in p and p.rstrip("\\n").endswith(".json")))')
           if [ "${#MARKERS[@]}" -ne 1 ]; then
             echo "Expected exactly one ZIP request marker; found ${#MARKERS[@]}."
             exit 1
