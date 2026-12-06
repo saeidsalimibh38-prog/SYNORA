@@ -2,5 +2,6 @@
   "taskId": "3BnGxD8yMHYKsG8UCY7dqS",
   "requestedAt": "2026-12-06T06:06:22.546Z",
   "telegramChatId": "-5338351363",
-  "telegramMessageId": 456
+  "telegramMessageId": 456,
+  "retryRequestedAt": "2026-12-06T06:08:51.266Z"
 }
