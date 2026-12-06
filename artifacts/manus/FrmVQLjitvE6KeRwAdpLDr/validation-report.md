@@ -15,3 +15,7 @@
 - All expected source files: PRESENT and non-empty
 
 The archive contains the complete corrected source project, including README, manifest, tests, HTML, CSS, and JavaScript files. No external dependency or API credential is included.
+
+## GitHub remote verification
+
+The ZIP and checksum were downloaded directly from `saeidsalimibh38-prog/SYNORA` at branch `synora-workspace`, commit `2fd57b6a31fb942a4206cf3cb35cea8fb688cab9`. The downloaded file was identified as a Zip archive, measured at 8310 bytes, passed `unzip -tq`, passed the external `sha256sum -c` check, and passed all 8 entries in the internal `ARCHIVE_MANIFEST.sha256` check. The remote checksum file used the standard `hash  filename` format and measured 94 bytes.
