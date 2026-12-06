@@ -1,0 +1,18 @@
+# SYNORA Project Index
+
+This file is the concise registry for independent projects in this workspace. Detailed state belongs in each project's `SYNORA_PROJECT.json`.
+
+| Project | Path | Status | Notes |
+|---|---|---|---|
+| Calculator experiment | `experiments/calculator/` | `available` | Existing responsive web calculator. Its README and core source files are present on this branch. |
+
+## Registry rules
+
+- Add a row only after the project folder and its manifest are committed to `synora-workspace`.
+- Use the exact project slug and repository-relative path.
+- Update the row when project status changes; keep test details and artifacts in the project manifest.
+- Do not infer persistence from a Manus completion message or a local filesystem path.
+
+## Unverified reports
+
+- `experiments/mini-calculator/`: a completion report referenced this path and commit prefix `1d98185`, but the path and manifest were not found on `synora-workspace` during the registry setup. It is not registered as a persisted project. Reconcile the branch/commit before treating it as available.
