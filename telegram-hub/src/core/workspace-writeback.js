@@ -19,7 +19,7 @@ function safeSlug(value) {
 
 function safeName(value) {
   const name = String(value || "output.bin").normalize("NFKC")
-    .replace(/[\\/\\\\]/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/[\/\\\\]/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "").slice(0, 100);
   return name && name !== "." && name !== ".." ? name : "output.bin";
 }
@@ -37,7 +37,7 @@ function toBase64(bytes) {
 }
 
 async function gitBlobSha(bytes) {
-  const header = new TextEncoder().encode("blob " + bytes.length + "\\0");
+  const header = new TextEncoder().encode("blob " + bytes.length + "\0");
   const payload = new Uint8Array(header.length + bytes.length);
   payload.set(header);
   payload.set(bytes, header.length);
@@ -46,7 +46,7 @@ async function gitBlobSha(bytes) {
 }
 
 function decodeBase64(value) {
-  const binary = atob(String(value || "").replace(/\\s/g, ""));
+  const binary = atob(String(value || "").replace(/\s/g, ""));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return new TextDecoder().decode(bytes);
@@ -112,7 +112,7 @@ export async function writeManusProjectArtifacts(env, {
   const indexData = await request(indexPath);
   if (!indexData?.content || indexData.encoding !== "base64") throw fail("WORKSPACE_INDEX_UNAVAILABLE");
   const indexText = decodeBase64(indexData.content);
-  const existingRows = [...indexText.matchAll(/^\\|\\s*([^|]+?)\\s*\\|\\s*`experiments\\/([a-z0-9-]+)\\/`\\s*\\|/gmi)];
+  const existingRows = [...indexText.matchAll(/^\|\s*([^|]+?)\s*\|\s*`experiments\/([a-z0-9-]+)\/`\s*\|/gmi)];
   const selectedSlug = /^[a-z0-9][a-z0-9-]{0,62}$/.test(String(project?.workspaceProjectId || ""))
     ? String(project.workspaceProjectId) : null;
   let slug = selectedSlug || safeSlug(project?.name || "synora-project");
@@ -203,7 +203,7 @@ export async function writeManusProjectArtifacts(env, {
   if (isNew) {
     const row = "| " + manifest.name.replace(/[|\\r\\n]/g, " ").slice(0, 120)
       + " | `" + root + "/` | `needs_verification` | Manus task " + safeTaskId + " deliverables archived. |";
-    const updatedIndex = indexText.replace(/\\s*$/, "\\n") + row + "\\n";
+    const updatedIndex = indexText.replace(/\s*$/, "\\n") + row + "\\n";
     const indexWrite = await fetchImpl(API + encodePath(indexPath), {
       method: "PUT", headers: headers(auth, true),
       body: JSON.stringify({
