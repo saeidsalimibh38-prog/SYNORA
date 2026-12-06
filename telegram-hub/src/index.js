@@ -904,6 +904,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
   const history = textProject.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
+  await updateCoordinatorTask(env, saved.job.id, "analyze", "running", "تحلیل درخواست و تعیین مسیر اجرا آغاز شد.");
   await updateCoordinatorTask(env, saved.job.id, "analyze", "completed", "درخواست و مسیر اجرا توسط SYNORA تحلیل شد.");
   await updateCoordinatorTask(env, saved.job.id, "respond", "running", "مدل اصلی در حال تولید پاسخ است.");
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
