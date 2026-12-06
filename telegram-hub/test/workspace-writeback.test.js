@@ -72,6 +72,7 @@ test("write-back creates a new project folder, deliverables, manifest and index 
   assert.ok(mock.files.has("experiments/weather-dashboard/SYNORA_PROJECT.json"));
   assert.ok(mock.files.has("experiments/weather-dashboard/README.md"));
   assert.ok(mock.files.has("experiments/weather-dashboard/deliverables/Task_12345678/01-source.txt"));
+  assert.ok([...mock.files.keys()].some(path => path.startsWith("artifacts/manus/Task_12345678/")));
   const index = mock.writes.find(item => item.path === "experiments/PROJECT_INDEX.md").bytes;
   assert.match(index, /experiments\/weather-dashboard\//);
   const manifest = JSON.parse(mock.writes.find(item => item.path.endsWith("SYNORA_PROJECT.json")).bytes);
