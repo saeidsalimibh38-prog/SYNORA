@@ -1151,6 +1151,9 @@ async function handleManusWebhook(request, env) {
           && committedAttachments.every(item => item.verification?.githubIntegrity === true),
         receivedArtifactCount: sourceAttachments.length
       });
+      // Persist the first quality decision before any early return into the
+      // same-task correction loop. This is separate from final delivery quality.
+      await stateRequest(env, "/jobs/" + job.id + "/preverification", "POST", preDeliveryQuality);
       const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
       const correction = await requestSelfCorrection({
         request: job.text,
