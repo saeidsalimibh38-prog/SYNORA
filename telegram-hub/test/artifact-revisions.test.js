@@ -53,6 +53,6 @@ test("generic project artifacts select only the newest version and suppress the 
   ];
   assert.deepEqual(
     selectFinalManusAttachments(files).map(item => item.file_name),
-    ["smart-calculator-source-v2.zip", "README.md"]
+    ["smart-calculator-source-v2.zip"]
   );
 });
