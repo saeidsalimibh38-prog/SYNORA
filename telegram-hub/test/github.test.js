@@ -42,7 +42,8 @@ test("GitHub inbox rejects missing token without a network request", async () =>
 test("Manus output attachment is downloaded, validated, and committed with verified Git blob integrity", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
-  const bytes = new Uint8Array(22);\n  new DataView(bytes.buffer).setUint32(0, 0x06054b50, true);
+  const bytes = new Uint8Array(22);
+  new DataView(bytes.buffer).setUint32(0, 0x06054b50, true);
   const header = new TextEncoder().encode("blob " + bytes.length + "\0");
   const payload = new Uint8Array(header.length + bytes.length);
   payload.set(header);
