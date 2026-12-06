@@ -3,7 +3,7 @@ const EXTENSIONS = Object.freeze({
   pdf: "pdf", zip: "zip", docx: "zip", xlsx: "zip", pptx: "zip", apk: "zip",
   mp4: "mp4", m4v: "mp4", mov: "mp4", mp3: "mp3", wav: "wav", ogg: "ogg",
   txt: "text", md: "text", csv: "text", json: "json", xml: "text",
-  html: "text", css: "text", js: "text", ts: "text", log: "text"
+  html: "text", css: "text", js: "text", ts: "text", log: "text", sha256: "text"
 });
 
 function extensionOf(name) {
@@ -174,7 +174,7 @@ async function sha256(bytes) {
 }
 
 
-const REVIEWABLE_TEXT_EXTENSIONS = new Set(["txt","md","markdown","csv","json","xml","html","css","js","mjs","cjs","ts","tsx","jsx","log","py","java","kt","go","rs","yaml","yml","toml","ini","sh","sql","gradle","properties","swift","dart","vue","svelte","php","rb","cs","c","h","cpp","hpp"]);
+const REVIEWABLE_TEXT_EXTENSIONS = new Set(["txt","md","markdown","csv","json","xml","html","css","js","mjs","cjs","ts","tsx","jsx","log","sha256","py","java","kt","go","rs","yaml","yml","toml","ini","sh","sql","gradle","properties","swift","dart","vue","svelte","php","rb","cs","c","h","cpp","hpp"]);
 function redactReviewContent(value) {
   return String(value || "")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]")
@@ -254,6 +254,13 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
   if (expected === "json" && detected === "text") {
     semanticIssues = await inspectSemanticJson(name, data);
     if (semanticIssues.some(item => item.includes("JSON از نظر نحوی"))) checks.signature = false;
+  }
+  if (ext === "sha256" && detected === "text") {
+    const checksumText = new TextDecoder("utf-8", { fatal: true }).decode(data).trim();
+    const lines = checksumText.split(/\\r?\\n/).filter(Boolean);
+    if (lines.length !== 1 || !/^[a-f0-9]{64}(?:[ \\t]+\\*?[^\\r\\n]+)?$/i.test(lines[0] || "")) {
+      semanticIssues.push("فایل SHA-256 باید یک هش ۶۴ رقمی معتبر و در صورت نیاز نام فایل داشته باشد.");
+    }
   }
   if (expected === "zip" && zipEntries !== null) {
     const parsedEntries = readZipEntries(data);
