@@ -1368,6 +1368,8 @@ test("project lifecycle supports rename, description, pause, resume, and GitHub 
     body: JSON.stringify({ chatId: "-1001", ownerId: "42", name: "Old name" })
   }));
   const project = (await create.json()).project;
+  project.continuationArmed = true;
+  hub.ctx.storage.data.set("project:" + project.id, project);
   const mutate = (operation, extra = {}) => hub.fetch(new Request(
     "https://hub-state/projects/" + project.id + "/lifecycle", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -1379,7 +1381,9 @@ test("project lifecycle supports rename, description, pause, resume, and GitHub 
   response = await mutate("description", { description: "A durable project description." });
   assert.equal((await response.json()).project.description, "A durable project description.");
   response = await mutate("pause");
-  assert.equal((await response.json()).project.lifecycleStatus, "paused");
+  const paused = (await response.json()).project;
+  assert.equal(paused.lifecycleStatus, "paused");
+  assert.equal(paused.continuationArmed, false);
   response = await mutate("resume");
   assert.equal((await response.json()).project.lifecycleStatus, "active");
   response = await mutate("github_bind", { repository: "owner/repository", branch: "feature/lifecycle" });
