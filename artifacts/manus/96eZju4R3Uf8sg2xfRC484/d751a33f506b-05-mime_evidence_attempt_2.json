@@ -1,0 +1,18 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "task_id": "96eZju4R3Uf8sg2xfRC484",
+  "attempt": "2 of 2",
+  "filename": "SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+  "byte_length": 2669,
+  "sha256": "3a9ce4e15cc383efde361c0b2ebe46cc85d84b16bb7a4c691149d2b153d98c10",
+  "declared_content_type": "application/zip",
+  "detected_content_type_file_command": "application/zip",
+  "magic_bytes_hex_first_4": "504b0304",
+  "magic_bytes_hex_first_8": "504b03040a000000",
+  "zipfile_testzip": "PASS",
+  "signature_mapping": {
+    "504b0304": "application/zip"
+  },
+  "mime_signature_match": true,
+  "checked_at_utc": "2026-12-06T14:59:54.802227+00:00"
+}
