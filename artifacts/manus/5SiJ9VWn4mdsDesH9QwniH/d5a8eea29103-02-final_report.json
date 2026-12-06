@@ -1,0 +1,51 @@
+{
+  "tracking_id": "SYNORA_SELF_CORRECTION_PROOF_2026",
+  "manus_task_id": "5SiJ9VWn4mdsDesH9QwniH",
+  "initial_validation": {
+    "path": "/home/ubuntu/SYNORA_SELF_CORRECTION_PROOF_2026/archive/v1/SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+    "exists": true,
+    "non_empty": true,
+    "mime": "application/zip",
+    "zip_test": true,
+    "json": {
+      "project": "SYNORA_SELF_CORRECTION_PROOF_2026",
+      "test": "self_correction",
+      "version": "1",
+      "status": "pending"
+    },
+    "accepted": false
+  },
+  "correction_request": {
+    "stage": "correction",
+    "same_task_id": "5SiJ9VWn4mdsDesH9QwniH",
+    "status": "completed",
+    "artifact": "archive/v2/SYNORA_SELF_CORRECTION_PROOF_2026.zip"
+  },
+  "final_validation": {
+    "path": "/home/ubuntu/SYNORA_SELF_CORRECTION_PROOF_2026/archive/v2/SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+    "exists": true,
+    "non_empty": true,
+    "mime": "application/zip",
+    "zip_test": true,
+    "json": {
+      "project": "SYNORA_SELF_CORRECTION_PROOF_2026",
+      "test": "self_correction",
+      "version": "2",
+      "status": "completed"
+    },
+    "accepted": true
+  },
+  "mime": {
+    "zip": "/home/ubuntu/SYNORA_SELF_CORRECTION_PROOF_2026/archive/v2/SYNORA_SELF_CORRECTION_PROOF_2026.zip: application/zip",
+    "json": "/home/ubuntu/SYNORA_SELF_CORRECTION_PROOF_2026/logs/test_v2.json: application/json"
+  },
+  "archive": {
+    "v1": "/home/ubuntu/SYNORA_SELF_CORRECTION_PROOF_2026/archive/v1/SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+    "v2": "/home/ubuntu/SYNORA_SELF_CORRECTION_PROOF_2026/archive/v2/SYNORA_SELF_CORRECTION_PROOF_2026.zip"
+  },
+  "telegram_delivery": {
+    "stage": "telegram_delivery",
+    "status": "not_run",
+    "reason": "No Telegram connector/tool is available in this session; no delivery receipt can be claimed."
+  }
+}
