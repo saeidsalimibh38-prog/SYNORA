@@ -733,6 +733,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     let executionBrief = "";
     if (plan.intent === "project.build" && !attachmentDocument) {
       await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
+      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "running", detail: "تحلیل اولیه Core در حال ثبت است." });
       await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
       const dispatched = await dispatchReviewGroup({
         job: saved.job,
@@ -743,6 +744,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
         })
       });
       executionBrief = dispatched.brief;
+      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "implement", status: "running", detail: "بررسی‌های مستقل دریافت شد؛ Manus اجرای پروژه را آغاز می‌کند." });
     }
     const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief);
     await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
@@ -1041,6 +1043,10 @@ async function handleManusWebhook(request, env) {
     const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
     const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
     if (detail.stop_reason === "ask") {
+      const coordinator = job.plan?.execution?.coordinator;
+      if (coordinator?.tasks?.some(item => item.id === "implement" && item.status === "running")) {
+        await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId: "implement", status: "waiting", detail: "Manus برای ادامه اجرا به پاسخ کاربر نیاز دارد." });
+      }
       await setJobStatus(env, job.id, job.chatId, "❔ Manus برای ادامه کار به پاسخ شما نیاز دارد.");
       const options = Array.isArray(detail.question_expectation?.options) ? detail.question_expectation.options : [];
       await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message, options, provider: "manus" });
@@ -1134,6 +1140,21 @@ async function handleManusWebhook(request, env) {
         warnings
       };
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
+      const coordinatorTasks = job.plan?.execution?.coordinator?.tasks || [];
+      const coordinatorUpdate = async (taskId, status, detailText) => {
+        const current = coordinatorTasks.find(item => item.id === taskId);
+        if (!current || ["completed", "blocked", "skipped"].includes(current.status)) return;
+        if (current.status === "planned" && status !== "running" && status !== "skipped") {
+          await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status: "running", detail: "مرحله آغاز شد." });
+        }
+        await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status, detail: detailText });
+      };
+      await coordinatorUpdate("implement", qualityStatus === "failed" ? "blocked" : "completed",
+        qualityStatus === "failed" ? "کنترل کیفیت نشان داد خروجی قابل تأیید نیست." : "Manus اجرای پروژه را متوقف و نتیجه را تحویل داد.");
+      await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+        qualityStatus === "failed" ? "اعتبارسنجی خروجی ناموفق بود." : "کنترل کیفیت خروجی انجام شد.");
+      await coordinatorUpdate("deliver", deliveryFailures.length ? "blocked" : "completed",
+        deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
       await setExecutionStep(env, job.id, "verify", qualityStatus === "failed" ? "blocked" : "completed",
         qualityStatus === "passed" ? "کنترل کیفیت خروجی موفق بود." : "نتیجه با هشدارهای کنترل کیفیت ثبت شد.");
       await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل متن و فایل‌های تأییدشده به تلگرام.");
