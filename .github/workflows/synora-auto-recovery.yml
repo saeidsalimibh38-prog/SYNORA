@@ -42,7 +42,7 @@ jobs:
             exit 0
           fi
 
-          while IFS="$(printf '\\t')" read -r issue_number created_at; do
+          while IFS= read -r issue_number; do
             [ -n "$issue_number" ] || continue
             ledger_file="$(mktemp)"
             ledger_code="$(curl --silent --show-error --max-time 20 -o "$ledger_file" -w "%{http_code}" "$SYNORA_WORKER_URL/api/bridge/tasks/$issue_number/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
