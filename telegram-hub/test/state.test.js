@@ -298,6 +298,32 @@ test("job progress message ID and text are persisted and can be updated", async 
   assert.equal(saved.statusText, "پاسخ دریافت شد.");
 });
 
+test("GitHub return delivery can verify a completed job and record Telegram quality", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 1061, chatId: "-5338351363", ownerId: "5777213371", text: "Build and deliver a project" })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/bridge", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ issueNumber: 789, issueUrl: "https://github.com/saeidsalimibh38-prog/SYNORA/issues/789" })
+  }));
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ eventId: "github-bridge:789", message: "Finished", provider: "manus", attachments: [{ file_name: "result.zip" }] })
+  }));
+  const verification = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/verification", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "warning", expectedArtifacts: true, receivedArtifacts: 1, validatedArtifacts: 0, telegramDelivered: 0, warnings: ["File delivery requires review."] })
+  }));
+  const saved = (await verification.json()).job;
+  assert.equal(verification.status, 200);
+  assert.equal(saved.state, "completed_with_warnings");
+  assert.equal(saved.quality.status, "warning");
+  assert.equal(saved.resultMessage, "Finished");
+});
+
 test("artifact quality verification is persisted and changes the job outcome", async () => {
   const hub = new HubState({ storage: new MemoryStorage() });
   const intake = await hub.fetch(new Request("https://hub-state/intake", {
