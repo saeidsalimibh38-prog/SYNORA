@@ -61,6 +61,8 @@ jobs:
             exit 1
           fi
           echo "Manus task accepted by Preview Worker."
+          ledger_payload='{"stages":{"execution":{"status":"in_progress","evidence":"Preview Worker درخواست را پذیرفت و اجرای Manus آغاز شد."}}}'
+          curl --fail --silent --show-error --max-time 20 -X POST "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$ledger_payload" >/dev/null
       - name: Wait for Manus answer and comment on the issue
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
@@ -84,6 +86,8 @@ jobs:
             if [ -n "$answer" ]; then
               gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
               echo "Manus answer published on issue #$ISSUE_NUMBER."
+              ledger_payload='{"stages":{"execution":{"status":"completed","evidence":"پاسخ نهایی Manus در GitHub Issue ثبت شد."},"output_verification":{"status":"needs_verification","evidence":"پاسخ دریافت شد؛ صحت تست‌ها و فایل‌های خروجی هنوز مستقل بررسی نشده است."}}}'
+              curl --fail --silent --show-error --max-time 20 -X POST "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$ledger_payload" >/dev/null
               exit 0
             fi
             sleep 15
