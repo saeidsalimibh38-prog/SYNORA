@@ -13,16 +13,24 @@ export function isLedgerLookupRequest(text = "") {
   return action && subject && (reference || /گزارش وضعیت/i.test(value));
 }
 
+function normalizeMatchText(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
+}
+
 export function selectLedgerJob(jobs = [], text = "") {
   const values = Array.isArray(jobs) ? jobs.filter(job => job && typeof job.id === "string") : [];
   if (!values.length) return null;
   const query = String(text || "").toLowerCase();
-  const correctionQuery = /(self.?correction|اصلاح خودکار|اصلاح)/i.test(query);
-  const candidates = correctionQuery
-    ? values.filter(job => /(self.?correction|اصلاح خودکار|اصلاح)/i.test(String(job.text || "")))
-    : values;
-  // A topic-specific lookup must never silently fall back to an unrelated,
-  // newer job. Returning null lets the caller report "not found" accurately.
+  // If the user names an exact artifact, require that exact artifact in the
+  // original request. A broad "correction" keyword is not sufficient.
+  const filename = query.match(/[a-z0-9][a-z0-9_-]*\.zip\b/i)?.[0];
+  let candidates = values;
+  if (filename) {
+    const expected = normalizeMatchText(filename);
+    candidates = values.filter(job => normalizeMatchText(job.text).includes(expected));
+  } else if (/(self.?correction|اصلاح خودکار|اصلاح)/i.test(query)) {
+    candidates = values.filter(job => /(self.?correction|اصلاح خودکار|اصلاح)/i.test(String(job.text || "")));
+  }
   if (!candidates.length) return null;
   return candidates.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0] || null;
 }
