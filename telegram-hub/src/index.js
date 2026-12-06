@@ -1347,7 +1347,7 @@ async function handleManusWebhook(request, env) {
   }
   let event;
   try { event = JSON.parse(rawBody); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
-  const detail = event.task_detail || {};
+  let detail = event.task_detail || {};
   const taskId = String(detail.task_id || event.task_id || "");
   if (taskId) {
     const safeEvent = {
@@ -1384,10 +1384,37 @@ async function handleManusWebhook(request, env) {
     activeJob = job;
     if (job.selfCorrection?.status === "requested"
       && !isFreshManusCompletionEvent(event, detail, job.selfCorrection.sentAt)) {
-      // Ignore delayed callbacks for the pre-correction result. A new stop
-      // event must carry a timestamp newer than the correction handoff.
-      await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
-      return json({ ok: true, staleCorrectionEvent: true, awaitingFreshCorrectionResult: true, jobId: job.id });
+      // Webhook payloads can omit timestamps. Reconcile against Manus' canonical
+      // task detail and assistant-message history before classifying the callback.
+      let canonicalDetail = null;
+      let correctionMessages = [];
+      try {
+        canonicalDetail = await getManusTaskDetail(env, taskId);
+        const canonicalTask = canonicalDetail?.task || canonicalDetail;
+        if (canonicalTask && typeof canonicalTask === "object") detail = { ...detail, ...canonicalTask };
+      } catch {
+        canonicalDetail = null;
+      }
+      if (!isFreshManusCompletionEvent(event, detail, job.selfCorrection.sentAt, canonicalDetail)) {
+        try {
+          const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 100 });
+          correctionMessages = Array.isArray(history?.messages) ? history.messages : [];
+        } catch {
+          correctionMessages = [];
+        }
+      }
+      if (!isFreshManusCompletionEvent(event, detail, job.selfCorrection.sentAt, canonicalDetail, correctionMessages)) {
+        // Do not permanently consume an unverifiable callback. Release its claim
+        // and ask Manus to retry so a transiently incomplete detail response
+        // cannot strand the same-task correction cycle.
+        await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/release", "POST", {}).catch(() => {});
+        return json({
+          ok: false,
+          error: "correction_result_not_yet_verifiable",
+          retryable: true,
+          jobId: job.id
+        }, 503);
+      }
     }
     if (["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state)) {
       await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
