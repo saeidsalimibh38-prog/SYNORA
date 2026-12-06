@@ -571,7 +571,18 @@ async function reportLedger(message, env) {
       lines.push("هشدارها: " + verification.warnings.slice(0, 5).join(" | "));
     }
   } else {
-    lines.push("", "کنترل کیفیت: گزارشی در این Task ثبت نشده است.");
+    lines.push("", "کنترل کیفیت نهایی: گزارشی در این Task ثبت نشده است.");
+  }
+  if (ledger.preDeliveryQuality) {
+    const initial = ledger.preDeliveryQuality;
+    lines.push("", "کنترل کیفیت پیش از اصلاح: " + String(initial.status || "ثبت‌شده"));
+    if (Array.isArray(initial.warnings) && initial.warnings.length) {
+      lines.push("ایرادهای شناسایی‌شده: " + initial.warnings.slice(0, 5).join(" | "));
+    }
+    if (initial.checks && typeof initial.checks === "object") {
+      const failedChecks = Object.entries(initial.checks).filter(([, passed]) => passed === false).map(([name]) => name);
+      if (failedChecks.length) lines.push("موارد ناموفق: " + failedChecks.slice(0, 8).join(", "));
+    }
   }
   const correction = ledger.selfCorrection;
   lines.push("", "اصلاح خودکار:");
