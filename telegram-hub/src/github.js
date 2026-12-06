@@ -232,7 +232,7 @@ export async function listManusTaskArtifactsFromGitHub(env, taskId, branch) {
   }
   return data
     .filter(item => item?.type === "file" && typeof item.name === "string"
-      && item.name !== "ZIP_REQUESTED.json"
+      && !item.name.startsWith("ZIP_REQUESTED")
       && typeof item.path === "string" && item.path.startsWith(path + "/")
       && typeof item.html_url === "string")
     .slice(0, 20)
