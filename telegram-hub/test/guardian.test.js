@@ -47,3 +47,29 @@ test("Guardian reports missing GitHub access without exposing secrets", async ()
   assert.equal(report.checks.workflows.status, "error");
   assert.doesNotMatch(formatGuardianReport(report), /Bearer|token|secret/i);
 });
+
+
+test("Guardian marks a failed latest GitHub Actions run as degraded", async () => {
+  globalThis.fetch = async url => {
+    const address = String(url);
+    if (address === "https://api.github.com/repos/saeidsalimibh38-prog/SYNORA") {
+      return json({ default_branch: "main", private: true });
+    }
+    if (address.includes("/contents/experiments/PROJECT_INDEX.md")) {
+      return json({ encoding: "base64", content: encoded("| Calculator | `experiments/calculator/` | in_progress | Basic calculator project |\\n") });
+    }
+    if (address.includes("/actions/runs?per_page=1")) {
+      return json({ total_count: 13, workflow_runs: [{ name: "Telegram Hub Checks", status: "completed", conclusion: "failure", updated_at: "2026-12-06T09:30:00Z", html_url: "https://github.com/example/run/2" }] });
+    }
+    throw new Error("UNEXPECTED_GITHUB_REQUEST");
+  };
+  try {
+    const report = await runGuardianCheck({ GITHUB_ACTIONS_TOKEN: "test-token" });
+    assert.equal(report.status, "degraded");
+    assert.equal(report.checks.workflows.status, "error");
+    assert.ok(report.errors.includes("LATEST_WORKFLOW_FAILURE"));
+    assert.match(formatGuardianReport(report), /failure/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
