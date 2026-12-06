@@ -4,7 +4,7 @@ export function isProjectExecutionIntent(intent) {
   return ["project.build", "project.start", "project.continue"].includes(String(intent || ""));
 }
 
-export function buildManusProjectPrompt(request, plan = {}, workspaceProject = null) {
+export function buildManusProjectPrompt(request, plan = {}, workspaceProject = null, linkedProject = null) {
   const text = String(request || "").trim();
   if (!text) throw new TypeError("A non-empty project request is required.");
   if (text.length > MAX_REQUEST_LENGTH) throw new RangeError("Project request is too long.");
@@ -24,6 +24,21 @@ export function buildManusProjectPrompt(request, plan = {}, workspaceProject = n
     "EXPECTED OUTPUTS:",
     ...(Array.isArray(plan.expectedOutputs) ? plan.expectedOutputs.map(output => "- " + output) : ["- source_project"]),
     "",
+    ...(linkedProject?.githubRepo && linkedProject?.githubBranch ? [
+      "LINKED GITHUB PROJECT TARGET (user-configured reference):",
+      "- Repository: " + String(linkedProject.githubRepo).slice(0, 200),
+      "- Branch: " + String(linkedProject.githubBranch).slice(0, 200),
+      "- Repository URL: https://github.com/" + String(linkedProject.githubRepo).slice(0, 200),
+      "- Target branch URL: " + String(linkedProject.githubUrl || ("https://github.com/" + linkedProject.githubRepo + "/tree/" + linkedProject.githubBranch)).slice(0, 500),
+      "- Default branch: " + String(linkedProject.githubDefaultBranch || "unknown").slice(0, 200),
+      "- Reference verified at: " + (Number(linkedProject.githubVerifiedAt) > 0 ? new Date(Number(linkedProject.githubVerifiedAt)).toISOString() : "not recorded"),
+      "",
+      "GITHUB ACCESS AND WRITE-BACK RULES:",
+      "This repository and branch are the user's intended project target. First verify that GitHub access is actually available in your environment. Use the exact repository and branch above; do not silently switch to another repository or branch.",
+      "A repository reference stored by SYNORA is not proof that you have read or write permission. If you cannot inspect the repository, say so and request the minimum required access rather than pretending you inspected it.",
+      "Do not push commits, open pull requests, change branch protection, modify repository settings, or deploy without explicit user authorization. If write access is unavailable or not authorized, create and verify deliverables in your task workspace and report that they have not been written back to GitHub.",
+      ""
+    ] : []),
     ...(workspaceProject ? [
       "EXISTING SYNORA WORKSPACE PROJECT (READ-ONLY REFERENCE):",
       "- Repository: " + String(workspaceProject.repository || "saeidsalimibh38-prog/SYNORA"),
