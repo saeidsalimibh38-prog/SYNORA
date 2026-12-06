@@ -34,6 +34,21 @@ test("quality engine warns when an expected artifact is missing", () => {
   assert.ok(report.warnings.some(item => item.includes("هیچ پیوستی")));
 });
 
+test("quality engine hard-fails received expected artifacts with missing validation evidence", () => {
+  const report = evaluateExecutionQuality({
+    resultText: "The archive was prepared.",
+    expectsArtifact: true,
+    deliveryRequired: false,
+    receivedArtifactCount: 1,
+    artifacts: [{ fileName: "proof.zip", validation: null, archived: false, delivered: true }],
+    archiveError: "MANUS_ARTIFACT_VALIDATION_FAILED_ARTIFACT_JSON_SCHEMA_INVALID",
+    archiveVerified: false
+  });
+  assert.equal(report.status, "failed");
+  assert.equal(report.checks.allArtifactsValidated, false);
+  assert.equal(report.checks.archiveIntegrity, false);
+});
+
 test("quality engine fails invalid artifacts and never marks them passed", () => {
   const report = evaluateExecutionQuality({
     resultText: "Done",
