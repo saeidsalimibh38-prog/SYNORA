@@ -67,9 +67,7 @@ jobs:
               if [ -n "$existing" ]; then
                 comment_id="$existing"
               else
-                comment_body="$answer
-
-$marker"
+                comment_body="$(printf '%s\n\n%s' "$answer" "$marker")"
                 comment_id="$(gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$comment_body" --jq '.id')"
               fi
               ledger_payload="$(jq -n --argjson comment_id "$comment_id" '{result_comment_id:$comment_id,stages:{execution:{status:"completed",evidence:"نتیجه موجود Manus بازیابی و در GitHub ثبت شد؛ هیچ وظیفه جدیدی ارسال نشد."},output_verification:{status:"needs_verification",evidence:"پاسخ بازیابی شد؛ تست‌ها و فایل‌های خروجی هنوز مستقل بررسی نشده‌اند."}}}')"
