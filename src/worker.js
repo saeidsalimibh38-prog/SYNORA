@@ -1985,7 +1985,7 @@ async function handleBridge(request, env, url) {
       userPrompt
     ].join("\n");
     const prompt = workspacePolicy;
-    if (!prompt || prompt.length > 30000) {
+    if (!userPrompt || userPrompt.length > 28000 || prompt.length > 30000) {
       return json({ ok: false, error: "The request must contain 1–30000 characters." }, 400);
     }
 
