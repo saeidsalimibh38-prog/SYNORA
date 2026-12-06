@@ -53,7 +53,7 @@ jobs:
 
           JOB_ID="$(printf '%s' "$ISSUE_BODY" | sed -nE 's/.*<!-- SYNORA_JOB_ID:([A-Za-z0-9_-]+) -->.*/\1/p' | head -n 1)"
           CHAT_ID="$(printf '%s' "$ISSUE_BODY" | sed -nE 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:(-?[0-9]+) -->.*/\1/p' | head -n 1)"
-          if [[ ! "$JOB_ID" =~ ^[A-Za-z0-9_-]{8,100}$ || ! "$CHAT_ID" =~ ^-?[0-9]{1,30}$ ]]; then
+          if [[ ! "$JOB_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ || ! "$CHAT_ID" =~ ^-?[0-9]{1,15}$ ]]; then
             echo "::error::SYNORA job or Telegram chat marker is invalid."
             exit 1
           fi
@@ -82,7 +82,33 @@ jobs:
           approval_note+="SYNORA Job ID: $JOB_ID"$'\n'
           approval_note+="Telegram chat ID: $CHAT_ID"$'\n'
           approval_note+="This request is routed only to the isolated Preview bridge."
-          new_body="$ISSUE_BODY"$'\n\n<!-- SYNORA_MANUS_REQUEST -->'"$approval_note"
+          new_body='<!-- SYNORA_MANUS_REQUEST -->'
+
+          payload="$(jq -n --arg title "$new_title" --arg body "$new_body" '{title:$title,body:$body}')"
+          gh api -X PATCH "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --input - <<<"$payload" >/dev/null
+
+          gh api -X POST "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="<!-- SYNORA_APPROVAL_HANDOFF -->"$'\n'"Owner approval recorded. Job $JOB_ID is being handed to the Preview execution workflow." >/dev/null
+
+          # Use the existing PAT so the label event can trigger the Preview bridge.
+          gh api -X POST "repos/$REPOSITORY/issues/$ISSUE_NUMBER/labels" \
+            -f "labels[]=$APPROVED_LABEL" >/dev/null
+
+          echo "Owner approval validated. Issue #$ISSUE_NUMBER is eligible for the isolated Preview Manus bridge."
+\n'"$ISSUE_BODY"
+
+          payload="$(jq -n --arg title "$new_title" --arg body "$new_body" '{title:$title,body:$body}')"
+          gh api -X PATCH "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --input - <<<"$payload" >/dev/null
+
+          gh api -X POST "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="<!-- SYNORA_APPROVAL_HANDOFF -->"$'\n'"Owner approval recorded. Job $JOB_ID is being handed to the Preview execution workflow." >/dev/null
+
+          # Use the existing PAT so the label event can trigger the Preview bridge.
+          gh api -X POST "repos/$REPOSITORY/issues/$ISSUE_NUMBER/labels" \
+            -f "labels[]=$APPROVED_LABEL" >/dev/null
+
+          echo "Owner approval validated. Issue #$ISSUE_NUMBER is eligible for the isolated Preview Manus bridge."
+\n\n'"$approval_note"
 
           payload="$(jq -n --arg title "$new_title" --arg body "$new_body" '{title:$title,body:$body}')"
           gh api -X PATCH "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --input - <<<"$payload" >/dev/null
