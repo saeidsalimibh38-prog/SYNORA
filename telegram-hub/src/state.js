@@ -225,13 +225,24 @@ export class HubState {
       const chatId = String(url.searchParams.get("chatId") || "");
       const ownerId = String(url.searchParams.get("ownerId") || "");
       if (!chatId || !ownerId) return json({ ok: false, error: "invalid_job_owner" }, 400);
-      const stored = await this.ctx.storage.list({ prefix: "job:" });
+      // Scan every page in Durable Object storage before filtering. The old
+      // implementation silently searched only the newest 20 jobs, which could
+      // hide an older exact-match Task and make Ledger lookups incomplete.
+      const pageSize = 1000;
       const jobs = [];
-      for (const [, job] of stored) {
-        if (job && job.chatId === chatId && job.ownerId === ownerId) jobs.push(job);
+      let startAfter;
+      while (true) {
+        const options = { prefix: "job:", limit: pageSize };
+        if (startAfter) options.startAfter = startAfter;
+        const page = await this.ctx.storage.list(options);
+        for (const [key, job] of page) {
+          if (job && job.chatId === chatId && job.ownerId === ownerId) jobs.push(job);
+          startAfter = key;
+        }
+        if (page.size < pageSize) break;
       }
       jobs.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-      return json({ ok: true, jobs: jobs.slice(0, 20) });
+      return json({ ok: true, jobs, scannedAll: true });
     }
 
     if (url.pathname === "/projects/workspace/select" && request.method === "POST") {
