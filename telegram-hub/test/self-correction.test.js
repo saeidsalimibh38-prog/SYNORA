@@ -106,3 +106,21 @@ test("self-correction distinguishes accepted Manus handoff from failed audit per
   });
   assert.match(review[0], /MANUS_CORRECTION_SENT_STATE_UPDATE_FAILED/);
 });
+
+
+test("self-correction prompt includes independent semantic review findings", () => {
+  const prompt = buildSelfCorrectionPrompt({
+    request: "Build an app with setup documentation.",
+    report: {
+      status: "warning", warnings: ["Independent reviewer found a major issue."],
+      artifactReview: {
+        decision: "revise", summary: "Setup is missing.",
+        findings: [{ severity: "major", file: "README.md", issue: "No installation steps.", requiredChange: "Add setup instructions." }]
+      }
+    },
+    attempt: 1
+  });
+  assert.match(prompt, /INDEPENDENT CONTENT REVIEW/);
+  assert.match(prompt, /No installation steps/);
+  assert.match(prompt, /Add setup instructions/);
+});
