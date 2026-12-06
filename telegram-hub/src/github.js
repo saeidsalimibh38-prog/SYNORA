@@ -363,7 +363,7 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
  * Requests a ZIP bundle on the isolated Preview archive branch.
  * A marker commit triggers the dedicated GitHub Actions builder; no production branch is touched.
  */
-export async function requestManusArchiveZip(env, taskId, branch) {
+export async function requestManusArchiveZip(env, taskId, branch, options = null) {
   const token = env?.GITHUB_ACTIONS_TOKEN;
   if (typeof token !== "string" || !token.trim()) {
     throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
@@ -401,7 +401,17 @@ export async function requestManusArchiveZip(env, taskId, branch) {
     throw bridgeError("GITHUB_ARCHIVE_ZIP_MARKER_LOOKUP_FAILED", existing.status);
   }
 
-  const marker = JSON.stringify({ taskId: safeTaskId, requestedAt: new Date().toISOString() }, null, 2);
+  const notification = options && typeof options === "object" ? options : {};
+  const chatId = notification.chatId == null ? null : String(notification.chatId);
+  const messageId = Number(notification.messageId);
+  if ((chatId === null) !== (!Number.isSafeInteger(messageId) || messageId <= 0)) {
+    throw bridgeError("INVALID_ARCHIVE_STATUS_MESSAGE");
+  }
+  const marker = JSON.stringify({
+    taskId: safeTaskId,
+    requestedAt: new Date().toISOString(),
+    ...(chatId !== null ? { telegramChatId: chatId, telegramMessageId: messageId } : {})
+  }, null, 2);
   const response = await fetch(url, {
     method: "PUT",
     headers,
