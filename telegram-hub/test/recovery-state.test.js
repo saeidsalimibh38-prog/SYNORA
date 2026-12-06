@@ -57,17 +57,17 @@ test("stale recovery includes verifying jobs and can claim them", async () => {
   const storage = new MemoryStorage();
   const hub = new HubState({ storage });
   const now = Date.now();
-  storage.data.set("job:verifying-stale", {
-    id: "verifying-stale", chatId: "-1001", ownerId: "42", taskId: "manus-stale-task",
+  storage.data.set("job:55555555-5555-4555-8555-555555555555", {
+    id: "55555555-5555-4555-8555-555555555555", chatId: "-1001", ownerId: "42", taskId: "manus-stale-task",
     state: "verifying", lastProgressAt: now - 10 * 60 * 1000, updatedAt: now - 10 * 60 * 1000
   });
 
   const stale = await hub.fetch(new Request("https://hub-state/jobs/stale?chatId=-1001&ownerId=42"));
   const body = await stale.json();
   assert.equal(body.jobs.length, 1);
-  assert.equal(body.jobs[0].id, "verifying-stale");
+  assert.equal(body.jobs[0].id, "55555555-5555-4555-8555-555555555555");
 
-  const claim = await post(hub, "/jobs/verifying-stale/recovery", { action: "claim" });
+  const claim = await post(hub, "/jobs/55555555-5555-4555-8555-555555555555/recovery", { action: "claim" });
   const result = await claim.json();
   assert.equal(result.acquired, true);
   assert.equal(result.job.recoveryAttempts, 1);
