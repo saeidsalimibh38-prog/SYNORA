@@ -1204,20 +1204,31 @@ async function handleManusWebhook(request, env) {
         });
       }
       const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
-      const correction = await requestSelfCorrection({
-        request: job.text,
-        taskId,
-        report: preDeliveryQuality,
-        attempts: correctionAttempts,
-        claimCorrection: () => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", { action: "claim" }),
-        sendCorrection: (existingTaskId, prompt) => sendManusTaskMessage(env, existingTaskId, prompt),
-        markRequested: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
-          action: "requested", detail
-        }),
-        markReview: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
-          action: "review", detail
-        })
-      });
+      let correction = { requested: false, reason: "not_attempted" };
+      let correctionSendError = null;
+      try {
+        correction = await requestSelfCorrection({
+          request: job.text,
+          taskId,
+          report: preDeliveryQuality,
+          attempts: correctionAttempts,
+          claimCorrection: () => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+            action: "claim", quality: preDeliveryQuality
+          }),
+          sendCorrection: (existingTaskId, prompt) => sendManusTaskMessage(env, existingTaskId, prompt),
+          markRequested: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+            action: "requested", detail
+          }),
+          markReview: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+            action: "review", detail
+          })
+        });
+      } catch (error) {
+        correctionSendError = String(error?.code || error?.message || "MANUS_CORRECTION_SEND_FAILED").slice(0, 180);
+        await setJobStatus(env, job.id, job.chatId,
+          "⚠️ اصلاح خودکار به Manus ارسال نشد. وضعیت در گزارش پیگیری ثبت شد. شناسه پیگیری: " + job.id
+          + "\nعلت: " + correctionSendError);
+      }
       const correctionClaim = correction.claim || null;
       if (correction.requested) {
         await setJobStatus(env, job.id, job.chatId,
@@ -1227,14 +1238,17 @@ async function handleManusWebhook(request, env) {
         return json({ ok: true, correctionRequested: true, jobId: job.id });
       }
       const correctionExhausted = preDeliveryQuality.status !== "passed"
-        && (!correctionClaim?.acquired || correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS);
+        && (Boolean(correctionSendError) || !correctionClaim?.acquired || correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS);
       await setExecutionStep(env, job.id, "execute", "completed",
         correctionExhausted
           ? "Manus اجرا را متوقف کرد؛ سقف اصلاح خودکار بررسی شد."
           : "Manus اجرای Task را متوقف کرد و نتیجه برای کنترل کیفیت آماده است.");
-      if (correctionExhausted) {
+      if (correctionExhausted && !correctionSendError) {
+        const detail = correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS
+          ? "حداکثر دفعات اصلاح انجام شد؛ خروجی همچنان از دروازه کیفیت عبور نکرد."
+          : "درخواست اصلاح به علت وضعیت ثبت‌شده یا ناموفق بودن claim آغاز نشد؛ بررسی دستی لازم است.";
         await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
-          action: "review", detail: "حداکثر دفعات اصلاح انجام شد؛ خروجی همچنان از دروازه کیفیت عبور نکرد."
+          action: "review", detail
         }).catch(() => {});
       }
       await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
