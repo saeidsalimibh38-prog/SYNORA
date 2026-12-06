@@ -21,7 +21,8 @@ export function prepareCoreExecution(plan, { request = "", agents = [] } = {}) {
     route: validated.route,
     expectedOutputs
   });
-  const coordinatorIntent = validated.intent === "project.continue" ? "project.build" : validated.intent;
+  const coordinatorIntent = ["project.continue", "project.start"].includes(validated.intent) ? "project.build"
+    : validated.intent === "document.analyze" ? "knowledge" : validated.intent;
   const coordinator = createExecutionPlan({
     request: request || validated.intent,
     intent: coordinatorIntent,
