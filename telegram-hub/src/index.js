@@ -14,7 +14,7 @@ import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-corr
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
-import { extractLedgerFilename, extractLedgerJobId, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
+import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -642,16 +642,19 @@ async function reportLedger(message, env, expectedFilename = "") {
 }
 
 async function reportLatestLedger(message, env) {
-  const explicitId = extractLedgerJobId(message.text);
+  // Natural-language lookup messages may quote an older Ledger report.
+  // Never treat an arbitrary UUID inside that text as the target job ID:
+  // the state query below is owner-scoped and, when present, filename-scoped.
+  // Explicit /ledger <uuid> requests are handled by the dedicated command route.
   const requestedFilename = extractLedgerFilename(message.text);
-  let job = explicitId ? { id: explicitId } : null;
-  if (!job) {
-    const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
-      + "&ownerId=" + encodeURIComponent(String(message.from.id))
-      + (requestedFilename ? "&filename=" + encodeURIComponent(requestedFilename) : "");
-    const result = await stateRequest(env, "/jobs" + query);
-    job = selectLedgerJob(result.jobs || [], message.text);
-  }
+  const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
+    + "&ownerId=" + encodeURIComponent(String(message.from.id))
+    + (requestedFilename ? "&filename=" + encodeURIComponent(requestedFilename) : "");
+  const result = await stateRequest(env, "/jobs" + query);
+  // /jobs already applies exact filename matching against original intake text
+  // OR durable delivery receipts. Do not re-filter by job.text here, because
+  // valid receipt matches often have generic intake text.
+  const job = selectLedgerJob(result.jobs || [], message.text);
   if (!job) {
     await telegramSend(env, message.chat.id, "درخواست ثبت‌شده‌ای برای این موضوع پیدا نکردم. اگر شناسه پیگیری را داری، /ledger شناسه را بفرست.");
     return;
