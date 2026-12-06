@@ -40,6 +40,7 @@ function buildCommandsHelp() {
     "",
     "تنظیم عامل:",
     "/models — مشاهده عامل‌های آماده.",
+    "/use — مشاهده عامل فعلی و راهنمای تغییر آن.",
     "/use auto — انتخاب خودکار عامل (حالت پیشنهادی).",
     "انتخاب مستقیم در ابتدای پیام: «جمینی متن»، «ان روتر متن» یا «مانوس درخواست». فقط کلمه اول مسیر را تعیین می‌کند.",
     "/use manus یا /use gemini یا /use openrouter — انتخاب دستی، در صورت فعال بودن.",
@@ -47,6 +48,7 @@ function buildCommandsHelp() {
     "پیگیری:",
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
     "/ledger JOB_ID — گزارش یکپارچه مراحل اجرا، کنترل کیفیت و رسیدهای تحویل.",
+    "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -82,6 +84,7 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "start", description: "نمایش منوی اصلی SYNORA" },
     { command: "help", description: "راهنمای استفاده از SYNORA" },
     { command: "models", description: "مشاهده عامل‌های هوش مصنوعی" },
+    { command: "use", description: "مشاهده یا تغییر عامل فعال" },
     { command: "auto", description: "فعال‌کردن انتخاب خودکار عامل" },
     { command: "manus", description: "انتخاب Manus" },
     { command: "gemini", description: "انتخاب Gemini در صورت آماده‌بودن" },
@@ -1350,10 +1353,15 @@ async function handleTelegramCallback(query, env) {
   if (data === "menu:tracking") {
     await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی، وضعیت پروژه‌ها و فایل‌های خروجی را مدیریت کنی.", sectionKeyboard([
       [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
+      [{ text: "🔎 پیگیری با شناسه درخواست (/status)", callback_data: "status:help" }],
       [{ text: "📚 گزارش یکپارچه درخواست (/ledger)", callback_data: "ledger:help" }],
       [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }],
       [{ text: "📦 آرشیو و ساخت ZIP", callback_data: "archive:menu" }]
     ]));
+    return;
+  }
+  if (data === "status:help") {
+    await telegramSend(env, chatId, "🔎 پیگیری درخواست\n\nشناسه پیگیری را از انتهای پیام نهایی پاسخ بردار و این فرمان را بفرست:\n/status JOB_ID\n\nاین گزارش وضعیت فعلی درخواست را نمایش می‌دهد.");
     return;
   }
   if (data === "ledger:help") {
@@ -1389,6 +1397,7 @@ async function handleTelegramCallback(query, env) {
     await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل‌ها، پروژه‌های متصل به GitHub و راهنمای SYNORA.", sectionKeyboard([
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
+      [{ text: "🛠 بررسی سلامت فرمان‌های بات", callback_data: "commands:check" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
     ]));
     return;
@@ -1452,6 +1461,26 @@ async function handleTelegramCallback(query, env) {
     await fetchTelegramGitHubProjectIssue(env, project.githubIssueNumber);
     await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: true });
     await telegramSend(env, chatId, "مسیر پروژه فعال شد: " + project.name + "\nدرخواست بعدی و فایل‌های پیوست‌شده به همین پروژه متصل می‌شوند و در همان Issue اصلی GitHub ثبت خواهند شد. حالا درخواستت را بفرست.");
+    return;
+  }
+  if (data === "commands:check") {
+    const chatScope = { type: "chat", chat_id: String(chatId) };
+    const checks = [];
+    try {
+      await telegramSetCommands(env, chatId);
+      checks.push("ثبت فرمان‌ها: موفق");
+    } catch (error) {
+      checks.push("ثبت فرمان‌ها: ناموفق (" + String(error.message || "unknown").replace(/[^a-zA-Z0-9_ -]/g, "").slice(0, 90) + ")");
+    }
+    for (const scope of [chatScope, { type: "all_group_chats" }, { type: "default" }]) {
+      try {
+        const commands = await telegramGetCommands(env, scope);
+        checks.push(scope.type + ": " + (commands.length ? commands.map(command => "/" + command).join("، ") : "فهرست خالی"));
+      } catch (error) {
+        checks.push(scope.type + ": خواندن ناموفق");
+      }
+    }
+    await telegramSend(env, chatId, "گزارش بررسی فرمان‌های تلگرام در همین گروه:\n" + checks.join("\n"), mainKeyboard());
     return;
   }
   if (data === "commands:help") {
