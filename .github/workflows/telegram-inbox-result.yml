@@ -13,6 +13,10 @@ on:
 permissions:
   issues: read
 
+concurrency:
+  group: synora-telegram-delivery-${{ github.event.issue.number || inputs.issue_number }}
+  cancel-in-progress: false
+
 jobs:
   deliver:
     if: github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.comment.body, '<!-- SYNORA_RESULT_FOR_ISSUE:'))
@@ -61,6 +65,7 @@ jobs:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           ISSUE_BODY_B64: ${{ steps.context.outputs.issue_body_b64 }}
           COMMENT_BODY_B64: ${{ steps.context.outputs.comment_body_b64 }}
         run: |
@@ -73,17 +78,23 @@ jobs:
           ledger_url="$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/ledger"
           ledger_file="$(mktemp)"
           ledger_code="$(curl --silent --show-error --max-time 20 -o "$ledger_file" -w "%{http_code}" "$ledger_url" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
-          if [ "$ledger_code" = "200" ]; then
-            delivery_status="$(jq -r '.ledger.stages.delivery.status // "pending"' "$ledger_file")"
-            if [ "$delivery_status" = "completed" ] || [ "$delivery_status" = "in_progress" ] || [ "$delivery_status" = "needs_verification" ]; then
-              echo "Delivery state is $delivery_status; refusing automatic duplicate Telegram sends."
-              rm -f "$ledger_file"
-              exit 0
-            fi
-            receipt="$(jq -c '.ledger.delivery_receipt // {files:[]}' "$ledger_file")"
-          else
-            receipt='{"files":[]}'
+          if [ "$ledger_code" != "200" ]; then
+            echo "::error::Task Ledger is unavailable (HTTP $ledger_code); refusing delivery without receipts."
+            rm -f "$ledger_file"
+            exit 1
           fi
+          delivery_status="$(jq -r '.ledger.stages.delivery.status // "pending"' "$ledger_file")"
+          if [ "$delivery_status" = "completed" ] || [ "$delivery_status" = "needs_verification" ]; then
+            echo "Delivery state is $delivery_status; refusing duplicate or ambiguous Telegram sends."
+            rm -f "$ledger_file"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] && { [ "$delivery_status" = "in_progress" ] || [ "$delivery_status" = "failed" ]; }; then
+            echo "Automatic event cannot resume delivery state $delivery_status; manual recovery is required."
+            rm -f "$ledger_file"
+            exit 0
+          fi
+          receipt="$(jq -c '.ledger.delivery_receipt // {files:[]}' "$ledger_file")"
           rm -f "$ledger_file"
 
           update_ledger() {
