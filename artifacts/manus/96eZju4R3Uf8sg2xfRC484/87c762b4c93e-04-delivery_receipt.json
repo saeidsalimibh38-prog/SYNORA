@@ -1,0 +1,20 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "manus_task_id": "96eZju4R3Uf8sg2xfRC484",
+  "artifact": "SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+  "selected_version": "v2-completed-correction-1",
+  "delivery_selection": "FINAL_VALIDATED_ONLY",
+  "delivery_receipt_id": "SYNORA-DEL-9FCF6780F511ECCF2DF3",
+  "attempt": "2 of 2",
+  "declared_content_type": "application/zip",
+  "detected_content_type": "application/zip",
+  "mime_signature_match": true,
+  "magic_bytes_hex_first_4": "504b0304",
+  "sha256": "3a9ce4e15cc383efde361c0b2ebe46cc85d84b16bb7a4c691149d2b153d98c10",
+  "zip_size_bytes": 2669,
+  "archive_health": "PASS",
+  "final_validation": "PASS",
+  "quality_warning": "RESOLVED; raw MIME/signature evidence attached",
+  "telegram_delivery": "NOT_RUN: no Telegram connector/tool is available in this session",
+  "local_delivery_path": "/home/ubuntu/synora_self_correction_2026/SYNORA_SELF_CORRECTION_PROOF_2026.zip"
+}
