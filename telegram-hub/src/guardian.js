@@ -62,12 +62,26 @@ export async function runGuardianCheck(env, persist) {
   }
 
   try {
-    const runs = await githubGet(env, "/actions/runs?per_page=1");
-    const latest = runs.workflow_runs?.[0];
+    const runs = await githubGet(env, "/actions/runs?per_page=100");
+    const workflowRuns = Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
+    const latest = workflowRuns[0] || null;
     const failedConclusions = new Set(["failure", "timed_out", "action_required", "startup_failure"]);
-    const latestFailed = Boolean(latest && failedConclusions.has(String(latest.conclusion || "").toLowerCase()));
+    const latestByWorkflow = new Map();
+    for (const run of workflowRuns) {
+      const key = String(run.workflow_id || run.name || "unknown");
+      if (!latestByWorkflow.has(key)) latestByWorkflow.set(key, run);
+    }
+    const failedWorkflows = [...latestByWorkflow.values()]
+      .filter(run => failedConclusions.has(String(run.conclusion || "").toLowerCase()))
+      .slice(0, 10)
+      .map(run => ({
+        name: String(run.name || "Workflow").slice(0, 100),
+        conclusion: String(run.conclusion || "failure").slice(0, 40),
+        updatedAt: run.updated_at || null,
+        url: run.html_url || null
+      }));
     report.checks.workflows = {
-      status: latestFailed ? "error" : "ok",
+      status: failedWorkflows.length ? "error" : "ok",
       totalCount: Number(runs.total_count || 0),
       latest: latest ? {
         name: String(latest.name || "Workflow").slice(0, 100),
@@ -75,9 +89,10 @@ export async function runGuardianCheck(env, persist) {
         conclusion: latest.conclusion ? String(latest.conclusion).slice(0, 40) : null,
         updatedAt: latest.updated_at || null,
         url: latest.html_url || null
-      } : null
+      } : null,
+      failedWorkflows
     };
-    if (latestFailed) report.errors.push("LATEST_WORKFLOW_" + String(latest.conclusion).toUpperCase());
+    if (failedWorkflows.length) report.errors.push("WORKFLOW_FAILURES_" + failedWorkflows.length);
   } catch (error) {
     report.checks.workflows = { status: "error", totalCount: null, latest: null };
     report.errors.push(String(error?.code || "WORKFLOW_CHECK_FAILED").slice(0, 100));
@@ -111,6 +126,10 @@ export function formatGuardianReport(report) {
     mark(workflows.status) + " GitHub Actions: " + (workflows.status === "ok" ? workflows.totalCount + " اجرای ثبت‌شده" : "دریافت ناموفق")
   ];
   if (latest) lines.push("آخرین Workflow: " + latest.name + " · " + latest.status + (latest.conclusion ? " / " + latest.conclusion : "") + (latest.updatedAt ? " · " + latest.updatedAt : ""));
+  if (workflows.failedWorkflows?.length) {
+    lines.push("Workflowهای دارای آخرین اجرای ناموفق:");
+    for (const item of workflows.failedWorkflows) lines.push("• " + item.name + " — " + item.conclusion + (item.updatedAt ? " · " + item.updatedAt : ""));
+  }
   if (report.errors?.length) lines.push("", "خطاها:", ...report.errors.map(error => "• " + error));
   lines.push("", "مدت بررسی: " + report.durationMs + "ms");
   return lines.join("\n");
