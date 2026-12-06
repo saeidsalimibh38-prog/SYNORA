@@ -7,7 +7,13 @@ class MemoryStorage {
   async get(key) { return this.data.get(key); }
   async put(key, value) { this.data.set(key, value); }
   async delete(key) { this.data.delete(key); }
-  async list({ prefix = "" } = {}) { return new Map([...this.data.entries()].filter(([key]) => key.startsWith(prefix))); }
+  async list({ prefix = "", limit = Infinity, startAfter } = {}) {
+    const entries = [...this.data.entries()]
+      .filter(([key]) => key.startsWith(prefix) && (!startAfter || key > startAfter))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(0, limit);
+    return new Map(entries);
+  }
   async transaction(callback) {
     // A single-threaded transaction mock is sufficient for these contract tests.
     return callback(this);
@@ -48,6 +54,34 @@ test("intake creates one durable job for a Telegram update", async () => {
   assert.equal(secondBody.duplicate, true);
   assert.equal(secondBody.job.id, firstBody.job.id);
   assert.equal([...storage.data.keys()].filter(key => key.startsWith("job:")).length, 1);
+});
+
+test("owner-scoped job listing scans beyond the newest 20 jobs", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  for (let index = 0; index < 27; index++) {
+    const job = {
+      id: "job-" + String(index).padStart(3, "0"),
+      chatId: "-1001",
+      ownerId: "42",
+      text: index === 0 ? "Create SYNORA_SELF_CORRECTION_LIVE_TEST.zip" : "Unrelated task " + index,
+      createdAt: index
+    };
+    storage.data.set("job:" + job.id, job);
+  }
+  storage.data.set("job:foreign-owner", {
+    id: "foreign-owner", chatId: "-1001", ownerId: "other",
+    text: "Create SYNORA_SELF_CORRECTION_LIVE_TEST.zip", createdAt: 999
+  });
+  const response = await hub.fetch(new Request("https://hub-state/jobs?chatId=-1001&ownerId=42"));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.scannedAll, true);
+  assert.equal(body.jobs.length, 27);
+  assert.equal(body.jobs[0].id, "job-026");
+  assert.equal(body.jobs.some(job => job.id === "job-000"), true);
+  assert.equal(body.jobs.some(job => job.id === "foreign-owner"), false);
 });
 
 test("job can be retrieved by its ID", async () => {
