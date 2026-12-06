@@ -267,3 +267,25 @@ test("ZIP source bundles expose only bounded readable project files", async () =
   assert.doesNotMatch(result.contentPreview, /secret-value/);
   assert.doesNotMatch(result.contentPreview, /ignored/);
 });
+
+test("SHA-256 sidecars are parsed as readable checksum text instead of unknown binaries", async () => {
+  const digest = "a".repeat(64);
+  const valid = await validateArtifact({
+    fileName: "smart-calculator-source.zip.sha256",
+    mimeType: "text/plain",
+    bytes: new TextEncoder().encode(digest + "  smart-calculator-source.zip\\n")
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.verificationLevel, "format_and_transport");
+  assert.equal(valid.contentReviewable, true);
+  assert.equal(valid.checks.semanticJson, true);
+  assert.equal(valid.warnings.some(item => item.includes("ساختار داخلی این پسوند")), false);
+
+  const invalid = await validateArtifact({
+    fileName: "smart-calculator-source.zip.sha256",
+    mimeType: "text/plain",
+    bytes: new TextEncoder().encode("not-a-checksum")
+  });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.checks.semanticJson, false);
+});
