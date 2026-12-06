@@ -504,7 +504,14 @@ async function persistManusWorkspaceArtifacts(env, job, taskId, attachments) {
   if (!project || String(project.chatId) !== String(job.chatId) || String(project.ownerId) !== String(job.ownerId)) {
     throw new Error("WORKSPACE_PROJECT_SCOPE_MISMATCH");
   }
-  return writeManusProjectArtifacts(env, { project, taskId, attachments });
+  const saved = await writeManusProjectArtifacts(env, { project, taskId, attachments });
+  if (saved?.written) {
+    await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/touch", "POST", {
+      chatId: job.chatId, ownerId: job.ownerId,
+      workspaceProjectId: saved.project_id, workspaceLastTaskId: taskId
+    });
+  }
+  return saved;
 }
 
 async function uploadTelegramDocumentToManus(env, document) {
