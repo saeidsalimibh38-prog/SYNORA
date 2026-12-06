@@ -232,10 +232,24 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
   const warnings = [];
   if (!expected) warnings.push("ساختار داخلی این پسوند به‌صورت تخصصی بررسی نشد؛ اندازه و دریافت فایل کنترل شد.");
   warnings.push(...semanticIssues);
-  if (mime !== "application/octet-stream" && detected !== "unknown" && expected &&
-      !mime.includes(detected === "jpeg" ? "jpeg" : detected)) {
-    warnings.push("نوع MIME اعلام‌شده با امضای فایل کاملاً هم‌خوان نیست.");
-  }
+  const compatibleMime = {
+    text: ["text/", "application/json", "application/xml", "application/javascript", "application/x-javascript"],
+    json: ["application/json", "text/json"],
+    zip: ["application/zip", "application/x-zip-compressed", "application/octet-stream"],
+    jpeg: ["image/jpeg", "image/jpg"],
+    png: ["image/png"],
+    gif: ["image/gif"],
+    webp: ["image/webp"],
+    pdf: ["application/pdf"],
+    mp4: ["video/mp4", "application/mp4"],
+    mp3: ["audio/mpeg", "audio/mp3"],
+    wav: ["audio/wav", "audio/x-wav"],
+    ogg: ["audio/ogg", "application/ogg"]
+  };
+  const mimeMatches = !expected || mime === "application/octet-stream" || detected === "unknown"
+    || (compatibleMime[detected] || []).some(prefix => prefix.endsWith("/") ? mime.startsWith(prefix) : mime === prefix)
+    || mime.includes(detected === "jpeg" ? "jpeg" : detected);
+  if (!mimeMatches) warnings.push("نوع MIME اعلام‌شده با امضای فایل کاملاً هم‌خوان نیست.");
   return {
     ok,
     fileName: name,
