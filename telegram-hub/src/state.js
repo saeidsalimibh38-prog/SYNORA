@@ -445,6 +445,10 @@ export class HubState {
         if (!job || !project || project.chatId !== job.chatId || project.ownerId !== job.ownerId || !project.taskId) return null;
         job.projectId = project.id;
         job.taskId = project.taskId;
+        // A deliberate follow-up starts a new Manus run on the same task.
+        // Clear the previous stop-event lock so its next completion is accepted.
+        await txn.delete("event:manus-task-stop:" + String(project.taskId));
+        job.taskId = project.taskId;
         job.taskUrl = project.taskUrl;
         job.provider = "manus";
         job.dispatchState = "submitted";
@@ -501,7 +505,7 @@ export class HubState {
           const previous = await txn.get(key);
           const now = Date.now();
           if (previous?.state === "done") return { acquired: false, done: true };
-          if (previous?.state === "processing" && now - previous.claimedAt < 60000) {
+          if (previous?.state === "processing" && now - previous.claimedAt < 15 * 60 * 1000) {
             return { acquired: false, done: false };
           }
           await txn.put(key, { state: "processing", claimedAt: now });
