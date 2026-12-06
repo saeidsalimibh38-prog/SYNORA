@@ -96,3 +96,24 @@ test("Guardian automatic run rejects invalid records", async () => {
   }));
   assert.equal(response.status, 400);
 });
+
+test("Guardian automatic monitoring defaults to enabled and can be toggled", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const read = () => hub.fetch(new Request("https://hub-state/guardian/auto-control"));
+  const write = enabled => hub.fetch(new Request("https://hub-state/guardian/auto-control", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled })
+  }));
+  assert.equal((await (await read()).json()).control.enabled, true);
+  assert.equal((await write(false)).status, 200);
+  assert.equal((await (await read()).json()).control.enabled, false);
+  assert.equal((await write(true)).status, 200);
+  assert.equal((await (await read()).json()).control.enabled, true);
+});
+
+test("Guardian automatic monitoring rejects non-boolean toggle values", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const response = await hub.fetch(new Request("https://hub-state/guardian/auto-control", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: "off" })
+  }));
+  assert.equal(response.status, 400);
+});
