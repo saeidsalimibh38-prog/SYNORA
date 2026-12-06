@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | while IFS= read -r path; do case "$path" in */ZIP_REQUESTED*.json) printf '%s\\n' "$path";; esac; done)
+          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | while IFS= read -r path; do case "$path" in */ZIP_REQUESTED*.json) printf '%s\n' "$path";; esac; done)
           if [ "${#MARKERS[@]}" -ne 1 ]; then
             echo "Expected exactly one ZIP request marker; found ${#MARKERS[@]}."
             exit 1
