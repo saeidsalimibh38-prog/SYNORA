@@ -129,7 +129,7 @@ export class HubState {
           plan: input.plan && typeof input.plan === "object" ? input.plan : null,
           state: "received", dispatchState: "pending", provider: input.plan?.provider || "auto",
           taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, errorCode: null, resultMessage: null,
-          attachments: [], inputAttachments: Array.isArray(input.inputAttachments) ? input.inputAttachments.slice(0, 5).map(item => ({ fileName: String(item?.fileName || "attachment.bin").slice(0, 120), mimeType: String(item?.mimeType || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Math.min(15 * 1024 * 1024, Number(item?.sizeBytes) || 0)) })) : [], completionEventId: null,
+          attachments: [], inputAttachments: Array.isArray(input.inputAttachments) ? input.inputAttachments.slice(0, 5).map(item => ({ fileName: String(item?.fileName || "attachment.bin").slice(0, 120), mimeType: String(item?.mimeType || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Math.min(15 * 1024 * 1024, Number(item?.sizeBytes) || 0)) })) : [],
           createdAt: now, updatedAt: now, lastProgressAt: now,
           startedAt: null, finishedAt: null, attemptCount: 0, completionEventId: null,
           lifecycle: [{ type: "received", at: now }]
