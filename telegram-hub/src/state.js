@@ -479,7 +479,7 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery|ledger))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery|ledger|coordinator))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
@@ -520,6 +520,7 @@ export class HubState {
           provider: job.provider, taskId: job.taskId, taskUrl: job.taskUrl,
           createdAt: job.createdAt, updatedAt: job.updatedAt, startedAt: job.startedAt, finishedAt: job.finishedAt,
           workflow: job.plan?.execution?.workflow || null,
+          coordinator: job.plan?.execution?.coordinator || null,
           lifecycle: Array.isArray(job.lifecycle) ? job.lifecycle : [],
           verification: job.verification || null,
           deliveries: deliveries.slice(-50)
@@ -570,6 +571,57 @@ export class HubState {
           return { found: true, acquired: input.action === "claim", job };
         });
         return json({ ok: result.found, ...result }, result.found ? 200 : 404);
+      }
+      if (request.method === "POST" && action === "coordinator") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const result = await this.ctx.storage.transaction(async txn => {
+          const job = await txn.get("job:" + jobId);
+          if (!job) return { error: "not_found", status: 404 };
+          if (input.chatId != null && String(input.chatId) !== job.chatId) return { error: "forbidden", status: 403 };
+          if (input.ownerId != null && String(input.ownerId) !== job.ownerId) return { error: "forbidden", status: 403 };
+          const coordinator = job.plan?.execution?.coordinator;
+          if (!coordinator || !Array.isArray(coordinator.tasks)) return { error: "coordinator_not_found", status: 409 };
+          const taskId = String(input.taskId || "");
+          const nextStatus = String(input.status || "");
+          const allowed = ["planned", "running", "waiting", "completed", "blocked", "skipped"];
+          if (!taskId || !allowed.includes(nextStatus)) return { error: "invalid_coordinator_transition", status: 400 };
+          const task = coordinator.tasks.find(item => item.id === taskId);
+          if (!task) return { error: "coordinator_task_not_found", status: 404 };
+          if (task.status === nextStatus) return { job, unchanged: true };
+          const terminal = ["completed", "blocked", "skipped"];
+          if (terminal.includes(task.status)) return { error: "coordinator_task_terminal", status: 409 };
+          if (nextStatus === "running" || nextStatus === "completed") {
+            const dependencies = Array.isArray(task.dependencies) ? task.dependencies : [];
+            const unmet = dependencies.filter(id => !coordinator.tasks.some(item => item.id === id && ["completed", "skipped"].includes(item.status)));
+            if (unmet.length) return { error: "coordinator_dependencies_unmet", status: 409, unmet };
+          }
+          const transitions = {
+            planned: ["running", "waiting", "blocked", "skipped"],
+            running: ["waiting", "completed", "blocked"],
+            waiting: ["running", "blocked"]
+          };
+          if (!(transitions[task.status] || []).includes(nextStatus)) return { error: "invalid_coordinator_transition", status: 409 };
+          const now = Date.now();
+          task.status = nextStatus;
+          task.detail = String(input.detail || "").slice(0, 500) || null;
+          if (nextStatus === "running") task.startedAt = task.startedAt || now;
+          if (terminal.includes(nextStatus)) task.completedAt = now;
+          coordinator.updatedAt = now;
+          const allDone = coordinator.tasks.every(item => ["completed", "skipped"].includes(item.status));
+          const hasBlocked = coordinator.tasks.some(item => item.status === "blocked");
+          const hasWaiting = coordinator.tasks.some(item => item.status === "waiting");
+          coordinator.status = hasBlocked ? "blocked" : allDone ? "completed" : hasWaiting ? "waiting" : "running";
+          job.updatedAt = now;
+          job.lastProgressAt = now;
+          job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
+            type: "coordinator_task", at: now, taskId, status: nextStatus
+          }].slice(-30);
+          await txn.put("job:" + jobId, job);
+          return { job };
+        });
+        if (result.error) return json({ ok: false, error: result.error, unmet: result.unmet || [] }, result.status);
+        return json({ ok: true, job: result.job, unchanged: Boolean(result.unchanged) });
       }
       if (request.method === "POST" && action === "progress") {
         let input;
