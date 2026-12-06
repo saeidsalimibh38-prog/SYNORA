@@ -808,7 +808,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     if (routedProject.workspaceProjectId && !routedProject.taskId) {
       plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.build", reason: "workspace_project_selected", expectedOutputs: ["source_project"] };
     } else if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
-    else if (["gemini", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
+    else if (["gemini", "groq", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
     else if (routedProject.githubIssueNumber && listProviders(env).some(item => item.id === "manus" && item.available)) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.start", reason: "github_project_selected" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
   }
@@ -892,7 +892,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
 
   const provider = route;
-  const providerLabel = provider === "gemini" ? "Google Gemini" : provider === "openrouter" ? "OpenRouter" : provider;
+  const providerLabel = provider === "gemini" ? "Google Gemini" : provider === "groq" ? "Groq" : provider === "openrouter" ? "OpenRouter" : provider;
   let textProject = routedProject && (armedContinuation || projectResolution.reason === "explicitly_opened_empty_project" || projectResolution.reason === "project_name_match") ? routedProject : null;
   if (!textProject) {
     const createdProject = await stateRequest(env, "/projects/new", "POST", {
