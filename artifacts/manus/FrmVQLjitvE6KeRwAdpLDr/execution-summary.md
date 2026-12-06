@@ -29,7 +29,10 @@ Created a dependency-free responsive web calculator using HTML, CSS, and JavaScr
 - `experiments/smart-calculator/README.md`
 - `experiments/smart-calculator/SYNORA_PROJECT.json`
 - `experiments/PROJECT_INDEX.md`
+- `artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/smart-calculator-source.zip`
+- `artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/smart-calculator-source.zip.sha256`
+- `artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/validation-report.md`
 
 ## Verification
 
-The implementation commit was created locally as `829e441d45f37b81d0a395ea0ef6fcf550a22120` on `synora-workspace`. The command `npm --prefix experiments/smart-calculator test` passed with 5/5 tests. JavaScript syntax checks and JSON parsing checks also passed, and all required files were verified as present and non-empty before push.
+The implementation commit was created locally as `829e441d45f37b81d0a395ea0ef6fcf550a22120` on `synora-workspace`. The command `npm --prefix experiments/smart-calculator test` passed with 5/5 tests. JavaScript syntax checks and JSON parsing checks also passed, and all required files were verified as present and non-empty before push. The corrected source archive was tested with `unzip -tq`, its SHA-256 checksum was recorded, and the validation report was archived alongside it.

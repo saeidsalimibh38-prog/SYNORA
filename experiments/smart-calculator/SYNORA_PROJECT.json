@@ -21,6 +21,21 @@
       "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/execution-summary.md",
       "type": "execution-report",
       "verified": true
+    },
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/smart-calculator-source.zip",
+      "type": "source-archive",
+      "verified": true
+    },
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/smart-calculator-source.zip.sha256",
+      "type": "sha256-checksum",
+      "verified": true
+    },
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/validation-report.md",
+      "type": "artifact-validation-report",
+      "verified": true
     }
   ],
   "latest_commit": "fbd241f23388563cba1b8b2c6c259c5b3f3b3b7c",
