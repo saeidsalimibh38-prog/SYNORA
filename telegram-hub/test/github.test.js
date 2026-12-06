@@ -42,7 +42,7 @@ test("GitHub inbox rejects missing token without a network request", async () =>
 test("Manus output attachment is downloaded, validated, and committed with verified Git blob integrity", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
-  const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]);
+  const bytes = new Uint8Array(22);\n  new DataView(bytes.buffer).setUint32(0, 0x06054b50, true);
   const header = new TextEncoder().encode("blob " + bytes.length + "\0");
   const payload = new Uint8Array(header.length + bytes.length);
   payload.set(header);
@@ -56,7 +56,7 @@ test("Manus output attachment is downloaded, validated, and committed with verif
     }
     if (String(url).includes("api.github.com/repos/") && options.method === "PUT") {
       const body = JSON.parse(options.body);
-      assert.equal(body.content, "UEsDBAAAAAA=");
+      assert.equal(body.content, Buffer.from(bytes).toString("base64"));
       return new Response(JSON.stringify({
         content: {
           html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/blob/main/artifacts/manus/task_123/01-output.zip",
