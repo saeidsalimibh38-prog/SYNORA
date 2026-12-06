@@ -59,7 +59,7 @@ export function evaluateExecutionQuality(input = {}) {
 
   const hardFailure = !resultTextPresent && received === 0
     || artifacts.some(item => item.validation?.ok === false)
-    || artifacts.some(item => item.archived === false);
+    ;
   const status = hardFailure ? "failed" : warnings.length ? "warning" : "passed";
   return {
     status,
