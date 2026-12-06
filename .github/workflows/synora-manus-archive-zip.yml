@@ -24,37 +24,98 @@ jobs:
           ref: rebuild/telegram-hub-v1
           fetch-depth: 0
 
-      - name: Build ZIP for requested Manus task
-        id: package
+      - name: Read ZIP request and notification target
+        id: request
         shell: bash
         run: |
-          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | while IFS= read -r path; do case "$path" in */ZIP_REQUESTED*.json) printf '%s\n' "$path";; esac; done)
+          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | while IFS= read -r path; do case "$path" in */ZIP_REQUESTED*.json) printf '%s\\n' "$path";; esac; done)
           if [ "${#MARKERS[@]}" -ne 1 ]; then
             echo "Expected exactly one ZIP request marker; found ${#MARKERS[@]}."
             exit 1
           fi
-          MARKER="${MARKERS[0]}"
-          TASK_ID="$(python3 - "$MARKER" <<'PY'
+          python3 - "${MARKERS[0]}" >> "$GITHUB_OUTPUT" <<'PY'
           import json, re, sys
           marker = json.load(open(sys.argv[1], encoding="utf-8"))
           task_id = marker.get("taskId")
           if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,100}", task_id):
-              print(f"Invalid task id in marker: {task_id!r}", file=sys.stderr)
-              raise SystemExit(1)
-          print(task_id)
+              raise SystemExit("Invalid task id in marker.")
+          chat_id = marker.get("telegramChatId", "")
+          message_id = marker.get("telegramMessageId", "")
+          if chat_id and (not re.fullmatch(r"-?[0-9]+", str(chat_id)) or not str(message_id).isdigit()):
+              raise SystemExit("Invalid Telegram status message target.")
+          print("task_id=" + task_id)
+          print("chat_id=" + str(chat_id))
+          print("message_id=" + str(message_id))
           PY
-          )"
+
+      - name: Update Telegram status to packaging
+        if: steps.request.outputs.chat_id != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ steps.request.outputs.chat_id }}
+          TELEGRAM_MESSAGE_ID: ${{ steps.request.outputs.message_id }}
+          TASK_ID: ${{ steps.request.outputs.task_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          if not token:
+              raise SystemExit("Telegram bot token secret is not configured.")
+          payload = {
+              "chat_id": os.environ["TELEGRAM_CHAT_ID"],
+              "message_id": int(os.environ["TELEGRAM_MESSAGE_ID"]),
+              "text": "📦 وضعیت ساخت ZIP\\n\\n🔵 در حال بسته‌بندی فایل‌های Task...\\nTask: " + os.environ["TASK_ID"],
+              "disable_web_page_preview": True
+          }
+          request = urllib.request.Request(
+              "https://api.telegram.org/bot" + token + "/editMessageText",
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+          with urllib.request.urlopen(request, timeout=15) as response:
+              result = json.load(response)
+          if not result.get("ok"):
+              raise SystemExit("Telegram status update failed.")
+          PY
+
+      - name: Build ZIP and publish it to Preview
+        id: package
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ steps.request.outputs.chat_id }}
+          TELEGRAM_MESSAGE_ID: ${{ steps.request.outputs.message_id }}
+          TASK_ID: ${{ steps.request.outputs.task_id }}
+        run: |
+          set -Eeuo pipefail
+          notify_failure() {
+            rc=$?
+            if [ -n "${TELEGRAM_CHAT_ID:-}" ] && [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+              python3 - <<'PY' || true
+          import json, os, urllib.request
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+          payload = {
+              "chat_id": os.environ["TELEGRAM_CHAT_ID"],
+              "message_id": int(os.environ["TELEGRAM_MESSAGE_ID"]),
+              "text": "📦 وضعیت ساخت ZIP\\n\\n🔴 ساخت ZIP ناموفق بود.\\nگزارش خطا در GitHub Actions قابل مشاهده است.\\nTask: " + os.environ["TASK_ID"],
+              "disable_web_page_preview": True
+          }
+          request = urllib.request.Request("https://api.telegram.org/bot" + token + "/editMessageText", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+          with urllib.request.urlopen(request, timeout=15) as response: json.load(response)
+          PY
+            fi
+            exit "$rc"
+          }
+          trap notify_failure ERR
           TASK_DIR="artifacts/manus/$TASK_ID"
           ZIP_PATH="$TASK_DIR/$TASK_ID.zip"
-          test -d "$TASK_DIR" || (echo "Task archive directory not found." && exit 1)
+          test -d "$TASK_DIR"
           python3 - "$TASK_DIR" "$ZIP_PATH" <<'PY'
           import pathlib, sys, zipfile
           root = pathlib.Path(sys.argv[1])
           target = pathlib.Path(sys.argv[2])
-          files = sorted(
-              p for p in root.rglob("*")
-              if p.is_file() and p != target and not p.name.startswith("ZIP_REQUESTED")
-          )
+          files = sorted(p for p in root.rglob("*") if p.is_file() and p != target and not p.name.startswith("ZIP_REQUESTED"))
           if not files:
               raise SystemExit("No archived output files found.")
           with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
@@ -63,11 +124,40 @@ jobs:
           print(f"Packaged {len(files)} files into {target} ({target.stat().st_size} bytes)")
           PY
           git add "$ZIP_PATH"
-          if git diff --cached --quiet; then
+          if ! git diff --cached --quiet; then
+            git config user.name "SYNORA Archive Builder"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Build Manus ZIP archive for task $TASK_ID"
+            git push origin rebuild/telegram-hub-v1
+          else
             echo "ZIP is already up to date."
-            exit 0
           fi
-          git config user.name "SYNORA Archive Builder"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Build Manus ZIP archive for task $TASK_ID"
-          git push origin rebuild/telegram-hub-v1
+          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
+          trap - ERR
+
+      - name: Mark ZIP complete in Telegram
+        if: success() && steps.request.outputs.chat_id != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ steps.request.outputs.chat_id }}
+          TELEGRAM_MESSAGE_ID: ${{ steps.request.outputs.message_id }}
+          TASK_ID: ${{ steps.request.outputs.task_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          task_id = os.environ["TASK_ID"]
+          url = "https://raw.githubusercontent.com/saeidsalimibh38-prog/SYNORA/rebuild/telegram-hub-v1/artifacts/manus/" + task_id + "/" + task_id + ".zip"
+          payload = {
+              "chat_id": os.environ["TELEGRAM_CHAT_ID"],
+              "message_id": int(os.environ["TELEGRAM_MESSAGE_ID"]),
+              "text": "📦 وضعیت ساخت ZIP\\n\\n🟢 فایل ZIP با موفقیت ساخته شد.\\nTask: " + task_id + "\\n\\nلینک مستقیم دریافت فایل:\\n" + url,
+              "disable_web_page_preview": True,
+              "reply_markup": {"inline_keyboard": [[{"text": "📥 دریافت فایل ZIP", "url": url}]]}
+          }
+          request = urllib.request.Request("https://api.telegram.org/bot" + token + "/editMessageText", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+          with urllib.request.urlopen(request, timeout=15) as response:
+              result = json.load(response)
+          if not result.get("ok"):
+              raise SystemExit("Telegram completion notification failed.")
+          PY
