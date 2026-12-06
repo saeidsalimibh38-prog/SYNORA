@@ -5,10 +5,11 @@ import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
-import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub } from "./github.js";
+import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
+import { fetchGuardianIssue, fetchGuardianWorkflowRuns, buildGuardianEvents } from "./guardian.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -45,14 +46,16 @@ function buildCommandsHelp() {
     "",
     "پیگیری:",
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
+    "/guardian — مشاهده وضعیت نگهبان پروژه‌ها؛ /guardian on یا /guardian off برای فعال/غیرفعال‌سازی.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
     "/archive_task TASK_ID — آرشیو Task مشخص.",
     "/archive_status TASK_ID — مشاهده فایل‌های آرشیوشده.",
+    "/archive_zip TASK_ID — ساخت بسته ZIP از همه فایل‌های Task.",
     "",
     "این فرمان‌های آرشیو Task جدید نمی‌سازند و به Production دست نمی‌زنند. Task باید متوقف شده و فایل قابل دانلود داشته باشد."
-  ].join("\\n");
+  ].join("\n");
 }
 
 function mainKeyboard() {
@@ -60,6 +63,7 @@ function mainKeyboard() {
     [{ text: "💬 انجام کار و گفت‌وگو", callback_data: "menu:work" }],
     [{ text: "📁 پروژه‌های من", callback_data: "menu:projects" }],
     [{ text: "📊 پیگیری و دریافت خروجی", callback_data: "menu:tracking" }],
+    [{ text: "🛡 نگهبان هوشمند", callback_data: "guardian:status" }],
     [{ text: "⚙️ ابزارها و تنظیمات", callback_data: "menu:tools" }]
   ] };
 }
@@ -86,7 +90,9 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "archive_latest", description: "دریافت آخرین خروجی Manus در Preview" },
     { command: "archive_task", description: "آرشیو یک Task با شناسه آن" },
     { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
+    { command: "archive_zip", description: "ساخت فایل ZIP از خروجی‌های یک Task در Preview" },
     { command: "status", description: "پیگیری درخواست با شناسه آن" },
+    { command: "guardian", description: "وضعیت و تنظیم نگهبان پروژه‌ها" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" }
   ];
   const scopes = [
@@ -169,7 +175,14 @@ async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok !== true) throw new Error("telegram_edit_failed");
+  // Telegram returns 400 when editMessageText receives text and markup identical
+  // to the current message. Treat this idempotent no-op as a successful refresh.
+  if (!response.ok || result.ok !== true) {
+    if (String(result.description || "").toLowerCase().includes("message is not modified")) {
+      return null;
+    }
+    throw new Error("telegram_edit_failed");
+  }
   return result.result;
 }
 
@@ -563,7 +576,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   let textProject = routedProject && (armedContinuation || projectResolution.reason === "explicitly_opened_empty_project" || projectResolution.reason === "project_name_match") ? routedProject : null;
   if (!textProject) {
     const createdProject = await stateRequest(env, "/projects/new", "POST", {
-      chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\\s+/g, " ").slice(0, 70)
+      chatId: message.chat.id, ownerId: message.from.id, name: text.replace(/\s+/g, " ").slice(0, 70)
     });
     textProject = createdProject.project;
   } else if (activeBeforeRoute.project?.id !== textProject.id) {
@@ -1088,8 +1101,8 @@ function buildManusAssistantTail(history, maxMessages = 4) {
   const output = [];
   for (const item of messages) {
     const body = String(diagnosticText(item?.assistant_message?.content ?? item?.assistant_message ?? item?.content ?? item?.message?.content) || "")
-      .replace(/(Bearer\\s+)[A-Za-z0-9._~+\\/-]+/gi, "$1[redacted]")
-      .replace(/(api[_ -]?key\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[redacted]")
+      .replace(/(Bearer\s+)[A-Za-z0-9._~+\\/-]+/gi, "$1[redacted]")
+      .replace(/(api[_ -]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
       .trim();
     if (!body) continue;
     const stamp = diagnosticTimestamp(item?.timestamp || item?.created_at) || "زمان نامشخص";
@@ -1099,10 +1112,10 @@ function buildManusAssistantTail(history, maxMessages = 4) {
           (file?.mime_type ? " (" + String(file.mime_type).slice(0, 50) + ")" : "")
         ).join("، ")
       : "";
-    const fullText = stamp + " · پیام کامل Manus\\n" + body + (attachments ? "\\nپیوست‌ها: " + attachments : "");
+    const fullText = stamp + " · پیام کامل Manus\n" + body + (attachments ? "\nپیوست‌ها: " + attachments : "");
     for (let offset = 0, part = 1; offset < fullText.length; offset += 3300, part++) {
       const chunk = fullText.slice(offset, offset + 3300);
-      output.push((fullText.length > 3300 ? "بخش " + part + " از پیام Manus:\\n" : "") + chunk);
+      output.push((fullText.length > 3300 ? "بخش " + part + " از پیام Manus:\n" : "") + chunk);
     }
   }
   return output;
@@ -1205,7 +1218,8 @@ async function handleTelegramCallback(query, env) {
   if (data === "menu:tracking") {
     await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی و وضعیت پروژه‌ها را ببینی. برای آرشیو آخرین خروجی Manus از فرمان /archive_latest استفاده کن؛ این فرمان Task تازه‌ای نمی‌سازد و فقط در Preview آرشیو می‌کند.", sectionKeyboard([
       [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
-      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }]
+      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }],
+      [{ text: "🛡 نگهبان هوشمند پروژه‌ها", callback_data: "guardian:status" }]
     ]));
     return;
   }
@@ -1214,6 +1228,37 @@ async function handleTelegramCallback(query, env) {
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
+    ]));
+    return;
+  }
+  if (data === "guardian:status" || data === "guardian:enable" || data === "guardian:disable") {
+    let status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    if (data === "guardian:enable" || data === "guardian:disable") {
+      status = await stateRequest(env, "/guardian", "POST", {
+        action: "settings", chatId: String(chatId), ownerId: String(ownerId), enabled: data === "guardian:enable"
+      });
+      status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    }
+    const enabled = status.settings?.enabled === true;
+    const snapshot = status.snapshot;
+    const lines = [
+      "🛡 نگهبان هوشمند پروژه‌ها",
+      "",
+      "وضعیت: " + (enabled ? "فعال" : "خاموش"),
+      "بررسی دوره‌ای: هر ۵ دقیقه",
+      "پروژه‌های GitHub: " + Object.keys(snapshot?.issues || {}).length,
+      "گردش‌کارهای پایش‌شده: " + Object.keys(snapshot?.runs || {}).length,
+      snapshot?.checkedAt ? "آخرین بررسی: " + new Date(snapshot.checkedAt).toLocaleString("fa-IR") : "هنوز بررسی اولیه انجام نشده است.",
+      snapshot?.health ? "سلامت GitHub Actions: " + (snapshot.health.githubActions === "ok" ? "سالم" : "خطا") : "سلامت GitHub Actions: هنوز بررسی نشده",
+      snapshot?.health ? "خواندن Issueها: " + (snapshot.health.issueReads === "ok" ? "سالم" : "نیازمند بررسی (" + Number(snapshot.health.issueReadFailures || 0) + ")") : "خواندن Issueها: هنوز بررسی نشده",
+      snapshot?.health ? "تحویل هشدارها: " + (snapshot.health.notifications === "ok" ? "سالم" : "دارای خطا (" + Number(snapshot.health.notificationFailures || 0) + ")") : "تحویل هشدارها: هنوز بررسی نشده",
+      snapshot?.health?.lastError ? "آخرین خطا: " + snapshot.health.lastError : "",
+      "",
+      "نگهبان تغییر وضعیت Issueها، فعالیت تازه و نتیجه Buildهای GitHub Actions را بررسی می‌کند. این نسخه فقط گزارش می‌دهد و هیچ کدی را خودکار تغییر یا Deploy نمی‌کند."
+    ];
+    await telegramEdit(env, chatId, message.message_id, lines.join("\n"), sectionKeyboard([
+      [{ text: enabled ? "⏸ خاموش‌کردن نگهبان" : "▶️ فعال‌کردن نگهبان", callback_data: enabled ? "guardian:disable" : "guardian:enable" }],
+      [{ text: "🔄 تازه‌سازی وضعیت", callback_data: "guardian:status" }]
     ]));
     return;
   }
@@ -1334,8 +1379,8 @@ async function handleTelegramCallback(query, env) {
       await telegramSend(env, chatId, "هنوز گفتگویی در این پروژه ذخیره نشده است.");
       return;
     }
-    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\\n\\n");
-    await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\\n\\n" + transcript, "");
+    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\n" + String(item.content || "")).join("\n\n");
+    await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\n\n" + transcript, "");
     return;
   }
   if (data.startsWith("project:continue:")) {
@@ -1361,7 +1406,7 @@ async function handleTelegramCallback(query, env) {
     const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = (listed.projects || []).find(item => item.id === projectId);
     if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
-    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست فعال SYNORA خارج شود؟\\nIssue اصلی GitHub بسته می‌شود؛ مخزن، فایل‌ها و Task حذف نمی‌شوند.", {
+    await telegramSend(env, chatId, "پروژه «" + project.name.slice(0, 80) + "» از فهرست فعال SYNORA خارج شود؟\nIssue اصلی GitHub بسته می‌شود؛ مخزن، فایل‌ها و Task حذف نمی‌شوند.", {
       inline_keyboard: [[{ text: "بله، حذف شود", callback_data: "project:delete-confirm:" + project.id }, { text: "انصراف", callback_data: "project:list" }]]
     });
     return;
@@ -1537,6 +1582,148 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   return { state: qualityStatus, eventId };
 }
 
+async function runProjectGuardian(env) {
+  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.HUB_STATE) return;
+  if (!env.TELEGRAM_BOT_TOKEN || !env.GITHUB_ACTIONS_TOKEN) {
+    console.warn("project_guardian_not_configured", {
+      telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN),
+      githubTokenConfigured: Boolean(env.GITHUB_ACTIONS_TOKEN)
+    });
+    return;
+  }
+  const chatId = String(env.TELEGRAM_ALLOWED_CHAT_ID);
+  const ownerId = String(env.TELEGRAM_OWNER_USER_ID);
+  const query = "?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId);
+  const stored = await stateRequest(env, "/guardian" + query);
+  if (stored.settings?.enabled !== true) return;
+
+  const previous = stored.snapshot || null;
+  const health = {
+    githubActions: "ok",
+    issueReads: "ok",
+    notifications: "ok",
+    issueReadFailures: 0,
+    notificationFailures: 0,
+    githubTokenConfigured: true,
+    telegramConfigured: true,
+    projectCount: 0,
+    issueCount: 0,
+    workflowRunCount: 0,
+    durationMs: 0,
+    status: "running",
+    lastError: null
+  };
+  const startedAt = Date.now();
+
+  const saveHealthWithoutAdvancing = async () => {
+    if (!previous) return;
+    await stateRequest(env, "/guardian", "POST", {
+      action: "snapshot", chatId, ownerId,
+      snapshot: {
+        checkedAt: Number(previous.checkedAt) || 0,
+        issues: previous.issues || {},
+        runs: previous.runs || {},
+        health: {
+          ...health,
+          status: health.githubActions === "error" || health.issueReads === "partial" ? "error" : "partial",
+          durationMs: Date.now() - startedAt
+        }
+      }
+    });
+  };
+
+  let workflowRuns;
+  try {
+    workflowRuns = await fetchGuardianWorkflowRuns(env);
+  } catch (error) {
+    health.githubActions = "error";
+    health.lastError = String(error?.code || error?.message || "github_actions_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
+    health.status = "error";
+    await saveHealthWithoutAdvancing();
+    console.error("project_guardian_github_read_failed", health.lastError);
+    return;
+  }
+
+  let projectData;
+  try {
+    projectData = await stateRequest(env, "/projects" + query);
+  } catch (error) {
+    health.lastError = String(error?.code || error?.message || "project_state_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
+    health.status = "error";
+    await saveHealthWithoutAdvancing();
+    console.error("project_guardian_project_read_failed", health.lastError);
+    return;
+  }
+  const projects = (projectData.projects || [])
+    .filter(project => Number.isSafeInteger(Number(project.githubIssueNumber)) && Number(project.githubIssueNumber) > 0)
+    .slice(0, 20);
+  health.projectCount = projects.length;
+
+  const issueResults = await Promise.all(projects.map(async project => {
+    try {
+      return { issue: await fetchGuardianIssue(env, project.githubIssueNumber) };
+    } catch (error) {
+      return { error: String(error?.code || error?.message || "github_issue_read_failed").replace(/[\r\n]+/g, " ").slice(0, 160) };
+    }
+  }));
+  const issueFailures = issueResults.filter(result => !result.issue);
+  health.issueReadFailures = issueFailures.length;
+  if (issueFailures.length) {
+    health.issueReads = "partial";
+    health.lastError = issueFailures[0].error;
+    health.status = "error";
+    await saveHealthWithoutAdvancing();
+    console.error("project_guardian_issue_read_partial", health.lastError);
+    return;
+  }
+
+  const issues = Object.fromEntries(issueResults.map(result => [String(result.issue.number), result.issue]));
+  const runs = Object.fromEntries(workflowRuns.map(run => [run.id, run]));
+  health.issueCount = Object.keys(issues).length;
+  health.workflowRunCount = workflowRuns.length;
+  const current = { checkedAt: Date.now(), issues, runs, health };
+  const events = buildGuardianEvents(previous, current);
+  let notificationFailed = false;
+
+  for (const event of events) {
+    const prefix = event.type === "workflow_failure" ? "🚨 شکست Build" :
+      event.type === "workflow_cancelled" ? "⚪ لغو Build" :
+      event.type === "workflow_success" ? "✅ Build موفق" :
+      event.type === "issue_state" ? "📌 تغییر وضعیت پروژه" : "💬 فعالیت تازه پروژه";
+    const message = [
+      "🛡 نگهبان هوشمند SYNORA",
+      prefix,
+      event.title || "پروژه GitHub",
+      event.detail,
+      event.branch ? "شاخه: " + event.branch : "",
+      event.url || ""
+    ].filter(Boolean).join("\n");
+    const keyboard = event.url ? { inline_keyboard: [[{ text: "🔗 مشاهده در GitHub", url: event.url }]] } : null;
+    try {
+      await deliverTelegramOnce(env, "guardian:" + event.id, () => telegramSend(env, chatId, message, keyboard));
+    } catch (error) {
+      notificationFailed = true;
+      health.notificationFailures++;
+      health.notifications = "partial";
+      health.lastError = health.lastError || String(error?.code || error?.message || "telegram_notification_failed").replace(/[\r\n]+/g, " ").slice(0, 160);
+    }
+  }
+
+  health.durationMs = Date.now() - startedAt;
+  health.status = notificationFailed ? "partial" : "ok";
+  if (notificationFailed) {
+    // Keep the previous comparison point. Uncertain Telegram deliveries stay
+    // blocked by the delivery ledger and require review; events are not forgotten.
+    await saveHealthWithoutAdvancing();
+    console.warn("project_guardian_notifications_incomplete", health.lastError || "delivery_failed");
+    return;
+  }
+
+  await stateRequest(env, "/guardian", "POST", {
+    action: "snapshot", chatId, ownerId,
+    snapshot: { ...current, health }
+  });
+}
 async function runSafeRecovery(env) {
   if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN) return;
   const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
@@ -1585,7 +1772,12 @@ async function runSafeRecovery(env) {
 
 export default {
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(runSafeRecovery(env).catch(() => {}));
+    ctx.waitUntil(runSafeRecovery(env).catch(error => {
+      console.error("safe_recovery_run_failed", String(error?.code || error?.message || "unknown").slice(0, 160));
+    }));
+    ctx.waitUntil(runProjectGuardian(env).catch(error => {
+      console.error("project_guardian_run_failed", String(error?.code || error?.message || "unknown").slice(0, 160));
+    }));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1697,6 +1889,41 @@ export default {
     await stateRequest(env, "/events/" + encodeURIComponent(telegramUpdateEventId) + "/done", "POST", {});
 
     const raw = String(message.text || message.caption || "").trim();
+    const guardianCommand = raw.match(/^\/guardian(?:@\w+)?(?:\s+(on|off))?$/i);
+    if (guardianCommand) {
+      const requested = String(guardianCommand[1] || "").toLowerCase();
+      if (requested) {
+        await stateRequest(env, "/guardian", "POST", {
+          action: "settings",
+          chatId: String(message.chat.id),
+          ownerId: String(message.from.id),
+          enabled: requested === "on"
+        });
+      }
+      const status = await stateRequest(env, "/guardian?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
+      const enabled = status.settings?.enabled === true;
+      const snapshot = status.snapshot || null;
+      const health = snapshot?.health || null;
+      const report = [
+        "🛡 گزارش نگهبان هوشمند پروژه‌ها",
+        "",
+        "وضعیت: " + (enabled ? "فعال" : "خاموش"),
+        "بررسی زمان‌بندی‌شده: هر ۵ دقیقه",
+        "آخرین بررسی: " + (snapshot?.checkedAt ? new Date(snapshot.checkedAt).toLocaleString("fa-IR") : "هنوز ثبت نشده"),
+        "تعداد Issueهای پایش‌شده: " + Object.keys(snapshot?.issues || {}).length,
+        "تعداد گردش‌کارهای پایش‌شده: " + Object.keys(snapshot?.runs || {}).length,
+        "دسترسی GitHub Actions: " + (health ? (health.githubActions === "ok" ? "سالم" : "خطا") : "هنوز بررسی نشده"),
+        "خواندن Issueها: " + (health ? (health.issueReads === "ok" ? "سالم" : "نیازمند بررسی (" + Number(health.issueReadFailures || 0) + ")") : "هنوز بررسی نشده"),
+        "ارسال هشدارها: " + (health ? (health.notifications === "ok" ? "سالم" : "نیازمند بررسی (" + Number(health.notificationFailures || 0) + ")") : "هنوز بررسی نشده"),
+        health?.lastError ? "جزئیات آخرین خطا: " + String(health.lastError).slice(0, 180) : "",
+        "",
+        "فرمان‌ها: /guardian on و /guardian off",
+        "این نسخه فقط هشدار می‌دهد و هیچ کدی را بدون تأیید تغییر نمی‌دهد."
+      ].filter(Boolean).join("\n");
+      await telegramSend(env, message.chat.id, report);
+      return json({ ok: true, guardian: enabled, checkedAt: snapshot?.checkedAt || null, health });
+    }
+
 
     // Normalize invisible separators that can be introduced by Telegram clients,
     // then parse the command and task ID as independent tokens.
@@ -1730,6 +1957,25 @@ export default {
       } catch (error) {
         const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_LIST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ خواندن آرشیو انجام نشد.\nعلت: " + code);
+        return json({ ok: false, error: code }, 502);
+      }
+    }
+    if (/^\/archive_zip(?:@\w+)?(?:\s+|$)/i.test(normalizedCommandText)) {
+      const zipTokens = normalizedCommandText.split(/\s+/);
+      const taskId = zipTokens[1] || "";
+      if (zipTokens.length !== 2 || !/^[a-zA-Z0-9_-]{8,100}$/.test(taskId)) {
+        await telegramSend(env, message.chat.id, "شناسه Task معتبر نیست. فرمان را دقیقاً به این شکل بفرست:\n/archive_zip TASK_ID");
+        return json({ ok: true, error: "MANUS_TASK_ID_REQUIRED" });
+      }
+      try {
+        const requested = await requestManusArchiveZip(env, taskId, MANUS_ARCHIVE_PREVIEW_BRANCH);
+        await telegramSend(env, message.chat.id,
+          "📦 درخواست ساخت ZIP ثبت شد.\nTask: " + taskId
+          + "\nپس از پایان بسته‌بندی، فایل ZIP در آرشیو همین Task ظاهر می‌شود.\nبرای دریافت لینک، دوباره /archive_status " + taskId + " را بفرست.");
+        return json({ ok: true, taskId, zipRequested: true, commitSha: requested.commitSha });
+      } catch (error) {
+        const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_ZIP_REQUEST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
+        await telegramSend(env, message.chat.id, "❌ درخواست ساخت ZIP ثبت نشد.\nعلت: " + code);
         return json({ ok: false, error: code }, 502);
       }
     }
@@ -1783,7 +2029,7 @@ export default {
           "✅ آرشیو Preview تأیید شد\nTask: " + result.taskId + "\nTask status: " + result.taskStatus + "\n\n" + lines.join("\n\n"));
         return json({ ok: true, taskId: result.taskId, archived: result.archived.length, branch: MANUS_ARCHIVE_PREVIEW_BRANCH });
       } catch (error) {
-        const code = String(error?.code || error?.message || "MANUS_PREVIEW_ARCHIVE_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+        const code = String(error?.code || error?.message || "MANUS_PREVIEW_ARCHIVE_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ آرشیو انجام نشد؛ هیچ Task تازه‌ای ساخته نشد.\nعلت: " + code);
         return json({ ok: false, error: code }, 502);
       }
@@ -1825,7 +2071,7 @@ export default {
       const selected = raw.slice(4).trim().toLowerCase();
       if (!selected) {
         const current = await getSelectedProvider(env);
-        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
+        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
         return json({ ok: true, provider: current });
       }
       if (!["auto", "manus", "gemini", "openrouter"].includes(selected)) {

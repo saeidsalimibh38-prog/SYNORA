@@ -1,0 +1,27 @@
+name: SYNORA Project Guardian Preview Checks
+
+on:
+  push:
+    branches:
+      - feat/project-guardian-preview
+    paths:
+      - "telegram-hub/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telegram-hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install test dependencies
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Run Telegram Hub checks and tests
+        run: npm run check

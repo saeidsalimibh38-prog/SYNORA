@@ -88,11 +88,12 @@ The Worker verifies that the requested task belongs to the configured Manus acco
 
 ## In-bot navigation
 
-The Telegram home keyboard is intentionally limited to four sections:
+The Telegram home keyboard provides four main sections plus a direct shortcut for Project Guardian:
 
 - **انجام کار و گفت‌وگو** — send a normal-language request; optionally choose an AI agent.
 - **پروژه‌های من** — create, select, continue, or inspect a project.
 - **پیگیری و دریافت خروجی** — review recent requests and project status; artifact archive commands are explained here.
+- **🛡 نگهبان هوشمند** — open the Guardian status report and enable/disable controls.
 - **ابزارها و تنظیمات** — inspect/select agents, open the GitHub bridge instructions, or view advanced commands.
 
 The advanced command reference is available through `/commands` or `/help`, but ordinary use does not require slash commands. Keep the home screen short; place secondary actions inside their relevant section. Every new user-facing capability must be added to the appropriate section with a concise explanation.
@@ -107,3 +108,17 @@ The owner-only inline keyboard provides:
 A project is stored in the existing `HUB_STATE` Durable Object and is scoped to the configured Telegram chat and owner. Each Manus-backed project keeps one canonical `[SYNORA-PROJECT]` GitHub Issue plus one Manus task ID. The first request becomes the Issue body; each follow-up is appended as a comment to that same Issue with a job-id marker so retries do not post the same comment twice. The project list/status view exposes the Issue link. Removing a project from the active list closes its GitHub Issue but does not delete the repository, files, or Manus task. Ordinary messages routed to Manus continue that task through `task.sendMessage`; a new Manus task is created only when no active project task exists or the owner explicitly creates a new project. Selecting a saved project also selects Manus so the next message continues its task. Gemini and OpenRouter text conversations remain provider-local and are not converted into Manus project threads.
 
 Telegram webhook updates include both `message` and `callback_query`. After deploying this version, re-register the Telegram webhook through `/setup/telegram` so Telegram starts forwarding button callbacks. This is a Preview-only change; it does not alter Production resources.
+
+
+## Project Guardian (Preview)
+
+Project Guardian is an opt-in, read-only monitor for the private owner's linked GitHub projects.
+
+- Enable or inspect it with `/guardian`, `/guardian on`, or `/guardian off`, or from the dedicated **🛡 نگهبان هوشمند** home-keyboard button.
+- The existing five-minute Cron trigger runs the monitor; no new Cron, Durable Object class, binding, KV namespace, or secret is introduced.
+- It checks linked GitHub Issue state/activity and recent GitHub Actions workflow results, then sends deduplicated Telegram alerts.
+- The first run establishes a baseline and does not send alerts for old activity.
+- The monitor uses the existing `GITHUB_ACTIONS_TOKEN` binding and the existing private-owner Durable Object for settings and snapshots.
+- Version one is report-only: it does not edit code, open pull requests, rerun workflows, create Manus tasks, or deploy anything. AI diagnosis and repair remain an explicit later action after the alert flow is verified.
+
+This feature is developed on `feat/project-guardian-preview` and must remain Preview-only until explicitly reviewed and approved. The branch has a dedicated test-only workflow; it does not deploy the Worker.

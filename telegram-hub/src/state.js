@@ -511,6 +511,66 @@ export class HubState {
         return json({ ok: true, job: result });
       }
     }
+
+    if (url.pathname === "/guardian") {
+      if (request.method === "GET") {
+        const chatId = String(url.searchParams.get("chatId") || "");
+        const ownerId = String(url.searchParams.get("ownerId") || "");
+        if (!chatId || !ownerId) return json({ ok: false, error: "invalid_guardian_owner" }, 400);
+        const [settings, snapshot] = await Promise.all([
+          this.ctx.storage.get("guardian-settings:" + chatId + ":" + ownerId),
+          this.ctx.storage.get("guardian-snapshot:" + chatId + ":" + ownerId)
+        ]);
+        return json({
+          ok: true,
+          settings: { enabled: settings?.enabled === true, updatedAt: settings?.updatedAt || null },
+          snapshot: snapshot || null
+        });
+      }
+      if (request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const chatId = String(input.chatId || "");
+        const ownerId = String(input.ownerId || "");
+        const action = String(input.action || "");
+        if (!chatId || !ownerId) return json({ ok: false, error: "invalid_guardian_owner" }, 400);
+        if (action === "settings") {
+          const settings = { enabled: input.enabled === true, updatedAt: Date.now() };
+          await this.ctx.storage.put("guardian-settings:" + chatId + ":" + ownerId, settings);
+          return json({ ok: true, settings });
+        }
+        if (action === "snapshot") {
+          const value = input.snapshot;
+          if (!value || typeof value !== "object" || Array.isArray(value)) return json({ ok: false, error: "invalid_guardian_snapshot" }, 400);
+          const healthInput = value.health && typeof value.health === "object" && !Array.isArray(value.health) ? value.health : {};
+          const snapshot = {
+            checkedAt: Number(value.checkedAt) || Date.now(),
+            issues: value.issues && typeof value.issues === "object" && !Array.isArray(value.issues) ? value.issues : {},
+            runs: value.runs && typeof value.runs === "object" && !Array.isArray(value.runs) ? value.runs : {},
+            health: {
+              githubActions: ["ok", "error"].includes(healthInput.githubActions) ? healthInput.githubActions : "unknown",
+              issueReads: ["ok", "partial"].includes(healthInput.issueReads) ? healthInput.issueReads : "unknown",
+              notifications: ["ok", "partial"].includes(healthInput.notifications) ? healthInput.notifications : "unknown",
+              issueReadFailures: Math.max(0, Math.min(20, Number(healthInput.issueReadFailures) || 0)),
+              notificationFailures: Math.max(0, Math.min(30, Number(healthInput.notificationFailures) || 0)),
+              githubTokenConfigured: healthInput.githubTokenConfigured === true,
+              telegramConfigured: healthInput.telegramConfigured === true,
+              projectCount: Math.max(0, Math.min(20, Number(healthInput.projectCount) || 0)),
+              issueCount: Math.max(0, Math.min(20, Number(healthInput.issueCount) || 0)),
+              workflowRunCount: Math.max(0, Math.min(25, Number(healthInput.workflowRunCount) || 0)),
+              durationMs: Math.max(0, Math.min(60000, Number(healthInput.durationMs) || 0)),
+              status: ["ok", "partial", "error", "running"].includes(healthInput.status) ? healthInput.status : "unknown",
+              lastError: String(healthInput.lastError || "").replace(/[\r\n]+/g, " ").slice(0, 160) || null
+            }
+          };
+          await this.ctx.storage.put("guardian-snapshot:" + chatId + ":" + ownerId, snapshot);
+          return json({ ok: true, saved: true, checkedAt: snapshot.checkedAt });
+        }
+        return json({ ok: false, error: "invalid_guardian_action" }, 400);
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
+
     return json({ ok: false, error: "not_found" }, 404);
   }
 }
