@@ -5,7 +5,7 @@ import { parseBridgePrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
-import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub } from "./github.js";
+import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
@@ -50,6 +50,7 @@ function buildCommandsHelp() {
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
     "/archive_task TASK_ID — آرشیو Task مشخص.",
     "/archive_status TASK_ID — مشاهده فایل‌های آرشیوشده.",
+    "/archive_zip TASK_ID — ساخت بسته ZIP از همه فایل‌های Task.",
     "",
     "این فرمان‌های آرشیو Task جدید نمی‌سازند و به Production دست نمی‌زنند. Task باید متوقف شده و فایل قابل دانلود داشته باشد."
   ].join("\\n");
@@ -86,6 +87,7 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "archive_latest", description: "دریافت آخرین خروجی Manus در Preview" },
     { command: "archive_task", description: "آرشیو یک Task با شناسه آن" },
     { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
+    { command: "archive_zip", description: "ساخت فایل ZIP از خروجی‌های یک Task" },
     { command: "status", description: "پیگیری درخواست با شناسه آن" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" }
   ];
@@ -1730,6 +1732,25 @@ export default {
       } catch (error) {
         const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_LIST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
         await telegramSend(env, message.chat.id, "❌ خواندن آرشیو انجام نشد.\nعلت: " + code);
+        return json({ ok: false, error: code }, 502);
+      }
+    }
+    if (/^\/archive_zip(?:@\w+)?(?:\s+|$)/i.test(normalizedCommandText)) {
+      const zipTokens = normalizedCommandText.split(/\s+/);
+      const taskId = zipTokens[1] || "";
+      if (zipTokens.length !== 2 || !/^[a-zA-Z0-9_-]{8,100}$/.test(taskId)) {
+        await telegramSend(env, message.chat.id, "شناسه Task معتبر نیست. فرمان را دقیقاً به این شکل بفرست:\n/archive_zip TASK_ID");
+        return json({ ok: true, error: "MANUS_TASK_ID_REQUIRED" });
+      }
+      try {
+        const requested = await requestManusArchiveZip(env, taskId, MANUS_ARCHIVE_PREVIEW_BRANCH);
+        await telegramSend(env, message.chat.id,
+          "📦 درخواست ساخت ZIP ثبت شد.\nTask: " + taskId
+          + "\nپس از پایان بسته‌بندی، فایل ZIP در آرشیو همین Task ظاهر می‌شود.\nبرای دریافت لینک، دوباره /archive_status " + taskId + " را بفرست.");
+        return json({ ok: true, taskId, zipRequested: true, commitSha: requested.commitSha });
+      } catch (error) {
+        const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_ZIP_REQUEST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
+        await telegramSend(env, message.chat.id, "❌ درخواست ساخت ZIP ثبت نشد.\nعلت: " + code);
         return json({ ok: false, error: code }, 502);
       }
     }
