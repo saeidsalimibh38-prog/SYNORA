@@ -62,8 +62,19 @@ jobs:
             answer="$(jq -r '.answer // empty' "$response_file")"
             rm -f "$response_file"
             if [ -n "$answer" ]; then
-              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
-              echo "Recovered existing Manus result and published it on issue #$ISSUE_NUMBER."
+              marker="<!-- SYNORA_RESULT_FOR_ISSUE:$ISSUE_NUMBER -->"
+              existing="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" | jq -r --arg marker "$marker" '.[] | select(.body | contains($marker)) | .id' | head -n1)"
+              if [ -n "$existing" ]; then
+                comment_id="$existing"
+              else
+                comment_body="$answer
+
+$marker"
+                comment_id="$(gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$comment_body" --jq '.id')"
+              fi
+              ledger_payload="$(jq -n --argjson comment_id "$comment_id" '{result_comment_id:$comment_id,stages:{execution:{status:"completed",evidence:"نتیجه موجود Manus بازیابی و در GitHub ثبت شد؛ هیچ وظیفه جدیدی ارسال نشد."},output_verification:{status:"needs_verification",evidence:"پاسخ بازیابی شد؛ تست‌ها و فایل‌های خروجی هنوز مستقل بررسی نشده‌اند."}}}')"
+              curl --fail --silent --show-error --max-time 20 -X POST "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$ledger_payload" >/dev/null
+              echo "Recovered existing Manus result and updated ledger for issue #$ISSUE_NUMBER."
               exit 0
             fi
             sleep 15
