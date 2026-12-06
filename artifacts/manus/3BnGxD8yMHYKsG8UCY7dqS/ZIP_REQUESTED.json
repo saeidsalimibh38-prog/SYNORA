@@ -1,5 +1,5 @@
 {
   "taskId": "3BnGxD8yMHYKsG8UCY7dqS",
-  "requestedAt": "2026-12-06T09:08:00+03:30",
-  "test": "trigger using corrected workflow"
+  "requestedAt": "2026-12-06T09:18:00+03:30",
+  "test": "trigger after full-history diff fix"
 }
