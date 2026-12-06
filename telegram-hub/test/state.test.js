@@ -109,6 +109,62 @@ test("owner-scoped source search filters by exact artifact filename across all p
   assert.equal(body.jobs[0].text.includes("SYNORA_SELF_CORRECTION_LIVE_TEST.zip"), true);
 });
 
+test("artifact lookup matches exact delivered filename when intake text omits it", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const job = {
+    id: "receipt-match-job", chatId: "-1001", ownerId: "42",
+    text: "Run the live Self-Correction Engine test",
+    state: "completed", provider: "manus", taskId: "manus-task-receipt-match",
+    createdAt: Date.now()
+  };
+  storage.data.set("job:" + job.id, job);
+  storage.data.set("delivery:manus:" + job.taskId + ":artifact", {
+    state: "done",
+    receipt: { kind: "document", fileName: "SYNORA_SELF_CORRECTION_LIVE_TEST.zip", messageId: 9001 }
+  });
+
+  const list = await hub.fetch(new Request(
+    "https://hub-state/jobs?chatId=-1001&ownerId=42&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"
+  ));
+  const listBody = await list.json();
+  assert.equal(listBody.jobs.length, 1);
+  assert.equal(listBody.jobs[0].id, job.id);
+
+  const ledger = await hub.fetch(new Request(
+    "https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"
+  ));
+  assert.equal(ledger.status, 200);
+  assert.equal((await ledger.json()).ledger.originalRequest, job.text);
+});
+
+test("artifact lookup rejects a different delivered filename when intake text omits it", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const job = {
+    id: "wrong-receipt-job", chatId: "-1001", ownerId: "42",
+    text: "Run the live Self-Correction Engine test",
+    state: "completed", provider: "manus", taskId: "manus-task-wrong-receipt",
+    createdAt: Date.now()
+  };
+  storage.data.set("job:" + job.id, job);
+  storage.data.set("delivery:manus:" + job.taskId + ":artifact", {
+    state: "done",
+    receipt: { kind: "document", fileName: "SYNORA_LIVE_ENGINE_TEST.zip", messageId: 9002 }
+  });
+
+  const list = await hub.fetch(new Request(
+    "https://hub-state/jobs?chatId=-1001&ownerId=42&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"
+  ));
+  assert.equal((await list.json()).jobs.length, 0);
+
+  const ledger = await hub.fetch(new Request(
+    "https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"
+  ));
+  assert.equal(ledger.status, 409);
+  assert.equal((await ledger.json()).error, "artifact_request_mismatch");
+});
+
 test("ledger exposes the original request and refuses a mismatched requested artifact", async () => {
   const storage = new MemoryStorage();
   const hub = new HubState({ storage });
