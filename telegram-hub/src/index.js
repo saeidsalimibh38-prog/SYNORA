@@ -2056,8 +2056,6 @@ export default {
         return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
       }
       if (request.method === "POST") {
-        const requestOrigin = request.headers.get("origin");
-        if (requestOrigin && requestOrigin !== url.origin) return json({ ok: false, error: "invalid_origin" }, 403);
         let form;
         try { form = await request.formData(); } catch { return json({ ok: false, error: "invalid_form" }, 400); }
         const supplied = String(form.get("secret") || "");
