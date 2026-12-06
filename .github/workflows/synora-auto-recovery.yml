@@ -36,13 +36,13 @@ jobs:
           REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
-          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" | jq -r --arg owner "$REPOSITORY_OWNER" '.[] | select(.pull_request == null) | select(.user.login == $owner) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | .number')"
+          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" | jq -r --arg owner "$REPOSITORY_OWNER" '.[] | select(.pull_request == null) | select(.user.login == $owner) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | [.number, .created_at] | @tsv')"
           if [ -z "$candidates" ]; then
             echo "No eligible open SYNORA execution issues."
             exit 0
           fi
 
-          while IFS= read -r issue_number; do
+          while IFS="$(printf '\\t')" read -r issue_number created_at; do
             [ -n "$issue_number" ] || continue
             ledger_file="$(mktemp)"
             ledger_code="$(curl --silent --show-error --max-time 20 -o "$ledger_file" -w "%{http_code}" "$SYNORA_WORKER_URL/api/bridge/tasks/$issue_number/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
@@ -52,8 +52,14 @@ jobs:
               continue
             fi
             execution_status="$(jq -r '.ledger.stages.execution.status // "pending"' "$ledger_file")"
+            ledger_updated_at="$(jq -r '.ledger.updated_at // 0' "$ledger_file")"
             rm -f "$ledger_file"
             if [ "$execution_status" != "in_progress" ]; then
+              continue
+            fi
+            age_ms=$(( $(date -u +%s) * 1000 - ledger_updated_at ))
+            if [ "$age_ms" -lt 3300000 ]; then
+              echo "Issue #$issue_number is not stale yet; the primary runner still has time to finish."
               continue
             fi
 
