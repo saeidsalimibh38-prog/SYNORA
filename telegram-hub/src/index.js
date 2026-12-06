@@ -1575,7 +1575,7 @@ async function handleTelegramCallback(query, env) {
     await telegramSend(env, chatId, "🛡 در حال بررسی سلامت GitHub، Workspace و Workflowها...");
     try {
       const report = await runGuardianCheck(env, value => stateRequest(env, "/guardian", "POST", value));
-      await telegramSendLongText(env, chatId, formatGuardianReport(report), mainKeyboard());
+      await telegramSendLongText(env, chatId, formatGuardianReport(report));
     } catch (error) {
       await telegramSend(env, chatId, "❌ بررسی Guardian انجام نشد. کد خطا: " + String(error?.code || "GUARDIAN_CHECK_FAILED").slice(0, 100), mainKeyboard());
     }
@@ -2302,7 +2302,7 @@ export default {
     if (raw === "/guardian" || raw.startsWith("/guardian@")) {
       try {
         const report = await runGuardianCheck(env, value => stateRequest(env, "/guardian", "POST", value));
-        await telegramSendLongText(env, message.chat.id, formatGuardianReport(report), mainKeyboard());
+        await telegramSendLongText(env, message.chat.id, formatGuardianReport(report));
         return json({ ok: true, guardian: report.status });
       } catch (error) {
         await telegramSend(env, message.chat.id, "❌ بررسی Guardian انجام نشد. کد خطا: " + String(error?.code || "GUARDIAN_CHECK_FAILED").slice(0, 100));
