@@ -70,7 +70,7 @@ test("original user request is recovered from stored exchange when parent job lo
       { role: "assistant", content: "۲ + ۳ برابر است با ۵." }
     ],
     parentJob: null,
-    replyMessage: { text: "۲ + ۳ برابر است با ۵.\\n\\n━━ امضای پاسخ ━━\\n⚪ پاسخ‌دهنده: groq" }
+    replyMessage: { text: "۲ + ۳ برابر است با ۵.\n\n━━ امضای پاسخ ━━\n⚪ پاسخ‌دهنده: groq" }
   });
   assert.equal(result.originalRequest, originalRequest);
   assert.equal(result.originalRequestChars, originalRequest.length);
