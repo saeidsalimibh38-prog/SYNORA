@@ -91,8 +91,9 @@ function makeFetch(extraFiles = []) {
       const body = JSON.parse(init.body);
       assert.equal(body.sha, pendingCommitSha);
       for (const entry of pendingTree) {
-        const bytes = blobs.get(entry.sha);
-        assert.ok(bytes, "tree references a created blob");
+        const bytes = blobs.get(entry.sha) || [...files.values()].map(value => Buffer.isBuffer(value) ? value : value.bytes)
+          .find(value => gitSha(value) === entry.sha);
+        assert.ok(bytes, "tree references an existing or newly created blob");
         files.set(entry.path, { bytes, sha: entry.sha });
         writes.push({ path: entry.path, bytes: bytes.toString("utf8") });
       }
