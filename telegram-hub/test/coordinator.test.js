@@ -28,7 +28,7 @@ test("project build is decomposed into analysis, parallel reviews, implementatio
     ["deliver"]
   ]);
   assert.equal(plan.tasks.find(item => item.id === "architecture").executor, "gemini");
-  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "openrouter");
+  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "groq");
   assert.equal(plan.tasks.find(item => item.id === "implement").executor, "manus");
   assert.ok(plan.tasks.every(item => item.status === "planned" && item.dispatchState === "not_dispatched"));
 });
@@ -100,7 +100,7 @@ test("explicit technical knowledge requests schedule a different available revie
     ["analyze"], ["respond"], ["independent_review"], ["verify"], ["deliver"]
   ]);
   assert.equal(plan.tasks.find(item => item.id === "respond").executor, "gemini");
-  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "openrouter");
+  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "groq");
   assert.deepEqual(plan.tasks.find(item => item.id === "verify").dependencies, ["independent_review"]);
 });
 
