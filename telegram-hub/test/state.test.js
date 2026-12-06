@@ -1298,3 +1298,46 @@ test("text verification persists reviewed and unverified states without false su
   assert.equal(body.job.quality.independentReview.status, "skipped");
   assert.equal(body.job.state, "completed_with_warnings");
 });
+
+
+test("reply-to message lookup finds the tracked job across all Durable Object pages", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  for (let index = 0; index < 1205; index++) {
+    const id = "job-" + String(index).padStart(4, "0");
+    storage.data.set("job:" + id, {
+      id, chatId: "-1001", ownerId: "42",
+      statusMessageId: index === 1204 ? 98765 : index,
+      updatedAt: index
+    });
+  }
+  storage.data.set("job:foreign", {
+    id: "foreign", chatId: "-1001", ownerId: "other",
+    statusMessageId: 98765, updatedAt: 9999
+  });
+  const response = await hub.fetch(new Request(
+    "https://hub-state/jobs/by-message?chatId=-1001&ownerId=42&messageId=98765"
+  ));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.job.id, "job-1204");
+  assert.equal(body.job.ownerId, "42");
+});
+
+test("reply-to message lookup rejects invalid IDs and unrelated messages", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  storage.data.set("job:known", {
+    id: "known", chatId: "-1001", ownerId: "42", statusMessageId: 123
+  });
+  const invalid = await hub.fetch(new Request(
+    "https://hub-state/jobs/by-message?chatId=-1001&ownerId=42&messageId=0"
+  ));
+  assert.equal(invalid.status, 400);
+  const missing = await hub.fetch(new Request(
+    "https://hub-state/jobs/by-message?chatId=-1001&ownerId=42&messageId=999"
+  ));
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error, "message_not_linked");
+});
