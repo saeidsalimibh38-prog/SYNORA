@@ -350,14 +350,14 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
 
   // A .sha256 sidecar is meaningful only when its digest matches the paired
   // archive bytes. Validate the pair, not just the sidecar's text syntax.
-  for (const item of saved.filter(file => /\\.sha256$/i.test(String(file.file_name || "")))) {
-    const targetName = String(item.file_name).replace(/\\.sha256$/i, "").toLowerCase();
+  for (const item of saved.filter(file => /\.sha256$/i.test(String(file.file_name || "")))) {
+    const targetName = String(item.file_name).replace(/\.sha256$/i, "").toLowerCase();
     const targetBytes = downloadedByName.get(targetName);
     const sidecarBytes = downloadedByName.get(String(item.file_name).toLowerCase());
     let expectedDigest = "";
     if (sidecarBytes) {
       try {
-        expectedDigest = new TextDecoder("utf-8", { fatal: true }).decode(sidecarBytes).trim().split(/\\s+/)[0] || "";
+        expectedDigest = new TextDecoder("utf-8", { fatal: true }).decode(sidecarBytes).trim().split(/\s+/)[0] || "";
       } catch {}
     }
     const digestMatches = Boolean(targetBytes)
