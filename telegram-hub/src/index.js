@@ -90,6 +90,7 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "archive_status", description: "دیدن فایل‌های آرشیوشده با شناسه Task" },
     { command: "archive_zip", description: "ساخت فایل ZIP از خروجی‌های یک Task" },
     { command: "status", description: "پیگیری درخواست با شناسه آن" },
+    { command: "ledger", description: "نمایش مراحل و رسیدهای تحویل درخواست" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" }
   ];
   const scopes = [
@@ -452,6 +453,56 @@ async function submitToGitHubInbox(job, message, env) {
     }).catch(() => {});
     throw error;
   }
+}
+
+async function reportLedger(message, env) {
+  const jobId = cleanRequestText(message.text);
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
+    await telegramSend(env, message.chat.id, "برای نمایش گزارش یکپارچه، شناسه درخواست را بعد از دستور /ledger بفرست.");
+    return;
+  }
+  const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
+    + "&ownerId=" + encodeURIComponent(String(message.from.id));
+  const result = await stateRequest(env, "/jobs/" + jobId + "/ledger" + query);
+  const ledger = result.ledger;
+  const stateLabels = {
+    received: "دریافت‌شده", dispatching: "در حال ارجاع", running: "در حال اجرا",
+    waiting_review: "در انتظار بررسی", completed: "تکمیل‌شده",
+    completed_with_warnings: "تکمیل‌شده با هشدار", completed_with_errors: "تکمیل‌شده با خطا",
+    error: "ناموفق", cancelled: "لغوشده"
+  };
+  const lines = [
+    "گزارش یکپارچه SYNORA",
+    "شناسه: " + ledger.jobId,
+    "وضعیت: " + (stateLabels[ledger.state] || ledger.state || "نامشخص"),
+    "عامل: " + (ledger.provider || "نامشخص"),
+    ledger.taskId ? "Task: " + ledger.taskId : ""
+  ];
+  const steps = ledger.workflow?.steps || [];
+  if (steps.length) {
+    lines.push("", "مراحل اجرا:");
+    for (const step of steps) {
+      const labels = { planned: "در انتظار", running: "در حال اجرا", waiting: "منتظر پاسخ", completed: "انجام‌شده", blocked: "مسدود", skipped: "ردشده" };
+      lines.push((step.order || "") + ". " + String(step.id || "مرحله") + " — " + (labels[step.status] || step.status || "نامشخص"));
+    }
+  }
+  if (ledger.verification) {
+    const verification = ledger.verification;
+    lines.push("", "کنترل کیفیت: " + String(verification.status || "ثبت‌شده"));
+    if (Number.isFinite(Number(verification.validatedArtifacts))) {
+      lines.push("فایل‌های تأییدشده: " + Number(verification.validatedArtifacts));
+    }
+  }
+  const deliveries = ledger.deliveries || [];
+  lines.push("", "رسیدهای تحویل: " + deliveries.length);
+  for (const item of deliveries.slice(-8)) {
+    const receipt = item.receipt || {};
+    const label = receipt.fileName || (receipt.kind === "text" ? "پیام متنی" : item.id);
+    lines.push("• " + label + " — " + (item.state === "done" ? "تحویل‌شده" : item.state === "review" ? "نیازمند بررسی" : item.state));
+    if (receipt.messageId) lines.push("  شناسه پیام تلگرام: " + receipt.messageId);
+  }
+  if (!deliveries.length) lines.push("هنوز رسید تحویل ثبت نشده است.");
+  await telegramSendLongText(env, message.chat.id, lines.filter(Boolean).join("\n"));
 }
 
 async function reportStatus(message, env) {
@@ -2108,6 +2159,10 @@ export default {
     }
     const statusRef = {};
     try {
+      if (/^\/ledger(?:@\w+)?\s+/i.test(raw)) {
+        await reportLedger(message, env);
+        return json({ ok: true, ledger: true });
+      }
       if (/^\/status(?:@\w+)?\s+/i.test(raw)) {
         await reportStatus(message, env);
         return json({ ok: true, status: true });
