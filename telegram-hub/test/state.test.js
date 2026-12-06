@@ -1226,3 +1226,27 @@ test("exact artifact lookup ignores Ledger lookup jobs that quote the searched f
   assert.equal(response.status, 200);
   assert.deepEqual(body.jobs.map(job => job.id), [originalJob.id]);
 });
+
+
+test("self-correction review appends an event without rewriting the sent request history", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 99441, chatId: "-1001", ownerId: "42", text: "Repair an output" })
+  }));
+  const job = (await intake.json()).job;
+  const endpoint = "https://hub-state/jobs/" + job.id + "/correction";
+  const post = action => hub.fetch(new Request(endpoint, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, detail: "delivery follow-up" })
+  }));
+  await post("claim");
+  await post("requested");
+  await post("review");
+  const stored = await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json();
+  const history = stored.job.selfCorrection.history;
+  assert.equal(stored.job.selfCorrection.status, "review");
+  assert.equal(history.length, 2);
+  assert.equal(history[0].status, "requested");
+  assert.equal(history[1].status, "review");
+});
