@@ -733,6 +733,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     let executionBrief = "";
     if (plan.intent === "project.build" && !attachmentDocument) {
       await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
+      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
       const dispatched = await dispatchReviewGroup({
         job: saved.job,
         coordinator: plan.execution.coordinator,
