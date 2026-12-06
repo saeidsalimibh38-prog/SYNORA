@@ -1,0 +1,88 @@
+name: SYNORA automatic Manus recovery
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: synora-manus-recovery
+  cancel-in-progress: false
+
+jobs:
+  recover-existing-tasks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate recovery credentials
+        env:
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::SYNORA_GITHUB_ACTIONS_TOKEN is missing."; exit 1; }
+          test -n "$SYNORA_BRIDGE_SECRET" || { echo "::error::SYNORA_BRIDGE_SECRET is missing."; exit 1; }
+
+      - name: Recover completed results without resubmitting tasks
+        env:
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" --jq '.[] | select(.pull_request == null) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | .number')"
+          if [ -z "$candidates" ]; then
+            echo "No eligible open SYNORA execution issues."
+            exit 0
+          fi
+
+          while IFS= read -r issue_number; do
+            [ -n "$issue_number" ] || continue
+            ledger_file="$(mktemp)"
+            ledger_code="$(curl --silent --show-error --max-time 20 -o "$ledger_file" -w "%{http_code}" "$SYNORA_WORKER_URL/api/bridge/tasks/$issue_number/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
+            if [ "$ledger_code" != "200" ]; then
+              echo "Issue #$issue_number has no readable ledger (HTTP $ledger_code); skipping."
+              rm -f "$ledger_file"
+              continue
+            fi
+            execution_status="$(jq -r '.ledger.stages.execution.status // "pending"' "$ledger_file")"
+            rm -f "$ledger_file"
+            if [ "$execution_status" != "in_progress" ]; then
+              continue
+            fi
+
+            result_file="$(mktemp)"
+            result_code="$(curl --silent --show-error --max-time 45 -o "$result_file" -w "%{http_code}" "$SYNORA_WORKER_URL/api/bridge/tasks/$issue_number/result" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
+            if [ "$result_code" != "200" ]; then
+              echo "Issue #$issue_number result check returned HTTP $result_code; will retry on next schedule."
+              rm -f "$result_file"
+              continue
+            fi
+            answer="$(jq -r '.answer // empty' "$result_file")"
+            rm -f "$result_file"
+            if [ -z "$answer" ]; then
+              echo "Issue #$issue_number is still running; no task was resubmitted."
+              continue
+            fi
+
+            marker="<!-- SYNORA_RESULT_FOR_ISSUE:$issue_number -->"
+            existing="$(gh api --paginate "repos/$REPOSITORY/issues/$issue_number/comments?per_page=100" --jq --arg marker "$marker" '.[] | select(.body | contains($marker)) | .id' | head -n1)"
+            if [ -n "$existing" ]; then
+              comment_id="$existing"
+              echo "Result comment already exists for issue #$issue_number; not posting a duplicate."
+            else
+              comment_body="$answer
+
+$marker"
+              comment_id="$(gh api "repos/$REPOSITORY/issues/$issue_number/comments" -f body="$comment_body" --jq '.id')"
+              echo "Recovered existing Manus result for issue #$issue_number and published comment #$comment_id."
+            fi
+
+            ledger_payload="$(jq -n --argjson comment_id "$comment_id" '{result_comment_id:$comment_id,stages:{execution:{status:"completed",evidence:"نتیجه موجود Manus بازیابی و در GitHub ثبت شد؛ هیچ وظیفه جدیدی ارسال نشد."},output_verification:{status:"needs_verification",evidence:"پاسخ بازیابی شد؛ تست‌ها و فایل‌های خروجی هنوز مستقل بررسی نشده‌اند."}}}')"
+            curl --fail --silent --show-error --max-time 20 -X POST "$SYNORA_WORKER_URL/api/bridge/tasks/$issue_number/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$ledger_payload" >/dev/null
+          done <<< "$candidates"
