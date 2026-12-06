@@ -28,14 +28,14 @@ Still out of scope: Telegram file intake, interactive replies to Manus questions
 
 ## Central orchestrator (first stage)
 
-Every accepted Telegram request is passed through `src/orchestrator.js` before dispatch. The planner classifies the intent (conversation, knowledge, research, project build, or media creation), checks the currently available adapter capabilities, and stores a versioned execution plan with the durable job. It selects a configured text model for ordinary knowledge requests when possible, Manus for project/code/media work, and the GitHub review inbox only for an explicit bridge request or when no compatible adapter is available. The planner is deterministic and does not make provider calls; later stages can extend its plan with multi-agent delegation, validation, retries, and artifact checks.
+Every accepted Telegram request is passed through `src/orchestrator.js` before dispatch. The planner classifies the intent (conversation, knowledge, research, project build, or media creation), checks the currently available adapter capabilities, and stores a versioned execution plan with the durable job. It selects a configured text model for ordinary knowledge requests when possible, Manus for project/code/media work, and the GitHub review inbox only for an explicit bridge request or when no compatible adapter is available. The planner is deterministic and does not make provider calls. Plan version 3 also records the execution mode, whether human approval is required, synchronous/asynchronous completion, delivery channel, expected output types (for example an Android APK plus source project), and quality checks. This makes the decision auditable before dispatch and gives later execution stages a stable contract for multi-agent delegation, retries, and artifact validation.
 
 ## Natural-language routing and the GitHub bridge marker
 
 The default provider mode is `auto`; users do not need slash commands for ordinary requests.
 
 - General questions, explanations, translations and summaries go to Google Gemini when configured, otherwise to OpenRouter's free route.
-- Build, code, app, website, repository and file-creation requests are routed to the GitHub inbox so ChatGPT can review them and the approved execution can be handed to Manus.
+- Build, code, app, website and file-creation requests go directly to Manus when its project capability is available. The GitHub review inbox is used only when explicitly requested or when no compatible execution provider is available.
 - If no text model is configured, general requests fall back to the GitHub inbox rather than a paid provider.
 - The explicit prefixes `پل گیت‌هاب:`, `پل گیتهاب:`, `GitHub Bridge:`, `[github]` and `#github-bridge` force the GitHub path. The prefix is removed before the actual request is stored.
 - Telegram replies identify the selected route. GitHub inbox Issues carry the visible `[GITHUB-BRIDGE]` title marker and `ROUTE: SYNORA_GITHUB_BRIDGE` body marker.

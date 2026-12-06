@@ -11,6 +11,43 @@ const providers = [
   { id: "chatgpt", available: false, capabilities: [] }
 ];
 
+
+test("Android build plans declare APK and source outputs with asynchronous agent delivery", () => {
+  const plan = planRequest({ text: "یک اپ اندروید بساز و فایل APK بده", providers });
+  assert.equal(plan.version, 3);
+  assert.deepEqual(plan.expectedOutputs, ["android_apk", "source_project"]);
+  assert.equal(plan.execution.mode, "agent_execution");
+  assert.equal(plan.execution.provider_id, "manus");
+  assert.equal(plan.execution.completion, "asynchronous");
+  assert.equal(plan.execution.requires_user_approval, false);
+  assert.equal(plan.execution.delivery, "telegram_message_and_available_attachments");
+  assert.ok(plan.execution.quality_checks.includes("verify_requested_artifact"));
+});
+
+test("media plans identify the requested file type and validation checks", () => {
+  const imagePlan = planRequest({ text: "یک تصویر بساز", providers });
+  const videoPlan = planRequest({ text: "یک ویدئو کوتاه بساز", providers });
+  assert.deepEqual(imagePlan.expectedOutputs, ["image_file"]);
+  assert.deepEqual(videoPlan.expectedOutputs, ["video_file"]);
+  assert.ok(imagePlan.execution.quality_checks.includes("validate_file_type_and_size"));
+});
+
+test("GitHub review plans explicitly require approval before execution", () => {
+  const plan = planRequest({ text: "یک اپ بساز", explicitBridge: true, providers });
+  assert.equal(plan.execution.mode, "github_review");
+  assert.equal(plan.execution.requires_user_approval, true);
+  assert.equal(plan.execution.delivery, "github_issue_with_telegram_status");
+  assert.ok(plan.execution.quality_checks.includes("require_explicit_approval_before_execution"));
+});
+
+test("direct text answers declare synchronous Telegram delivery", () => {
+  const plan = planRequest({ text: "سلام", providers });
+  assert.equal(plan.execution.mode, "direct_response");
+  assert.equal(plan.execution.completion, "synchronous");
+  assert.equal(plan.execution.delivery, "telegram_message");
+  assert.deepEqual(plan.expectedOutputs, ["text_response"]);
+});
+
 test("general questions use a configured text model instead of consuming agent tasks", () => {
   const plan = planRequest({ text: "این موضوع را برایم توضیح بده", providers });
   assert.equal(plan.intent, "knowledge");

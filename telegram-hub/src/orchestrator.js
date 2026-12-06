@@ -31,6 +31,53 @@ function isBuildRequest(input) {
     || (PATTERNS.codeArtifact.test(input) && PATTERNS.buildAction.test(input));
 }
 
+
+function inferExpectedOutputs(input, intent) {
+  const text = String(input || "");
+  if (intent === "project.build") {
+    if (/(?:apk|اندروید|android)/i.test(text)) return ["android_apk", "source_project"];
+    if (/(?:zip|فایل فشرده|آرشیو)/i.test(text)) return ["project_zip"];
+    return ["source_project"];
+  }
+  if (intent === "media.create") {
+    if (/(?:ویدئو|ویدیو|video)/i.test(text)) return ["video_file"];
+    if (/(?:تصویر|عکس|لوگو|پوستر|image|photo)/i.test(text)) return ["image_file"];
+    if (/(?:صدا|موزیک|audio|music)/i.test(text)) return ["audio_file"];
+    return ["media_file"];
+  }
+  if (intent === "research") return ["research_response"];
+  return ["text_response"];
+}
+
+function buildExecutionContract({ route, provider, intent, expectedOutputs }) {
+  const mode = route === "github" ? "github_review"
+    : route === "manus" ? "agent_execution"
+    : "direct_response";
+  const qualityChecks = route === "github"
+    ? ["review_plan", "require_explicit_approval_before_execution"]
+    : intent === "project.build"
+      ? ["check_source_files", "verify_build_result", "verify_requested_artifact"]
+      : intent === "media.create"
+        ? ["verify_output_file", "validate_file_type_and_size"]
+        : intent === "research"
+          ? ["check_response_completeness"]
+          : ["check_non_empty_response"];
+
+  return Object.freeze({
+    mode,
+    provider_id: provider,
+    requires_user_approval: route === "github",
+    completion: route === "manus" ? "asynchronous" : "synchronous",
+    delivery: route === "github"
+      ? "github_issue_with_telegram_status"
+      : route === "manus"
+        ? "telegram_message_and_available_attachments"
+        : "telegram_message",
+    expected_outputs: Object.freeze([...expectedOutputs]),
+    quality_checks: Object.freeze(qualityChecks)
+  });
+}
+
 /**
  * Automatic intent routing. A manual provider preference may choose between
  * text models, but can never hijack build/media requests or send every message
@@ -104,8 +151,16 @@ export function planRequest({ text, explicitBridge = false, selectedProvider = "
       ? ["dispatch_to_agent", "track_task", "validate_result", "deliver_artifacts"]
       : ["generate_response", "check_non_empty_result", "deliver_response"];
 
+  const expectedOutputs = inferExpectedOutputs(input, intent);
+  const execution = buildExecutionContract({
+    route,
+    provider: route === "github" ? "github-bridge" : route,
+    intent,
+    expectedOutputs
+  });
+
   return Object.freeze({
-    version: 2,
+    version: 3,
     intent,
     complexity: signals.build || signals.media || signals.research ? "multi_step" : "standard",
     route,
@@ -113,7 +168,9 @@ export function planRequest({ text, explicitBridge = false, selectedProvider = "
     reason,
     signals,
     requiredCapabilities: capabilities,
-    steps
+    steps,
+    expectedOutputs,
+    execution
   });
 }
 
