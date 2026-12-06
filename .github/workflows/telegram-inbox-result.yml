@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   deliver:
-    if: github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
+    if: github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.comment.body, '<!-- SYNORA_RESULT_FOR_ISSUE:')
     runs-on: ubuntu-latest
     steps:
       - name: Validate Telegram result delivery secrets
@@ -43,81 +43,92 @@ jobs:
               rm -f "$ledger_file"
               exit 0
             fi
+            receipt="$(jq -c '.ledger.delivery_receipt // {files:[]}' "$ledger_file")"
+          else
+            receipt='{"files":[]}'
           fi
           rm -f "$ledger_file"
 
           update_ledger() {
-            local status="$1" evidence="$2"
+            local status="$1" evidence="$2" receipt_json="$3"
             local payload
-            payload="$(jq -n --arg status "$status" --arg evidence "$evidence" '{stages:{delivery:{status:$status,evidence:$evidence}}}')"
+            payload="$(jq -n --arg status "$status" --arg evidence "$evidence" --argjson receipt "$receipt_json" '{stages:{delivery:{status:$status,evidence:$evidence}},delivery_receipt:$receipt}')"
             curl --fail --silent --show-error --max-time 20 -X POST "$ledger_url" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$payload" >/dev/null
           }
 
-          update_ledger "in_progress" "ارسال نتیجه و پیوست‌ها به تلگرام آغاز شد."
+          update_ledger "in_progress" "ارسال مرحله‌ای نتیجه به تلگرام آغاز شد." "$receipt"
           result_file="$(mktemp)"
           result_code="$(curl --silent --show-error --max-time 45 -o "$result_file" -w "%{http_code}" "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/result" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET")"
           if [ "$result_code" != "200" ] || ! jq -e '.ok == true' "$result_file" >/dev/null; then
-            update_ledger "failed" "دریافت اطلاعات نتیجه یا پیوست‌ها از Preview ناموفق بود."
+            update_ledger "failed" "دریافت اطلاعات نتیجه یا پیوست‌ها از Preview ناموفق بود." "$receipt"
             rm -f "$result_file"
             exit 1
           fi
 
           text="$(printf '%s' "$COMMENT_BODY" | sed '/<!-- SYNORA_RESULT_FOR_ISSUE:/d' | head -c 3500)"
-          if [ -n "$text" ]; then
+          text_message_id="$(jq -r '.text_message_id // empty' <<<"$receipt")"
+          if [ -n "$text" ] && [ -z "$text_message_id" ]; then
             payload="$(jq -n --arg chat_id "$chat_id" --arg text "$text" '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
             response_file="$(mktemp)"
             if ! curl --silent --show-error --max-time 30 -o "$response_file" -H 'Content-Type: application/json' -d "$payload" "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage"; then
-              update_ledger "needs_verification" "پاسخ شبکه هنگام ارسال متن نامشخص بود؛ برای جلوگیری از پیام تکراری ارسال خودکار متوقف شد."
+              update_ledger "needs_verification" "پاسخ شبکه هنگام ارسال متن نامشخص بود؛ ارسال خودکار مجدد متوقف شد." "$receipt"
               rm -f "$response_file" "$result_file"
               exit 1
             fi
             if ! jq -e '.ok == true and (.result.message_id | type == "number")' "$response_file" >/dev/null; then
-              update_ledger "failed" "Telegram ارسال متن را رد کرد؛ شناسه پیام تأیید نشد."
+              update_ledger "failed" "Telegram ارسال متن را رد کرد؛ می‌توان فقط همین مرحله را دوباره اجرا کرد." "$receipt"
               rm -f "$response_file" "$result_file"
               exit 1
             fi
             text_message_id="$(jq -r '.result.message_id' "$response_file")"
+            receipt="$(jq -c --argjson id "$text_message_id" '. + {text_message_id:$id}' <<<"$receipt")"
+            update_ledger "in_progress" "متن نتیجه با message_id تأیید شد؛ ادامه ارسال پیوست‌ها." "$receipt"
             rm -f "$response_file"
-          else
-            text_message_id=""
           fi
 
           attachment_count="$(jq '.attachments | length' "$result_file")"
-          sent_file_ids=()
-          for index in $(seq 0 $((attachment_count - 1))); do
-            attachment_url="$(jq -r ".attachments[$index].url // empty" "$result_file")"
+          for ((index=0; index<attachment_count; index++)); do
             filename="$(jq -r ".attachments[$index].filename // \"output-$index.bin\"" "$result_file")"
+            already_sent="$(jq -r --arg filename "$filename" '[.files[]? | select(.filename == $filename)] | length' <<<"$receipt")"
+            if [ "$already_sent" -gt 0 ]; then
+              echo "Attachment $filename already has a confirmed Telegram message; skipping."
+              continue
+            fi
+            attachment_url="$(jq -r ".attachments[$index].url // empty" "$result_file")"
             if [[ ! "$attachment_url" =~ ^https://([A-Za-z0-9-]+\.)*manuscdn\.com/ ]]; then
-              update_ledger "failed" "نشانی یکی از پیوست‌ها خارج از دامنه امن Manus بود."
+              update_ledger "failed" "نشانی یکی از پیوست‌ها خارج از دامنه امن Manus بود." "$receipt"
               rm -f "$result_file"
               exit 1
             fi
             file_path="$(mktemp)"
             if ! curl --location --fail --silent --show-error --max-time 90 --max-filesize 15728640 -o "$file_path" "$attachment_url"; then
-              update_ledger "failed" "دریافت یکی از فایل‌های خروجی از Manus ناموفق بود."
+              update_ledger "failed" "دریافت فایل $filename از Manus ناموفق بود." "$receipt"
               rm -f "$file_path" "$result_file"
               exit 1
             fi
             file_size="$(wc -c < "$file_path" | tr -d ' ')"
             if [ "$file_size" -le 0 ] || [ "$file_size" -gt 15728640 ]; then
-              update_ledger "failed" "حجم یکی از فایل‌های خروجی خارج از محدوده مجاز بود."
+              update_ledger "failed" "حجم فایل $filename خارج از محدوده مجاز بود." "$receipt"
               rm -f "$file_path" "$result_file"
               exit 1
             fi
             doc_response="$(mktemp)"
             if ! curl --silent --show-error --max-time 60 -o "$doc_response" -F "chat_id=$chat_id" -F "document=@$file_path;filename=$filename" -F "caption=فایل خروجی SYNORA: $filename" "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument"; then
-              update_ledger "needs_verification" "پاسخ شبکه هنگام ارسال فایل نامشخص بود؛ برای جلوگیری از ارسال تکراری، بازیابی خودکار متوقف شد."
+              update_ledger "needs_verification" "پاسخ شبکه هنگام ارسال فایل $filename نامشخص بود؛ ارسال خودکار مجدد متوقف شد." "$receipt"
               rm -f "$file_path" "$doc_response" "$result_file"
               exit 1
             fi
             if ! jq -e '.ok == true and (.result.message_id | type == "number")' "$doc_response" >/dev/null; then
-              update_ledger "failed" "Telegram ارسال یکی از فایل‌ها را رد کرد."
+              update_ledger "failed" "Telegram ارسال فایل $filename را رد کرد؛ مراحل تأییدشده تکرار نمی‌شوند." "$receipt"
               rm -f "$file_path" "$doc_response" "$result_file"
               exit 1
             fi
-            sent_file_ids+=( "$(jq -r '.result.message_id' "$doc_response")" )
+            file_message_id="$(jq -r '.result.message_id' "$doc_response")"
+            receipt="$(jq -c --arg filename "$filename" --argjson id "$file_message_id" '.files = ((.files // []) + [{filename:$filename,message_id:$id}] | unique_by(.filename))' <<<"$receipt")"
+            update_ledger "in_progress" "فایل $filename با Telegram message_id تأیید شد." "$receipt"
             rm -f "$file_path" "$doc_response"
           done
-          update_ledger "completed" "ارسال متن و $attachment_count فایل با تأیید Telegram Bot API انجام شد؛ شناسه پیام متن: ${text_message_id:-none}؛ شناسه فایل‌ها: ${sent_file_ids[*]:-none}."
+
+          update_ledger "completed" "تمام متن و $attachment_count فایل با تأیید Telegram Bot API تحویل شدند؛ رسید هر پیام در دفتر وظایف ذخیره شد." "$receipt"
           rm -f "$result_file"
-          echo "Telegram text and $attachment_count document(s) confirmed by Bot API."
+          echo "Telegram text and $attachment_count document(s) confirmed; per-message receipts persisted."
