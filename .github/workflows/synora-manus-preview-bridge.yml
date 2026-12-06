@@ -1,7 +1,7 @@
 name: SYNORA Manus Preview Bridge
 on:
   push:
-    branches: [rebuild/telegram-hub-v1]
+    branches: [rebuild/telegram-hub-v1, feature/synora-approval-gate-20261206]
     paths:
       - .github/workflows/synora-manus-preview-bridge.yml
   issues:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   send-to-manus-preview:
-    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.issue.labels.*.name, 'SYNORA-APPROVED')
+    if: github.event_name == 'issues' && github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.issue.labels.*.name, 'SYNORA-APPROVED')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
