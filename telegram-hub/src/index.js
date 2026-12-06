@@ -1172,7 +1172,7 @@ async function handleManusWebhook(request, env) {
           telegramSend(env, job.chatId, "برخی فایل‌ها به‌صورت پیوست ارسال نشدند؛ لینک دریافت مستقیم:\n" + fallbackLinks.join("\n")));
       }
 
-      const expectsArtifact = requestExpectsArtifact(job.text);
+
       const archiveVerified = sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
         && committedAttachments.every(item => item.verification?.githubIntegrity === true);
       const deliveryVerified = sourceAttachments.length > 0 && deliveredIndices.size === sourceAttachments.length;
