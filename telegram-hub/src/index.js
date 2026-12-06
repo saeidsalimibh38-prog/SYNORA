@@ -926,6 +926,10 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     }
   }
   const routedProject = projectResolution.project || null;
+  if (routedProject?.lifecycleStatus === "paused") {
+    await telegramSend(env, message.chat.id, "این پروژه در SYNORA متوقف است. از بخش مدیریت پروژه، «ازسرگیری» را بزن یا یک پروژه جدید انتخاب کن. Task خارجی در Manus تغییری نکرده است.");
+    return { accepted: false, reason: "project_paused" };
+  }
   const armedContinuation = Boolean(routedProject?.continuationArmed === true);
   const basePlan = planCoreRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: configuredProviders, context: { channel: "telegram" } });
   let plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
@@ -1810,14 +1814,85 @@ async function sendProjectStatus(env, chatId, project, isActive) {
   let status = project.state || "نامشخص";
   if (project.taskId) { try { const detail = await getManusTaskDetail(env, project.taskId); status = detail.task?.status || status; } catch {} }
   const labels = { running: "در حال اجرا", waiting: "منتظر پاسخ", stopped: "متوقف‌شده", error: "خطا", completed: "آخرین مرحله تکمیل شده", new: "در انتظار اولین درخواست" };
-  const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") + "\nبرای ادامه همین پروژه، دکمه ادامه را بزن." : project.provider ? "\nعامل پروژه: " + project.provider + (project.model ? "\nمدل: " + project.model : "") + "\nتاریخچه مکالمه این پروژه ذخیره شده است." : "\nهنوز عامل یا Task برای این پروژه ثبت نشده است.";
-  const keyboard = (project.taskId || project.provider || project.githubIssueUrl) ? { inline_keyboard: [
+  const lifecycleLabel = project.lifecycleStatus === "paused" ? "⏸ متوقف در SYNORA" : "▶️ فعال";
+  const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") : project.provider ? "\nعامل پروژه: " + project.provider + (project.model ? "\nمدل: " + project.model : "") : "\nهنوز عامل یا Task برای این پروژه ثبت نشده است.";
+  const activity = Number(project.activityAt || project.updatedAt || project.createdAt || 0);
+  const activityText = activity ? new Date(activity).toLocaleString("fa-IR") : "ثبت نشده";
+  const githubText = project.githubRepo ? "\nGitHub: " + project.githubRepo + "\nشاخه: " + project.githubBranch + (project.githubUrl ? "\n" + project.githubUrl : "") : "";
+  const descriptionText = project.description ? "\nتوضیحات: " + project.description : "";
+  const keyboard = { inline_keyboard: [
     ...(project.githubIssueUrl ? [[{ text: "🐙 باز کردن Issue اصلی GitHub", url: project.githubIssueUrl }]] : []),
-    [{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }],
-    ...(project.provider === "gemini" || project.provider === "openrouter" ? [[{ text: "🗂 مشاهده تاریخچه گفتگو", callback_data: "project:history:" + project.id }]] : []),
-    ...(project.taskId ? [[{ text: "📨 مشاهده پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] : [])
-  ] } : undefined;
-  await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name + "\nوضعیت: " + (labels[status] || status) + taskInfo, keyboard);
+    [{ text: "⚙️ مدیریت چرخه عمر", callback_data: "project:manage:" + project.id }],
+    [{ text: project.lifecycleStatus === "paused" ? "▶️ ازسرگیری پروژه" : "⏸ توقف پروژه", callback_data: "project:" + (project.lifecycleStatus === "paused" ? "resume:" : "pause:") + project.id }],
+    [{ text: "🕘 آخرین فعالیت و خروجی", callback_data: "project:latest:" + project.id }, { text: "📚 تاریخچه پروژه", callback_data: "project:history:" + project.id }],
+    ...((project.taskId || project.provider) ? [[{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }]] : []),
+    ...(project.taskId ? [[{ text: "📨 پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] : [])
+  ] };
+  await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name
+    + "\nوضعیت Task: " + (labels[status] || status) + "\nوضعیت چرخه عمر: " + lifecycleLabel
+    + "\nآخرین فعالیت: " + activityText + descriptionText + githubText + taskInfo, keyboard);
+}
+
+async function sendProjectManagement(env, chatId, project) {
+  const paused = project.lifecycleStatus === "paused";
+  await telegramSend(env, chatId,
+    "⚙️ مدیریت پروژه: " + project.name
+    + "\nتوضیحات: " + (project.description || "ثبت نشده")
+    + "\nوضعیت: " + (paused ? "متوقف" : "فعال")
+    + "\nمخزن: " + (project.githubRepo || "متصل نیست")
+    + "\nشاخه: " + (project.githubBranch || "ثبت نشده")
+    + "\n\nبرای تغییر نام: /project_rename نام جدید"
+    + "\nبرای توضیحات: /project_description توضیحات پروژه"
+    + "\nبرای اتصال GitHub: /project_link owner/repository branch"
+    + "\nاین فرمان‌ها روی پروژه فعال اعمال می‌شوند؛ ابتدا پروژه را انتخاب کن.",
+    { inline_keyboard: [
+      [{ text: paused ? "▶️ ازسرگیری" : "⏸ توقف", callback_data: "project:" + (paused ? "resume:" : "pause:") + project.id }],
+      [{ text: "✏️ تغییر نام", callback_data: "project:rename:" + project.id }, { text: "📝 توضیحات", callback_data: "project:description:" + project.id }],
+      [{ text: "🔗 اتصال GitHub", callback_data: "project:github:" + project.id }],
+      [{ text: "🕘 آخرین فعالیت و خروجی", callback_data: "project:latest:" + project.id }],
+      [{ text: "📚 تاریخچه کامل پروژه", callback_data: "project:history:" + project.id }],
+      [{ text: "🔗 حذف پیوند GitHub", callback_data: "project:github-unlink:" + project.id }],
+      [{ text: "📌 نمایش وضعیت پروژه", callback_data: "project:status:" + project.id }]
+    ] });
+}
+
+async function sendProjectHistory(env, chatId, ownerId, projectId) {
+  const query = "?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId);
+  const result = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/history" + query);
+  const lines = ["📚 تاریخچه پروژه: " + result.project.name];
+  if (result.project.description) lines.push("توضیحات: " + result.project.description);
+  lines.push("وضعیت: " + (result.project.lifecycleStatus === "paused" ? "متوقف" : "فعال"));
+  if (result.project.githubRepo) lines.push("GitHub: " + result.project.githubRepo + " · " + result.project.githubBranch);
+  for (const event of result.project.lifecycleHistory || []) {
+    lines.push("• " + new Date(event.at).toLocaleString("fa-IR") + " — " + event.type + (event.detail ? ": " + event.detail : ""));
+  }
+  if ((result.jobs || []).length) {
+    lines.push("", "درخواست‌ها و خروجی‌های اخیر:");
+    for (const job of result.jobs) {
+      lines.push("\n• " + new Date(job.createdAt || job.updatedAt || Date.now()).toLocaleString("fa-IR")
+        + " — " + (job.state || "نامشخص") + " · " + (job.provider || "عامل نامشخص")
+        + "\nدرخواست: " + String(job.text || "").slice(0, 240)
+        + (job.resultMessage ? "\nخروجی: " + job.resultMessage.slice(0, 900) : "")
+        + (job.attachments?.length ? "\nفایل‌ها: " + job.attachments.map(item => item.file_name).join("، ") : ""));
+    }
+  } else if ((result.conversation || []).length) {
+    lines.push("", "گفت‌وگوی ذخیره‌شده:");
+    for (const item of result.conversation.slice(-20)) lines.push((item.role === "assistant" ? "پاسخ: " : "درخواست: ") + String(item.content || "").slice(0, 500));
+  } else lines.push("", "هنوز تاریخچه اجرایی ثبت نشده است.");
+  await telegramSendLongText(env, chatId, lines.join("\n").slice(0, 12000), "");
+}
+
+async function sendProjectLatest(env, chatId, ownerId, projectId) {
+  const query = "?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId);
+  const result = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/history" + query);
+  const job = result.jobs?.[0];
+  if (!job) { await telegramSend(env, chatId, "برای این پروژه هنوز فعالیت یا خروجی ثبت نشده است."); return; }
+  const lines = ["🕘 آخرین فعالیت پروژه: " + result.project.name,
+    "وضعیت: " + job.state, "عامل: " + (job.provider || "نامشخص"),
+    "درخواست: " + String(job.text || "").slice(0, 1200)];
+  if (job.resultMessage) lines.push("", "آخرین خروجی:", job.resultMessage.slice(0, 5000));
+  if (job.attachments?.length) lines.push("", "فایل‌های خروجی:", ...job.attachments.map(item => "• " + item.file_name + (item.url ? "\n" + item.url : "")));
+  await telegramSendLongText(env, chatId, lines.join("\n").slice(0, 10000), "");
 }
 
 async function fetchTelegramGitHubProjectIssue(env, issueNumber, withComments = false) {
@@ -2292,6 +2367,7 @@ async function handleTelegramCallback(query, env) {
     const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const rows = result.projects.slice(0, 12).flatMap(project => [
       [{ text: (active.project?.id === project.id ? "● " : "") + project.name.slice(0, 34), callback_data: "project:select:" + project.id }],
+      [{ text: "⚙️ مدیریت " + project.name.slice(0, 22), callback_data: "project:manage:" + project.id }],
       ...((project.taskId || project.provider) ? [[{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }]] : []),
       [{ text: "حذف", callback_data: "project:delete:" + project.id }]
     ]);
@@ -2314,19 +2390,53 @@ async function handleTelegramCallback(query, env) {
   }
   if (data.startsWith("project:history:")) {
     const projectId = data.slice("project:history:".length);
+    try { await sendProjectHistory(env, chatId, ownerId, projectId); }
+    catch (error) { await telegramSend(env, chatId, "دریافت تاریخچه پروژه ناموفق بود: " + String(error?.code || "PROJECT_HISTORY_FAILED")); }
+    return;
+  }
+  if (data.startsWith("project:manage:")) {
+    const projectId = data.slice("project:manage:".length);
     const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = (listed.projects || []).find(item => item.id === projectId);
-    if (!project || !["gemini", "groq", "openrouter"].includes(project.provider)) {
-      await telegramSend(env, chatId, "تاریخچه متنی این پروژه پیدا نشد.");
-      return;
-    }
-    const entries = Array.isArray(project.conversation) ? project.conversation : [];
-    if (!entries.length) {
-      await telegramSend(env, chatId, "هنوز گفتگویی در این پروژه ذخیره نشده است.");
-      return;
-    }
-    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\n\n");
-    await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\\n\\n" + transcript, "");
+    if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
+    await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: false });
+    await sendProjectManagement(env, chatId, project);
+    return;
+  }
+  if (data.startsWith("project:pause:") || data.startsWith("project:resume:")) {
+    const operation = data.startsWith("project:pause:") ? "pause" : "resume";
+    const projectId = data.slice(("project:" + operation + ":").length);
+    const result = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/lifecycle", "POST", { chatId, ownerId, operation });
+    await telegramSend(env, chatId, operation === "pause"
+      ? "⏸ پروژه در SYNORA متوقف شد. Task خارجی در Manus دست‌کاری نشده است."
+      : "▶️ پروژه در SYNORA ازسرگرفته شد؛ اکنون می‌توانی ادامه درخواست را بفرستی.");
+    await sendProjectStatus(env, chatId, result.project, false);
+    return;
+  }
+  if (data.startsWith("project:latest:")) {
+    const projectId = data.slice("project:latest:".length);
+    try { await sendProjectLatest(env, chatId, ownerId, projectId); }
+    catch (error) { await telegramSend(env, chatId, "دریافت آخرین خروجی ناموفق بود: " + String(error?.code || "PROJECT_LATEST_FAILED")); }
+    return;
+  }
+  if (data.startsWith("project:github-unlink:")) {
+    const projectId = data.slice("project:github-unlink:".length);
+    const result = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/lifecycle", "POST", { chatId, ownerId, operation: "github_unbind" });
+    await telegramSend(env, chatId, "پیوند GitHub از مشخصات پروژه برداشته شد؛ هیچ مخزن یا شاخه‌ای در GitHub تغییر نکرد.");
+    await sendProjectManagement(env, chatId, result.project);
+    return;
+  }
+  if (data.startsWith("project:rename:") || data.startsWith("project:description:") || data.startsWith("project:github:")) {
+    const prefix = data.startsWith("project:rename:") ? "project:rename:" : data.startsWith("project:description:") ? "project:description:" : "project:github:";
+    const projectId = data.slice(prefix.length);
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const project = (listed.projects || []).find(item => item.id === projectId);
+    if (!project) { await telegramSend(env, chatId, "پروژه پیدا نشد."); return; }
+    await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: false });
+    const instruction = prefix === "project:rename:" ? "نام جدید را با این قالب بفرست:\n/project_rename نام جدید"
+      : prefix === "project:description:" ? "توضیحات جدید را با این قالب بفرست:\n/project_description توضیحات پروژه"
+      : "مخزن و شاخه را با این قالب بفرست:\n/project_link owner/repository branch";
+    await telegramSend(env, chatId, instruction);
     return;
   }
   if (data.startsWith("project:continue:")) {
@@ -2988,6 +3098,37 @@ export default {
         await telegramSend(env, message.chat.id, "دریافت گزارش از طریق لینک انجام نشد. لطفاً از فرمان /ledger در گروه استفاده کن.", null);
         return json({ ok: false, ledger: false, error: String(error?.message || "LEDGER_DEEP_LINK_FAILED").slice(0, 120) }, 502);
       }
+    }
+
+    // Project lifecycle commands operate only on the owner's selected project.
+    const lifecycleCommand = raw.match(/^\\/project_(rename|description|link|unlink|pause|resume)(?:@\\w+)?(?:\\s+([\\s\\S]+))?$/i);
+    if (lifecycleCommand) {
+      const action = lifecycleCommand[1].toLowerCase();
+      const value = String(lifecycleCommand[2] || "").trim();
+      const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id));
+      if (!active.project) {
+        await telegramSend(env, message.chat.id, "ابتدا از فهرست پروژه‌ها یک پروژه را انتخاب کن.");
+        return json({ ok: true, projectLifecycle: false, reason: "no_active_project" });
+      }
+      let operation, extra = {};
+      if (action === "rename") { operation = "rename"; extra.name = value; }
+      else if (action === "description") { operation = "description"; extra.description = value; }
+      else if (action === "link") {
+        const parts = value.split(/\\s+/);
+        operation = "github_bind"; extra.repository = parts[0] || ""; extra.branch = parts.slice(1).join(" ");
+      } else if (action === "unlink") operation = "github_unbind";
+      else operation = action;
+      try {
+        const saved = await stateRequest(env, "/projects/" + encodeURIComponent(active.project.id) + "/lifecycle", "POST", {
+          chatId: message.chat.id, ownerId: message.from.id, operation, ...extra
+        });
+        await telegramSend(env, message.chat.id, "✅ تغییر پروژه ثبت شد.\nنام: " + saved.project.name
+          + "\nوضعیت: " + (saved.project.lifecycleStatus === "paused" ? "متوقف" : "فعال")
+          + (saved.project.githubRepo ? "\nGitHub: " + saved.project.githubRepo + " · " + saved.project.githubBranch : ""));
+      } catch (error) {
+        await telegramSend(env, message.chat.id, "تغییر پروژه ثبت نشد. قالب‌ها:\n/project_rename نام جدید\n/project_description توضیحات\n/project_link owner/repository branch\nعلت: " + String(error?.code || "PROJECT_UPDATE_FAILED"));
+      }
+      return json({ ok: true, projectLifecycle: true });
     }
 
     // Hierarchical persistent reply-keyboard actions.
