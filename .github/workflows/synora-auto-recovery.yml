@@ -33,9 +33,10 @@ jobs:
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           REPOSITORY: ${{ github.repository }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
-          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" --jq '.[] | select(.pull_request == null) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | .number')"
+          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" | jq -r --arg owner "$REPOSITORY_OWNER" '.[] | select(.pull_request == null) | select(.user.login == $owner) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | .number')"
           if [ -z "$candidates" ]; then
             echo "No eligible open SYNORA execution issues."
             exit 0
@@ -71,7 +72,7 @@ jobs:
             fi
 
             marker="<!-- SYNORA_RESULT_FOR_ISSUE:$issue_number -->"
-            existing="$(gh api --paginate "repos/$REPOSITORY/issues/$issue_number/comments?per_page=100" --jq --arg marker "$marker" '.[] | select(.body | contains($marker)) | .id' | head -n1)"
+            existing="$(gh api --paginate "repos/$REPOSITORY/issues/$issue_number/comments?per_page=100" | jq -r --arg marker "$marker" '.[] | select(.body | contains($marker)) | .id' | head -n1)"
             if [ -n "$existing" ]; then
               comment_id="$existing"
               echo "Result comment already exists for issue #$issue_number; not posting a duplicate."
