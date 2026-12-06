@@ -28,8 +28,8 @@ jobs:
           set -euo pipefail
           echo "Waiting in run-ID order so only one Manus write task uses synora-workspace at a time."
           for attempt in $(seq 1 1200); do
-            runs="$(gh api "repos/$REPOSITORY/actions/workflows/synora-manus-preview-bridge.yml/runs?status=in_progress&per_page=100")"
-            older="$(jq --argjson current "$CURRENT_RUN_ID" '[.workflow_runs[] | select(.id < $current)] | length' <<< "$runs")"
+            runs="$(gh api "repos/$REPOSITORY/actions/workflows/synora-manus-preview-bridge.yml/runs?per_page=100")"
+            older="$(jq --argjson current "$CURRENT_RUN_ID" '[.workflow_runs[] | select(.id < $current and (.status == "in_progress" or .status == "queued"))] | length' <<< "$runs")"
             if [ "$older" -eq 0 ]; then
               echo "Workspace turn acquired for run $CURRENT_RUN_ID."
               exit 0
