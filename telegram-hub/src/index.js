@@ -10,6 +10,7 @@ import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegr
 import { validateArtifact } from "./artifact-validation.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
+import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -52,6 +53,7 @@ function buildCommandsHelp() {
     "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
     "/workspace — فهرست پروژه‌های ذخیره‌شده در Workspace.",
     "/workspace SLUG — مشاهده مشخصات یک پروژه ذخیره‌شده.",
+    "/guardian — بررسی سلامت GitHub، Workspace و GitHub Actions.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -99,7 +101,8 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "status", description: "پیگیری درخواست با شناسه آن" },
     { command: "ledger", description: "نمایش مراحل و رسیدهای تحویل درخواست" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" },
-    { command: "workspace", description: "فهرست یا مشاهده پروژه‌های Workspace" }
+    { command: "workspace", description: "فهرست یا مشاهده پروژه‌های Workspace" },
+    { command: "guardian", description: "گزارش سلامت GitHub و Workspace" }
   ];
   const scopes = [
     { type: "all_group_chats" },
@@ -1501,6 +1504,7 @@ async function handleTelegramCallback(query, env) {
     await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل‌ها، پروژه‌های متصل به GitHub و راهنمای SYNORA.", sectionKeyboard([
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
+      [{ text: "🛡 بررسی سلامت SYNORA (Guardian)", callback_data: "guardian:run" }],
       [{ text: "🛠 بررسی سلامت فرمان‌های بات", callback_data: "commands:check" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
     ]));
@@ -1565,6 +1569,16 @@ async function handleTelegramCallback(query, env) {
     await fetchTelegramGitHubProjectIssue(env, project.githubIssueNumber);
     await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: true });
     await telegramSend(env, chatId, "مسیر پروژه فعال شد: " + project.name + "\nدرخواست بعدی و فایل‌های پیوست‌شده به همین پروژه متصل می‌شوند و در همان Issue اصلی GitHub ثبت خواهند شد. حالا درخواستت را بفرست.");
+    return;
+  }
+  if (data === "guardian:run") {
+    await telegramSend(env, chatId, "🛡 در حال بررسی سلامت GitHub، Workspace و Workflowها...");
+    try {
+      const report = await runGuardianCheck(env, value => stateRequest(env, "/guardian", "POST", value));
+      await telegramSendLongText(env, chatId, formatGuardianReport(report), mainKeyboard());
+    } catch (error) {
+      await telegramSend(env, chatId, "❌ بررسی Guardian انجام نشد. کد خطا: " + String(error?.code || "GUARDIAN_CHECK_FAILED").slice(0, 100), mainKeyboard());
+    }
     return;
   }
   if (data === "commands:check") {
@@ -2284,6 +2298,16 @@ export default {
         await telegramSend(env, message.chat.id, messageText);
       }
       return json({ ok: true, workspace: true, reference: reference || null });
+    }
+    if (/^\\/guardian(?:@\\w+)?$/i.test(raw)) {
+      try {
+        const report = await runGuardianCheck(env, value => stateRequest(env, "/guardian", "POST", value));
+        await telegramSendLongText(env, message.chat.id, formatGuardianReport(report), mainKeyboard());
+        return json({ ok: true, guardian: report.status });
+      } catch (error) {
+        await telegramSend(env, message.chat.id, "❌ بررسی Guardian انجام نشد. کد خطا: " + String(error?.code || "GUARDIAN_CHECK_FAILED").slice(0, 100));
+        return json({ ok: false, error: "GUARDIAN_CHECK_FAILED" }, 502);
+      }
     }
     if (raw === "/models" || raw.startsWith("/models@")) {
       const lines = listProviders(env).map(provider => {
