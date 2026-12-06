@@ -19,3 +19,15 @@ This repository uses one persistent project workspace branch:
 ## Existing work
 
 The calculator experiment already exists under `experiments/calculator/`. Keep it intact. New projects belong beside it, not inside it.
+
+## Project memory and continuity
+
+1. Treat `experiments/PROJECT_INDEX.md` as the workspace project registry. Read it before starting any request that may create, update, or continue a project.
+2. Before deciding to create a new project, inspect the likely existing project folder, its README, its `SYNORA_PROJECT.json` manifest (if present), and recent Git history. Reuse an existing project only when the user's request clearly refers to it; otherwise create a separate descriptive folder.
+3. Every project folder must contain a `SYNORA_PROJECT.json` manifest. Keep it factual and update it whenever project scope, status, latest commit, tests, or deliverables change.
+4. Update `experiments/PROJECT_INDEX.md` in the same commit as the project changes. The index is a concise map; the project manifest is the detailed record.
+5. A project may be marked `completed` only when its requested work is committed, relevant tests pass, and claimed deliverables are verified. Otherwise use `in_progress`, `blocked`, or `needs_verification`.
+6. Record test commands and exact results. Never carry forward an old passing test result as if it were run during the current task.
+7. Record artifact paths as repository-relative paths and include a verified flag. A local temporary path or an unverified download URL is not a delivered artifact.
+8. Preserve project history. Do not overwrite another project’s manifest, delete old project folders, or silently repurpose an existing project.
+9. Never put API keys, passwords, access tokens, private user data, or other secrets in project manifests, the project index, commit messages, or reports.
