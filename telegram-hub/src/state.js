@@ -582,8 +582,7 @@ export class HubState {
           job.selfCorrection = job.selfCorrection || { attempts: 0, status: "idle" };
           const correction = job.selfCorrection;
           if (input.action === "claim") {
-            if (correction.status === "sending" || correction.status === "requested"
-              || correction.status === "review" || correction.attempts >= 2) {
+            if (correction.status === "sending" || correction.status === "review" || correction.attempts >= 2) {
               return { acquired: false, correction };
             }
             correction.attempts += 1;
