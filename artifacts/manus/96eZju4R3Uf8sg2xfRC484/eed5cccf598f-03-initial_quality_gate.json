@@ -1,0 +1,16 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "task_id": "96eZju4R3Uf8sg2xfRC484",
+  "stage": "initial_quality_gate",
+  "result": "REJECTED",
+  "reason": "Independent schema gate requires status == completed; observed pending",
+  "observed_fields": {
+    "project": "SYNORA_SELF_CORRECTION_PROOF_2026",
+    "test": "real self-correction proof",
+    "version": "v1-pending",
+    "status": "pending"
+  },
+  "initial_sha256": "c3714aa59a2c776cba3f7c05aeeaddeaa1f3169a33b47616efea03eae0c6a059",
+  "initial_zip_health": "PASS",
+  "attempts": 1
+}
