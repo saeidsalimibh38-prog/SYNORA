@@ -605,11 +605,14 @@ async function reportLedger(message, env) {
 }
 
 async function reportLatestLedger(message, env) {
-  const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
-    + "&ownerId=" + encodeURIComponent(String(message.from.id));
-  const result = await stateRequest(env, "/jobs" + query);
   const explicitId = extractLedgerJobId(message.text);
-  const job = explicitId ? { id: explicitId } : selectLedgerJob(result.jobs || [], message.text);
+  let job = explicitId ? { id: explicitId } : null;
+  if (!job) {
+    const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
+      + "&ownerId=" + encodeURIComponent(String(message.from.id));
+    const result = await stateRequest(env, "/jobs" + query);
+    job = selectLedgerJob(result.jobs || [], message.text);
+  }
   if (!job) {
     await telegramSend(env, message.chat.id, "درخواست ثبت‌شده‌ای برای این موضوع پیدا نکردم. اگر شناسه پیگیری را داری، /ledger شناسه را بفرست.");
     return;
