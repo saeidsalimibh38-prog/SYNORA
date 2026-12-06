@@ -19,7 +19,7 @@ import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from ".
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
-import { buildReplyHistory, isSynoraReply } from "./reply-context.js";
+import { buildReplyHistory, buildReplyPrompt, isSynoraReply } from "./reply-context.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -848,7 +848,7 @@ async function getSelectedProvider(env) {
   return setting.mode === "manual" ? (setting.provider || "auto") : "auto";
 }
 
-async function submitToTextProvider(job, provider, env, fallbackProvider = null, onProgress = async () => {}, history = [], modelOverride = null, projectId = null) {
+async function submitToTextProvider(job, provider, env, fallbackProvider = null, onProgress = async () => {}, history = [], modelOverride = null, projectId = null, promptOverride = null) {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   const candidates = [...new Set([provider, fallbackProvider].filter(Boolean))];
@@ -856,7 +856,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
   for (const candidate of candidates) {
     try {
       await onProgress("⏳ " + candidate + " در حال پاسخ‌گویی است...").catch(() => {});
-      const result = await createAgentGateway(env).generateText(candidate, job.text, history, modelOverride);
+      const result = await createAgentGateway(env).generateText(candidate, promptOverride || job.text, history, modelOverride);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
         eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: [],
         projectId
@@ -1054,7 +1054,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
   await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه آماده شد؛ منبع=" + replyContext.source + "؛ پیام‌های تاریخچه=" + history.length + "؛ طول پاسخ قبلی=" + replyContext.answerChars + " نویسه.");
   await setExecutionStep(env, saved.job.id, "execute", "running", "مدل متنی در حال پاسخ‌گویی است.");
-  const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id);
+  const providerPrompt = buildReplyPrompt(text, replyContext);\n  const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id, providerPrompt);
   await updateCoordinatorTask(env, job.id, "respond", "completed", "پاسخ از مدل اصلی دریافت شد.", String(job.resultMessage || "").slice(0, 8000));
   await setExecutionStep(env, job.id, "execute", "completed", "پاسخ از مدل دریافت شد.");
 
