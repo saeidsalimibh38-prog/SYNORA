@@ -506,11 +506,15 @@ export class HubState {
           project.githubRepo = repository;
           project.githubBranch = branch;
           project.githubUrl = "https://github.com/" + repository + "/tree/" + branch.split("/").map(encodeURIComponent).join("/");
+          project.githubVerifiedAt = Number(input.verifiedAt) || null;
+          project.githubDefaultBranch = String(input.defaultBranch || "").slice(0, 200) || null;
           event = { type: "github_bound", at: now, detail: repository + " · " + branch };
         } else if (operation === "github_unbind") {
           project.githubRepo = null;
           project.githubBranch = null;
           project.githubUrl = null;
+          project.githubVerifiedAt = null;
+          project.githubDefaultBranch = null;
           event = { type: "github_unbound", at: now, detail: "GitHub repository reference removed from project." };
         } else {
           return json({ ok: false, error: "unsupported_project_operation" }, 400);
@@ -527,6 +531,7 @@ export class HubState {
         if (String(input.chatId) !== project.chatId || String(input.ownerId) !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
         project.continuationArmed = input.continueNext === true;
         project.updatedAt = Date.now();
+
         await this.ctx.storage.put("project:" + project.id, project);
         await this.ctx.storage.put("activeProject:" + project.chatId + ":" + project.ownerId, project.id);
         return json({ ok: true, project });
@@ -583,6 +588,7 @@ export class HubState {
         project.lastJobId = job.id;
         project.state = "running";
         project.updatedAt = Date.now();
+
         await txn.put("job:" + jobId, job);
         await txn.put("project:" + project.id, project);
         await txn.put("task:" + project.taskId, job.id);
@@ -985,6 +991,7 @@ export class HubState {
                 project.state = "running";
                 if (project.name === "پروژه جدید") project.name = String(input.projectName || job.text).replace(/\s+/g, " ").slice(0, 70);
                 project.updatedAt = Date.now();
+
                 await txn.put("project:" + project.id, project);
               }
             }
@@ -1135,6 +1142,7 @@ export class HubState {
               }
               project.lastJobId = job.id;
               project.updatedAt = Date.now();
+
               await txn.put("project:" + project.id, project);
             }
           }
