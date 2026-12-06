@@ -560,7 +560,7 @@ async function submitToManus(job, env, project, attachmentDocument = null, execu
         throw new Error("WORKSPACE_PROJECT_IDENTITY_MISMATCH");
       }
     }
-    const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {}, workspaceProject);
+    const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {}, workspaceProject, project);
     const coordinatedPrompt = executionBrief ? projectPrompt + "\n\nSYNORA MULTI-AGENT REVIEW RESULTS:\n" + executionBrief : projectPrompt;
     const taskText = uploaded ? buildAttachmentTaskPrompt(coordinatedPrompt, uploaded.filename) : coordinatedPrompt;
     if (project && !project.workspaceProjectId) {
