@@ -249,9 +249,7 @@ export async function listManusTaskArtifactsFromGitHub(env, taskId, branch) {
 
 export async function saveManusAttachmentsToGitHub(env, taskId, attachments, branch = null) {
   const token = env?.GITHUB_ACTIONS_TOKEN;
-  if (typeof token !== "string" || !token.trim()) {
-    throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
-  }
+  if (typeof token !== "string" || !token.trim()) throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
   const safeTaskId = String(taskId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
   if (!safeTaskId) throw bridgeError("INVALID_MANUS_TASK_ID");
   const items = Array.isArray(attachments) ? attachments.slice(0, 10) : [];
@@ -260,102 +258,92 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
 
   for (let index = 0; index < items.length; index++) {
     const item = items[index] || {};
-    let downloadUrl;
-    try {
-      downloadUrl = new URL(String(item.url || ""));
-    } catch {
-      throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
-    }
-    if (downloadUrl.protocol !== "https:" || downloadUrl.username || downloadUrl.password) {
-      throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
-    }
-    const declaredSize = Number(item.size_bytes || 0);
-    if (declaredSize > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
-
-    const download = await fetch(downloadUrl.href, {
-      method: "GET",
-      redirect: "follow",
-      signal: AbortSignal.timeout(25000)
-    });
-    if (!download.ok) throw bridgeError("MANUS_ATTACHMENT_DOWNLOAD_FAILED", download.status);
-    const finalUrl = new URL(download.url || downloadUrl.href);
-    if (finalUrl.protocol !== "https:") throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
-    const contentLength = Number(download.headers.get("content-length") || declaredSize || 0);
-    if (contentLength > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
-
-    const bytes = new Uint8Array(await download.arrayBuffer());
-    if (!bytes.length) throw bridgeError("MANUS_ATTACHMENT_EMPTY");
-    if (bytes.length > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
-    totalBytes += bytes.length;
-    if (totalBytes > 40 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENTS_TOTAL_TOO_LARGE");
-
     const filename = safeArtifactName(item.file_name || item.filename);
-    const validation = await validateArtifact({
-      fileName: filename,
-      mimeType: download.headers.get("content-type") || item.mime_type || "application/octet-stream",
-      bytes
-    });
-    if (!validation.ok) throw bridgeError("MANUS_ARTIFACT_VALIDATION_FAILED_" + validation.error.toUpperCase());
-    const expectedBlobSha = await gitBlobSha(bytes);
-    const expectedSha256 = await sha256Hex(bytes);
-    const path = "artifacts/manus/" + safeTaskId + "/" + expectedSha256.slice(0, 12) + "-" + String(index + 1).padStart(2, "0") + "-" + filename;
-    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-    const apiPath = "https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath;
-    const branchQuery = branch ? "?ref=" + encodeURIComponent(String(branch)) : "";
-    const response = await fetch(apiPath + branchQuery, {
-      method: "PUT",
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: "Bearer " + token.trim(),
-        "content-type": "application/json",
-        "user-agent": "SYNORA-Manus-Artifact-Relay",
-        "x-github-api-version": "2022-11-28"
-      },
-      body: JSON.stringify({
-        message: "Add Manus output " + filename + " for task " + safeTaskId,
-        content: bytesToBase64(bytes),
-        ...(branch ? { branch: String(branch) } : {})
-      }),
-      signal: AbortSignal.timeout(25000)
-    });
-    let data = await response.json().catch(() => ({}));
-    if (response.status === 422) {
-      // A webhook retry may arrive after GitHub committed the file but before Telegram delivery completed.
-      const existing = await fetch(apiPath + branchQuery, {
+    try {
+      let downloadUrl;
+      try { downloadUrl = new URL(String(item.url || "")); }
+      catch { throw bridgeError("MANUS_ATTACHMENT_URL_INVALID"); }
+      if (downloadUrl.protocol !== "https:" || downloadUrl.username || downloadUrl.password) throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
+      const declaredSize = Number(item.size_bytes || 0);
+      if (declaredSize > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
+      const download = await fetch(downloadUrl.href, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(25000) });
+      if (!download.ok) throw bridgeError("MANUS_ATTACHMENT_DOWNLOAD_FAILED", download.status);
+      const finalUrl = new URL(download.url || downloadUrl.href);
+      if (finalUrl.protocol !== "https:") throw bridgeError("MANUS_ATTACHMENT_URL_INVALID");
+      const contentLength = Number(download.headers.get("content-length") || declaredSize || 0);
+      if (contentLength > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
+      const bytes = new Uint8Array(await download.arrayBuffer());
+      if (!bytes.length) throw bridgeError("MANUS_ATTACHMENT_EMPTY");
+      if (bytes.length > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
+      totalBytes += bytes.length;
+      if (totalBytes > 40 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENTS_TOTAL_TOO_LARGE");
+
+      const validation = await validateArtifact({
+        fileName: filename,
+        mimeType: download.headers.get("content-type") || item.mime_type || "application/octet-stream",
+        bytes
+      });
+      // A deliberately-invalid earlier revision (for example v1/pending) is
+      // still archived as audit evidence. Its failed validation must not stop
+      // the corrected v2 artifact from being archived and checked independently.
+      const expectedBlobSha = await gitBlobSha(bytes);
+      const expectedSha256 = await sha256Hex(bytes);
+      const path = "artifacts/manus/" + safeTaskId + "/" + expectedSha256.slice(0, 12) + "-" + String(index + 1).padStart(2, "0") + "-" + filename;
+      const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+      const apiPath = "https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath;
+      const branchQuery = branch ? "?ref=" + encodeURIComponent(String(branch)) : "";
+      const response = await fetch(apiPath + branchQuery, {
+        method: "PUT",
         headers: {
-          accept: "application/vnd.github+json",
-          authorization: "Bearer " + token.trim(),
-          "user-agent": "SYNORA-Manus-Artifact-Relay",
+          accept: "application/vnd.github+json", authorization: "Bearer " + token.trim(),
+          "content-type": "application/json", "user-agent": "SYNORA-Manus-Artifact-Relay",
           "x-github-api-version": "2022-11-28"
         },
-        signal: AbortSignal.timeout(15000)
+        body: JSON.stringify({
+          message: "Add Manus output " + filename + " for task " + safeTaskId,
+          content: bytesToBase64(bytes),
+          ...(branch ? { branch: String(branch) } : {})
+        }),
+        signal: AbortSignal.timeout(25000)
       });
-      const existingData = await existing.json().catch(() => ({}));
-      if (existing.ok && typeof existingData?.html_url === "string") {
-        data = { content: { html_url: existingData.html_url, sha: existingData.sha, size: existingData.size } };
+      let data = await response.json().catch(() => ({}));
+      if (response.status === 422) {
+        const existing = await fetch(apiPath + branchQuery, {
+          headers: {
+            accept: "application/vnd.github+json", authorization: "Bearer " + token.trim(),
+            "user-agent": "SYNORA-Manus-Artifact-Relay", "x-github-api-version": "2022-11-28"
+          },
+          signal: AbortSignal.timeout(15000)
+        });
+        const existingData = await existing.json().catch(() => ({}));
+        if (existing.ok && typeof existingData?.html_url === "string") {
+          data = { content: { html_url: existingData.html_url, sha: existingData.sha, size: existingData.size } };
+        }
       }
-    }
-    if ((!response.ok && typeof data?.content?.html_url !== "string")
-      || data?.content?.sha !== expectedBlobSha
-      || Number(data?.content?.size) !== bytes.length) {
-      throw bridgeError(response.status === 401 || response.status === 403
-        ? "GITHUB_ARTIFACT_PERMISSION_DENIED"
-        : "GITHUB_ARTIFACT_INTEGRITY_CHECK_FAILED", response.status);
-    }
-    saved.push({
-      file_name: filename,
-      path,
-      size_bytes: bytes.length,
-      url: data.content.html_url,
-      raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/" + (branch ? String(branch).split("/").map(encodeURIComponent).join("/") : "main") + "/" + path.split("/").map(encodeURIComponent).join("/"),
-      verification: {
-        ...validation,
-        sha256: expectedSha256,
-        githubBlobSha: data.content.sha,
-        githubSizeBytes: Number(data.content.size),
-        githubIntegrity: true
+      if ((!response.ok && typeof data?.content?.html_url !== "string")
+        || data?.content?.sha !== expectedBlobSha || Number(data?.content?.size) !== bytes.length) {
+        throw bridgeError(response.status === 401 || response.status === 403
+          ? "GITHUB_ARTIFACT_PERMISSION_DENIED" : "GITHUB_ARTIFACT_INTEGRITY_CHECK_FAILED", response.status);
       }
-    });
+      saved.push({
+        file_name: filename, sourceUrl: String(item.url || ""), path, size_bytes: bytes.length,
+        url: data.content.html_url,
+        raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/" + (branch ? String(branch).split("/").map(encodeURIComponent).join("/") : "main") + "/" + path.split("/").map(encodeURIComponent).join("/"),
+        verification: {
+          ...validation, sha256: expectedSha256, githubBlobSha: data.content.sha,
+          githubSizeBytes: Number(data.content.size), githubIntegrity: true
+        }
+      });
+    } catch (error) {
+      saved.push({
+        file_name: filename, sourceUrl: String(item.url || ""), path: null, size_bytes: 0,
+        verification: {
+          ok: false, githubIntegrity: false, sha256: null,
+          error: String(error?.code || error?.message || "MANUS_ARTIFACT_ARCHIVE_FAILED").slice(0, 180),
+          warnings: [String(error?.code || error?.message || "archive_failed").slice(0, 180)]
+        }
+      });
+    }
   }
   return saved;
 }
