@@ -14,7 +14,7 @@ import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-corr
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
-import { extractLedgerJobId, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
+import { extractLedgerFilename, extractLedgerJobId, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
