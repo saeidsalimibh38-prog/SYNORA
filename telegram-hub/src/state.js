@@ -232,8 +232,24 @@ export class HubState {
       if (requestedFilename && !/^[a-z0-9][a-z0-9_-]*\.zip$/i.test(requestedFilename)) {
         return json({ ok: false, error: "invalid_filename_filter" }, 400);
       }
-      const filenameMatches = value => !requestedFilename
-        || String(value || "").toLowerCase().includes(requestedFilename.toLowerCase());
+      const filenameMatches = async job => {
+        if (!requestedFilename) return true;
+        const expected = requestedFilename.toLowerCase();
+        // The user's intake text may describe the task without naming the
+        // eventual artifact. Match either an explicit filename in that text
+        // or an exact filename in a durable delivery receipt.
+        if (String(job.text || "").toLowerCase().includes(expected)) return true;
+        const prefixes = ["delivery:provider:" + job.id + ":"];
+        if (job.taskId) prefixes.push("delivery:manus:" + job.taskId + ":");
+        for (const prefix of prefixes) {
+          const records = await this.ctx.storage.list({ prefix });
+          for (const [, record] of records) {
+            if (record?.state === "done"
+              && String(record.receipt?.fileName || "").toLowerCase() === expected) return true;
+          }
+        }
+        return false;
+      };
       const pageSize = 1000;
       const jobs = [];
       let startAfter;
@@ -243,7 +259,7 @@ export class HubState {
         const page = await this.ctx.storage.list(options);
         for (const [key, job] of page) {
           if (job && job.chatId === chatId && job.ownerId === ownerId
-            && filenameMatches(job.text)) jobs.push(job);
+            && await filenameMatches(job)) jobs.push(job);
           startAfter = key;
         }
         if (page.size < pageSize) break;
@@ -516,8 +532,26 @@ export class HubState {
         if (expectedFilename && !/^[a-z0-9][a-z0-9_-]*\.zip$/i.test(expectedFilename)) {
           return json({ ok: false, error: "invalid_filename_filter" }, 400);
         }
-        if (expectedFilename && !String(job.text || "").toLowerCase().includes(expectedFilename.toLowerCase())) {
-          return json({ ok: false, error: "artifact_request_mismatch" }, 409);
+        if (expectedFilename) {
+          const expected = expectedFilename.toLowerCase();
+          let exactReceiptFound = false;
+          const prefixes = ["delivery:provider:" + job.id + ":"];
+          if (job.taskId) prefixes.push("delivery:manus:" + job.taskId + ":");
+          for (const prefix of prefixes) {
+            const records = await this.ctx.storage.list({ prefix });
+            for (const [, record] of records) {
+              if (record?.state === "done"
+                && String(record.receipt?.fileName || "").toLowerCase() === expected) {
+                exactReceiptFound = true;
+                break;
+              }
+            }
+            if (exactReceiptFound) break;
+          }
+          const mentionedInOriginalRequest = String(job.text || "").toLowerCase().includes(expected);
+          if (!mentionedInOriginalRequest && !exactReceiptFound) {
+            return json({ ok: false, error: "artifact_request_mismatch" }, 409);
+          }
         }
 
         // Derive the task view from the canonical job and existing durable delivery claims.
