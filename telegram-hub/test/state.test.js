@@ -1037,6 +1037,67 @@ test("self-correction claims are atomic, bounded, and persisted in the canonical
   assert.equal(ledger.ledger.selfCorrection.detail, "");
 });
 
+
+test("self-correction resolves after a passing follow-up and preserves initial versus final quality in Ledger", async () => {
+  for (const attemptsToResolve of [1, 2]) {
+    const hub = new HubState({ storage: new MemoryStorage() });
+    const intake = await hub.fetch(new Request("https://hub-state/intake", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ updateId: 99300 + attemptsToResolve, chatId: "-1001", ownerId: "42", text: "Repair an output" })
+    }));
+    const job = (await intake.json()).job;
+    const endpoint = "https://hub-state/jobs/" + job.id + "/correction";
+    const post = (payload) => hub.fetch(new Request(endpoint, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload)
+    }));
+    const initialQuality = { status: "warning", checkedAt: 100, checks: { archiveIntegrity: false }, warnings: ["archive missing"] };
+    await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/preverification", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(initialQuality)
+    }));
+    for (let attempt = 1; attempt <= attemptsToResolve; attempt++) {
+      const claim = await (await post({ action: "claim" })).json();
+      assert.equal(claim.acquired, true);
+      assert.equal(claim.correction.attempts, attempt);
+      assert.equal((await post({ action: "requested", detail: "repair requested" })).status, 200);
+    }
+    const resolved = await post({
+      action: "resolved",
+      quality: { status: "passed", checkedAt: 200 + attemptsToResolve, checks: { archiveIntegrity: true }, warnings: [], expectedArtifacts: true, receivedArtifacts: 1, validatedArtifacts: 1, archiveVerified: true }
+    });
+    assert.equal(resolved.status, 200);
+    const extraClaim = await (await post({ action: "claim" })).json();
+    assert.equal(extraClaim.acquired, false);
+    const ledgerResponse = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42"));
+    const ledger = (await ledgerResponse.json()).ledger;
+    assert.equal(ledger.selfCorrection.status, "resolved");
+    assert.equal(ledger.selfCorrection.attempts, attemptsToResolve);
+    assert.equal(ledger.selfCorrection.resolvedAt > 0, true);
+    assert.equal(ledger.selfCorrection.finalQuality.status, "passed");
+    assert.equal(ledger.selfCorrection.finalQuality.checks.archiveIntegrity, true);
+    assert.equal(ledger.preDeliveryQuality.status, "warning");
+    assert.equal(ledger.preDeliveryQuality.checks.archiveIntegrity, false);
+  }
+});
+
+test("self-correction cannot resolve without a pending correction and passing quality", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 99303, chatId: "-1001", ownerId: "42", text: "Repair an output" })
+  }));
+  const job = (await intake.json()).job;
+  const endpoint = "https://hub-state/jobs/" + job.id + "/correction";
+  const post = payload => hub.fetch(new Request(endpoint, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload)
+  }));
+  assert.equal((await post({ action: "resolved", quality: { status: "passed" } })).status, 409);
+  await post({ action: "claim" });
+  await post({ action: "requested" });
+  assert.equal((await post({ action: "resolved", quality: { status: "warning" } })).status, 409);
+  await post({ action: "review", detail: "uncertain send" });
+  assert.equal((await (await post({ action: "claim" })).json()).acquired, false);
+});
+
 test("execution workflow advances after each completed step and closes when all steps finish", async () => {
   const hub = new HubState({ storage: new MemoryStorage() });
   const intake = await hub.fetch(new Request("https://hub-state/intake", {
