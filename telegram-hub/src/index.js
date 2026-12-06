@@ -2463,7 +2463,9 @@ async function handleTelegramCallback(query, env) {
     const instruction = prefix === "project:rename:" ? "نام جدید را با این قالب بفرست:\n/project_rename نام جدید"
       : prefix === "project:description:" ? "توضیحات جدید را با این قالب بفرست:\n/project_description توضیحات پروژه"
       : "مخزن و شاخه را با این قالب بفرست:\n/project_link owner/repository branch";
-    await telegramSend(env, chatId, instruction);
+    await telegramSend(env, chatId, instruction, {
+      inline_keyboard: [[{ text: "↩️ بازگشت به مدیریت همین پروژه", callback_data: "project:manage:" + project.id }]]
+    });
     return;
   }
   if (data.startsWith("project:continue:")) {
@@ -3163,7 +3165,8 @@ export default {
         });
         await telegramSend(env, message.chat.id, "✅ تغییر پروژه ثبت شد.\nنام: " + saved.project.name
           + "\nوضعیت: " + (saved.project.lifecycleStatus === "paused" ? "متوقف" : "فعال")
-          + (saved.project.githubRepo ? "\nGitHub: " + saved.project.githubRepo + " · " + saved.project.githubBranch : ""));
+          + (saved.project.githubRepo ? "\nGitHub: " + saved.project.githubRepo + " · " + saved.project.githubBranch : ""));        // Keep lifecycle controls available after every successful update.
+        await sendProjectManagement(env, message.chat.id, saved.project);
       } catch (error) {
         await telegramSend(env, message.chat.id, "تغییر پروژه ثبت نشد. قالب‌ها:\n/project_rename نام جدید\n/project_description توضیحات\n/project_link owner/repository branch\nعلت: " + String(error?.code || "PROJECT_UPDATE_FAILED"));
       }
