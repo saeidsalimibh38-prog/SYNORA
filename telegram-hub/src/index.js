@@ -12,7 +12,7 @@ import { validateArtifact } from "./artifact-validation.js";
 import { evaluateExecutionQuality } from "./quality-engine.js";
 import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-correction.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
-import { buildManusProjectPrompt } from "./project-prompt.js";
+import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
@@ -832,14 +832,14 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     const continuing = Boolean(project.taskId);
     if (!workerOrigin) throw new Error("MANUS_WEBHOOK_ORIGIN_MISSING");
     await registerManusWebhook(env, workerOrigin.replace(/\/$/, "") + "/manus/webhook");
-    const coordinatorClaim = plan.intent === "project.build"
+    const coordinatorClaim = isProjectExecutionIntent(plan.intent)
       ? await stateRequest(env, "/jobs/" + saved.job.id + "/claim", "POST", {})
       : null;
     if (coordinatorClaim && !coordinatorClaim.acquired) {
       return { accepted: true, duplicate: true, jobId: saved.job.id, plan };
     }
     let executionBrief = "";
-    if (plan.intent === "project.build" && !attachmentDocument) {
+    if (isProjectExecutionIntent(plan.intent) && !attachmentDocument) {
       await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
       await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "running", detail: "تحلیل اولیه Core در حال ثبت است." });
       await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
