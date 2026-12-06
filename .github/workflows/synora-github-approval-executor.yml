@@ -8,7 +8,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: synora-approval-\${{ github.event.issue.number }}
+  group: synora-approval-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:
@@ -19,19 +19,19 @@ jobs:
     steps:
       - name: Validate explicit owner approval and prepare the execution request
         env:
-          GH_TOKEN: \${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
-          REPOSITORY: \${{ github.repository }}
-          ISSUE_NUMBER: \${{ github.event.issue.number }}
-          ISSUE_TITLE: \${{ github.event.issue.title }}
-          ISSUE_BODY: \${{ github.event.issue.body }}
-          COMMENT_BODY: \${{ github.event.comment.body }}
-          APPROVER: \${{ github.event.comment.user.login }}
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          APPROVER: ${{ github.event.comment.user.login }}
           APPROVED_LABEL: SYNORA-APPROVED
         shell: bash
         run: |
           set -euo pipefail
 
-          if [[ -z "\${GH_TOKEN:-}" ]]; then
+          if [[ -z "${GH_TOKEN:-}" ]]; then
             echo "::error::SYNORA_GITHUB_ACTIONS_TOKEN is missing; execution is safely blocked."
             exit 1
           fi
@@ -70,7 +70,7 @@ jobs:
               -f "description=Explicit owner approval for SYNORA Preview execution" >/dev/null
           fi
 
-          clean_title="\${ISSUE_TITLE#"[SYNORA-INBOX] [GITHUB-BRIDGE] "}"
+          clean_title="${ISSUE_TITLE#"[SYNORA-INBOX] [GITHUB-BRIDGE] "}"
           new_title="[SYNORA] $clean_title"
           if [[ "$ISSUE_BODY" == *"<!-- SYNORA_MANUS_REQUEST -->"* ]]; then
             echo "Execution marker already exists; refusing to rewrite the request."
