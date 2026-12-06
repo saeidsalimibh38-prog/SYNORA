@@ -1903,7 +1903,9 @@ async function handlePersistentMenuText(message, env, raw) {
   if (raw === "🔗 پل GitHub") { await send("برای استفاده از پل GitHub، ابتدای درخواست بنویس:\nپل گیت‌هاب: توضیح کاری که باید از مسیر GitHub پیگیری شود","tools"); return true; }
   if (raw === "🛡 Guardian") {
     const [c,r]=await Promise.all([stateRequest(env,"/guardian/auto-control"),stateRequest(env,"/guardian/auto-run")]);
-    await send(formatGuardianAutoStatus(c.control||{enabled:true},r.latest),"tools"); return true;
+    await send(formatGuardianAutoStatus(c.control||{enabled:true},r.latest),"tools");
+    await telegramSend(env, chatId, "کنترل‌های Guardian:", guardianControlKeyboard(c.control?.enabled !== false));
+    return true;
   }
   if (raw === "🔎 بررسی سلامت") {
     await send("در حال بررسی سلامت GitHub، Workspace و Workflowها...","tools");
