@@ -36,6 +36,15 @@ function toBase64(bytes) {
   return btoa(binary);
 }
 
+async function gitBlobSha(bytes) {
+  const header = new TextEncoder().encode("blob " + bytes.length + "\\0");
+  const payload = new Uint8Array(header.length + bytes.length);
+  payload.set(header);
+  payload.set(bytes, header.length);
+  const digest = await crypto.subtle.digest("SHA-1", payload);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function decodeBase64(value) {
   const binary = atob(String(value || "").replace(/\\s/g, ""));
   const bytes = new Uint8Array(binary.length);
@@ -75,7 +84,13 @@ export async function writeManusProjectArtifacts(env, {
   };
   const writeNew = async (path, bytes, message) => {
     const check = await request(path);
-    if (check) throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
+    const expectedSha = await gitBlobSha(bytes);
+    if (check) {
+      if (check.sha !== expectedSha || Number(check.size) !== bytes.length) {
+        throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
+      }
+      return { path, sha: check.sha, size_bytes: bytes.length, url: check.html_url || null, reused: true };
+    }
     const response = await fetchImpl(API + encodePath(path), {
       method: "PUT", headers: headers(auth, true),
       body: JSON.stringify({
@@ -155,8 +170,12 @@ export async function writeManusProjectArtifacts(env, {
     written.push({ ...saved, verified: true, sha256: validation.sha256 || null });
   }
 
-  manifest.artifacts = [...(Array.isArray(manifest.artifacts) ? manifest.artifacts : []),
-    ...written.map(item => ({ path: item.path, verified: true, task_id: safeTaskId, sha256: item.sha256 }))].slice(-100);
+  const priorArtifacts = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
+  const priorPaths = new Set(priorArtifacts.map(item => item?.path).filter(Boolean));
+  manifest.artifacts = [...priorArtifacts,
+    ...written.filter(item => !priorPaths.has(item.path)).map(item => ({
+      path: item.path, verified: true, task_id: safeTaskId, sha256: item.sha256
+    }))].slice(-100);
   manifest.updated_at = now.toISOString().slice(0, 10);
   manifest.status = "needs_verification";
   if (isNew) {
