@@ -43,7 +43,7 @@ export class HubState {
       const action = deliveryMatch[2];
       if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
       let input = {};
-      if (action === "review") {
+      if (action === "review" || action === "done") {
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
       }
       const result = await this.ctx.storage.transaction(async txn => {
@@ -69,8 +69,20 @@ export class HubState {
         if (!previous) return { updated: false, state: "missing" };
         if (previous.state === "done" || previous.state === "review") return { updated: false, state: previous.state };
         if (action === "done") {
-          await txn.put(key, { state: "done", completedAt: Date.now() });
-          return { updated: true, state: "done" };
+          const raw = input.receipt && typeof input.receipt === "object" ? input.receipt : {};
+          const messageId = Number(raw.messageId);
+          const sizeBytes = Number(raw.sizeBytes);
+          const receipt = {
+            messageId: Number.isSafeInteger(messageId) && messageId > 0 ? messageId : null,
+            chatId: String(raw.chatId || "").slice(0, 32) || null,
+            kind: ["text", "document", "other"].includes(raw.kind) ? raw.kind : "other",
+            fileName: String(raw.fileName || "").replace(/[\\r\\n\\0]/g, "").slice(0, 120) || null,
+            sizeBytes: Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 ? sizeBytes : null,
+            sha256: /^[a-f0-9]{64}$/i.test(String(raw.sha256 || "")) ? String(raw.sha256).toLowerCase() : null,
+            mimeType: String(raw.mimeType || "").replace(/[\\r\\n\\0]/g, "").slice(0, 120) || null
+          };
+          await txn.put(key, { state: "done", completedAt: Date.now(), receipt });
+          return { updated: true, state: "done", receipt };
         }
         await txn.put(key, { state: "review", reviewedAt: Date.now(), detail: String(input.detail || "uncertain_delivery").slice(0, 180) });
         return { updated: true, state: "review" };
