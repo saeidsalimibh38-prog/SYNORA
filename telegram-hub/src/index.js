@@ -634,9 +634,9 @@ async function reportLedger(message, env, expectedFilename = "") {
 
 async function reportLatestLedger(message, env) {
   const explicitId = extractLedgerJobId(message.text);
+  const requestedFilename = extractLedgerFilename(message.text);
   let job = explicitId ? { id: explicitId } : null;
   if (!job) {
-    const requestedFilename = String(message.text || "").match(/[a-z0-9][a-z0-9_-]*\.zip\b/i)?.[0] || "";
     const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
       + "&ownerId=" + encodeURIComponent(String(message.from.id))
       + (requestedFilename ? "&filename=" + encodeURIComponent(requestedFilename) : "");
