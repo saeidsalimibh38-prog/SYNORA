@@ -21,8 +21,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telegram-hub
+    steps:
+      - name: Checkout isolated branch
+        uses: actions/checkout@v4
+        with:
+          ref: rebuild/telegram-hub-v1
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate source and contracts
+        run: |
+          node --check src/index.js
+          node --check src/state.js
+          node --test test/*.test.js
+
   deploy-preview:
-    if: github.event_name == 'push' || inputs.confirm_preview == 'DEPLOY-PREVIEW'
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_preview == 'DEPLOY-PREVIEW'
+    needs: validate
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,12 +63,6 @@ jobs:
 
       - name: Install Wrangler
         run: npm install --no-save wrangler@4
-
-      - name: Validate source
-        run: |
-          node --check src/index.js
-          node --check src/state.js
-          node --test test/*.test.js
 
       - name: Deploy Preview Worker only
         env:
