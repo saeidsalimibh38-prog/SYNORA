@@ -26,6 +26,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Validate every GitHub Actions workflow
+        run: actionlint -color
       - name: Install dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Run attachment unit tests
