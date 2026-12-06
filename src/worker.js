@@ -1864,6 +1864,7 @@ async function updateBridgeLedger(env, issueNumber, patch) {
   }
   if (typeof patch.agent === "string" && /^[a-z0-9_-]{1,40}$/i.test(patch.agent)) ledger.agent = patch.agent;
   if (typeof patch.project_id === "string" && /^[a-z0-9_-]{1,80}$/i.test(patch.project_id)) ledger.project_id = patch.project_id;
+  if (Number.isSafeInteger(patch.result_comment_id) && patch.result_comment_id > 0) ledger.result_comment_id = patch.result_comment_id;
   ledger.updated_at = Date.now();
   ledger.events = ledger.events.slice(-40);
   await putBridgeRecord(env, issueNumber, key, JSON.stringify(ledger), BRIDGE_LEDGER_TTL_SECONDS);
