@@ -88,3 +88,16 @@ test("exact ZIP filename is extracted consistently for lookup and explicit-ID re
   );
   assert.equal(extractLedgerFilename("گزارش آخرین Task را بده"), "");
 });
+
+test("new natural-language work requests mentioning reports, tests, tasks, or requests are not Ledger lookups", () => {
+  assert.equal(isLedgerLookupRequest("برای آزمایش Self-Correction یک فایل ZIP بساز و گزارش کنترل کیفیت را هم ثبت کن"), false);
+  assert.equal(isLedgerLookupRequest("یک Task جدید برای آزمایش اصلاح خودکار ایجاد کن"), false);
+  assert.equal(isLedgerLookupRequest("لطفاً این درخواست را اجرا کن و گزارش نتیجه را آماده کن"), false);
+  assert.equal(isLedgerLookupRequest("یک گزارش از آزمایش جدید تولید کن"), false);
+});
+
+test("explicit requests to retrieve an existing task report remain Ledger lookups", () => {
+  assert.equal(isLedgerLookupRequest("گزارش آخرین تسک SYNORA را بده"), true);
+  assert.equal(isLedgerLookupRequest("وضعیت Task قبلی را نشان بده"), true);
+  assert.equal(isLedgerLookupRequest("لطفاً گزارش Task با شناسه پیگیری را نمایش بده"), true);
+});
