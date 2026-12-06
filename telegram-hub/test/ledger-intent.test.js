@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractLedgerJobId, isLedgerLookupRequest, selectLedgerJob } from "../src/ledger-intent.js";
+import { extractLedgerFilename, extractLedgerJobId, isLedgerLookupRequest, selectLedgerJob } from "../src/ledger-intent.js";
 
 test("natural-language status and latest-task requests are recognized", () => {
   assert.equal(isLedgerLookupRequest("گزارش آخرین تسک SYNORA را بده"), true);
@@ -52,4 +52,12 @@ test("topic-specific lookup returns not found instead of an unrelated latest job
 test("explicit UUID is extracted for direct Ledger lookup", () => {
   const id = "b8d56005-3e3f-4e50-99da-06dde2d32abe";
   assert.equal(extractLedgerJobId("گزارش Task با شناسه " + id), id);
+});
+
+test("exact ZIP filename is extracted consistently for lookup and explicit-ID reports", () => {
+  assert.equal(
+    extractLedgerFilename("گزارش SYNORA_SELF_CORRECTION_LIVE_TEST.zip را پیدا کن"),
+    "SYNORA_SELF_CORRECTION_LIVE_TEST.zip"
+  );
+  assert.equal(extractLedgerFilename("گزارش آخرین Task را بده"), "");
 });
