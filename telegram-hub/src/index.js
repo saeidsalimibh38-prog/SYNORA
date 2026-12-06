@@ -524,15 +524,25 @@ async function submitToGitHubInbox(job, message, env) {
   }
 }
 
-async function reportLedger(message, env) {
+async function reportLedger(message, env, expectedFilename = "") {
   const jobId = cleanRequestText(message.text);
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
     await telegramSend(env, message.chat.id, "برای نمایش گزارش یکپارچه، شناسه درخواست را بعد از دستور /ledger بفرست.");
     return;
   }
   const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
-    + "&ownerId=" + encodeURIComponent(String(message.from.id));
-  const result = await stateRequest(env, "/jobs/" + jobId + "/ledger" + query);
+    + "&ownerId=" + encodeURIComponent(String(message.from.id))
+    + (expectedFilename ? "&filename=" + encodeURIComponent(expectedFilename) : "");
+  let result;
+  try {
+    result = await stateRequest(env, "/jobs/" + jobId + "/ledger" + query);
+  } catch (error) {
+    if (error?.code === "artifact_request_mismatch" || error?.status === 409) {
+      await telegramSend(env, message.chat.id, "گزارش نمایش داده نشد: نام فایل در درخواست اصلی این Task با فایل مورد جست‌وجو مطابقت ندارد.");
+      return;
+    }
+    throw error;
+  }
   const ledger = result.ledger;
   const stateLabels = {
     received: "دریافت‌شده", dispatching: "در حال ارجاع", running: "در حال اجرا",
@@ -545,7 +555,9 @@ async function reportLedger(message, env) {
     "شناسه: " + ledger.jobId,
     "وضعیت: " + (stateLabels[ledger.state] || ledger.state || "نامشخص"),
     "عامل: " + (ledger.provider || "نامشخص"),
-    ledger.taskId ? "Task: " + ledger.taskId : ""
+    ledger.taskId ? "Task: " + ledger.taskId : "",
+    ledger.requestedFilename ? "فایل مورد جست‌وجو: " + ledger.requestedFilename : "",
+    "درخواست اصلی: " + String(ledger.originalRequest || "در سوابق این Task ثبت نشده است.").slice(0, 1200)
   ];
   const steps = ledger.workflow?.steps || [];
   if (steps.length) {
@@ -630,7 +642,7 @@ async function reportLatestLedger(message, env) {
     await telegramSend(env, message.chat.id, "درخواست ثبت‌شده‌ای برای این موضوع پیدا نکردم. اگر شناسه پیگیری را داری، /ledger شناسه را بفرست.");
     return;
   }
-  await reportLedger({ ...message, text: "/ledger " + job.id }, env);
+  await reportLedger({ ...message, text: "/ledger " + job.id }, env, requestedFilename);
 }
 
 async function reportStatus(message, env) {
