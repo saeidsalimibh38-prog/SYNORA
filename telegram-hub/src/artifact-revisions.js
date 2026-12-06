@@ -4,9 +4,6 @@
  */
 export function selectFinalManusAttachments(attachments) {
   const items = Array.isArray(attachments) ? attachments : [];
-  const selfCorrectionSet = items.some(item => /self.?correction/i.test(String(item?.file_name || item?.filename || "")));
-  if (!selfCorrectionSet) return items;
-
   const named = items.map(item => ({
     item,
     name: String(item?.file_name || item?.filename || "")
@@ -40,7 +37,13 @@ export function selectFinalManusAttachments(attachments) {
   return named.filter(({name}) => {
     if (/\.(?:json|log)$/i.test(name) || /audit[-_ ]?report|execution[-_ ]?report|validation|receipt|mime[-_ ]?evidence/i.test(name)) return false;
     const match = name.match(/^(.*?)-v(\d+)(\.[^.]+)$/i);
-    if (!match) return /\.(?:zip|pdf|docx|xlsx|pptx|png|jpe?g)$/i.test(name);
+    if (!match) {
+      // If a versioned sibling exists, the unversioned file is its stale base
+      // revision and must not enter final review or delivery.
+      const stemKey = name.toLowerCase();
+      if (latestByStem.has(stemKey)) return false;
+      return /\.(?:zip|pdf|docx|xlsx|pptx|png|jpe?g)$/i.test(name);
+    }
     const key = (match[1] + match[3]).toLowerCase();
     return Number(match[2]) === latestByStem.get(key);
   }).map(({item}) => item);
