@@ -19,6 +19,7 @@ import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from ".
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
+import { buildReplyHistory, isSynoraReply } from "./reply-context.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -1033,26 +1034,25 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   }
   const storedHistory = Array.isArray(textProject.conversation) ? textProject.conversation : [];
-  // A reply must carry the exact parent exchange even if project history was
-  // stale, truncated, or its persistence raced with Telegram delivery.
-  // This is the authoritative context for cross-provider continuation.
-  const history = [...storedHistory];
-  if (replyParentJob && String(replyParentJob.resultMessage || "").trim()) {
-    const parentAnswer = String(replyParentJob.resultMessage).trim();
-    const alreadyPresent = history.some(item =>
-      item?.role === "assistant" && String(item.content || "").trim() === parentAnswer);
-    if (!alreadyPresent) {
-      const parentRequest = String(replyParentJob.text || "").trim();
-      if (parentRequest) history.push({ role: "user", content: parentRequest });
-      history.push({ role: "assistant", content: parentAnswer });
-    }
+  // Telegram includes the replied-to message in every reply update. Use that
+  // exact payload as the primary source; durable job lookup only enriches it.
+  const replyContext = buildReplyHistory({
+    storedHistory,
+    parentJob: replyParentJob,
+    replyMessage: message.reply_to_message || null
+  });
+  if (isSynoraReply(message.reply_to_message) && replyContext.answerChars === 0) {
+    await telegramSend(env, message.chat.id,
+      "نتوانستم متن پاسخ قبلی SYNORA را بازیابی کنم؛ برای جلوگیری از پاسخ بدون زمینه، درخواست به مدل ارسال نشد. لطفاً روی پاسخ نهایی SYNORA دوباره Reply بزن.");
+    return { accepted: false, reason: "reply_context_unavailable" };
   }
+  const history = replyContext.history;
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
   await updateCoordinatorTask(env, saved.job.id, "analyze", "running", "تحلیل درخواست و تعیین مسیر اجرا آغاز شد.");
   await updateCoordinatorTask(env, saved.job.id, "analyze", "completed", "درخواست و مسیر اجرا توسط SYNORA تحلیل شد.");
   await updateCoordinatorTask(env, saved.job.id, "respond", "running", "مدل اصلی در حال تولید پاسخ است.");
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
-  await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه و تاریخچه پروژه آماده شد.");
+  await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه آماده شد؛ منبع=" + replyContext.source + "؛ پیام‌های تاریخچه=" + history.length + "؛ طول پاسخ قبلی=" + replyContext.answerChars + " نویسه.");
   await setExecutionStep(env, saved.job.id, "execute", "running", "مدل متنی در حال پاسخ‌گویی است.");
   const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id);
   await updateCoordinatorTask(env, job.id, "respond", "completed", "پاسخ از مدل اصلی دریافت شد.", String(job.resultMessage || "").slice(0, 8000));
