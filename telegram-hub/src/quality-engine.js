@@ -42,6 +42,13 @@ export function evaluateExecutionQuality(input = {}) {
     if (artifact.deliveryFailure) warnings.push("خطای تحویل " + name + ": " + clean(artifact.deliveryFailure));
   }
   if (input.archiveError) warnings.push("آرشیو GitHub تأیید نشد: " + clean(input.archiveError));
+  if (artifacts.length > 0 && input.archiveVerified !== true) warnings.push("یکپارچگی کلی آرشیو GitHub تأیید نشد.");
+  for (const artifact of artifacts) {
+    if (artifact.validation?.verificationLevel === "transport_only") warnings.push("ساختار داخلی فایل " + clean(artifact.fileName || "output", 120) + " به‌صورت تخصصی بررسی نشده است.");
+    for (const warning of (Array.isArray(artifact.validation?.warnings) ? artifact.validation.warnings : []).slice(0, 2)) {
+      warnings.push(clean(warning, 200));
+    }
+  }
   if (Array.isArray(input.deliveryFailures)) {
     for (const failure of input.deliveryFailures.slice(0, MAX_ARTIFACTS)) {
       if (!artifacts.some(item => clean(item.fileName || "output", 120) === clean(failure?.fileName || "output", 120))) {
