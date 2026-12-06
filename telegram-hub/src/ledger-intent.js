@@ -20,7 +20,7 @@ export function isLedgerLookupRequest(text = "") {
 }
 
 
-export function selectLedgerJob(jobs = [], text = "") {
+export function selectLedgerJob(jobs = [], text = "", { filenameAlreadyFiltered = false } = {}) {
   const values = Array.isArray(jobs) ? jobs.filter(job => job && typeof job.id === "string") : [];
   if (!values.length) return null;
   const query = String(text || "").toLowerCase();
@@ -29,11 +29,12 @@ export function selectLedgerJob(jobs = [], text = "") {
   const filename = query.match(/[a-z0-9][a-z0-9_-]*\.zip\b/i)?.[0];
   let candidates = values;
   if (filename) {
-    // The caller supplies results from the owner-scoped /jobs endpoint with
-    // its exact filename filter already applied against intake text and
-    // durable delivery receipts. Rechecking job.text here would discard
-    // legitimate receipt-only matches.
-    candidates = values;
+    // The state endpoint may already have matched this exact filename against
+    // the original request OR a durable delivery receipt. Otherwise, retain
+    // the local exact-text guard for callers with an unfiltered job list.
+    candidates = filenameAlreadyFiltered
+      ? values
+      : values.filter(job => String(job.text || "").toLowerCase().includes(filename));
   } else if (/(self.?correction|اصلاح خودکار|اصلاح)/i.test(query)) {
     candidates = values.filter(job => /(self.?correction|اصلاح خودکار|اصلاح)/i.test(String(job.text || "")));
   }
