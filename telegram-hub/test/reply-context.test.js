@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildReplyHistory, extractRepliedAssistantText, isSynoraReply } from "../src/reply-context.js";
+import { buildReplyHistory, buildReplyPrompt, extractRepliedAssistantText, isSynoraReply } from "../src/reply-context.js";
 
-const groqAnswer = "در دلِ شب، نغمه‌ای می‌پیچد به باد،\nکه از دیارِ دهلوی، سرودِ آرامش است.\n\n«چون شمعی که می‌سوزد، بی‌صدا و بی‌پایان،\nنورِ دل می‌تابد، تا که صبح برآید».";
+const groqAnswer = "خورشید در آسمان صبح می‌درخشد.";
 
-test("Telegram reply payload carries the exact previous provider answer without job lookup", () => {
+test("Telegram reply payload is inserted verbatim into the current provider prompt without job lookup", () => {
   const replyMessage = {
-    text: groqAnswer + "\n\n━━ امضای پاسخ ━━\n⚪ پاسخ‌دهنده: groq\n🧠 مراحل اجرای SYNORA\n🟢 تحویل نتیجه\n📌 شناسه پیگیری: 779f6c03-268a-451f-92b5-6735749f0c05"
+    text: groqAnswer + "\n\n━━ امضای پاسخ ━━\n⚪ پاسخ‌دهنده: groq\n🧠 مراحل اجرای SYNORA\n🟢 تحویل نتیجه\n📌 شناسه پیگیری: 0bd0e10d-0167-4178-b0c0-e9b83d6568b5"
   };
   assert.equal(isSynoraReply(replyMessage), true);
   assert.equal(extractRepliedAssistantText(replyMessage), groqAnswer);
@@ -14,21 +14,23 @@ test("Telegram reply payload carries the exact previous provider answer without 
   assert.equal(result.source, "telegram_reply_payload");
   assert.equal(result.parentJobFound, false);
   assert.equal(result.answerChars, groqAnswer.length);
-  assert.equal(result.history.length, 1);
-  assert.match(result.history[0].content, /متن پاسخ قبلی SYNORA/);
-  assert.ok(result.history[0].content.includes(groqAnswer));
+  assert.equal(result.history.length, 0);
+  const prompt = buildReplyPrompt("پیام گروک درباره چه بود؟", result);
+  assert.ok(prompt.includes(groqAnswer));
+  assert.ok(prompt.includes("پیام گروک درباره چه بود؟"));
+  assert.ok(prompt.indexOf(groqAnswer) < prompt.indexOf("درخواست فعلی کاربر:"));
 });
 
-test("durable parent job enriches Telegram reply with the original user request", () => {
+test("durable parent job enriches history with the original user request", () => {
   const replyMessage = { text: groqAnswer + "\n\n━━ امضای پاسخ ━━\n⚪ پاسخ‌دهنده: groq" };
   const result = buildReplyHistory({
     storedHistory: [],
-    parentJob: { text: "یک شعر کوتاه از دهلوی بگو", resultMessage: "stale or different stored answer" },
+    parentJob: { text: "یک جمله پنج کلمه‌ای با خورشید بنویس", resultMessage: "stale or different stored answer" },
     replyMessage
   });
   assert.equal(result.source, "telegram_reply_payload");
   assert.deepEqual(result.history, [
-    { role: "user", content: "یک شعر کوتاه از دهلوی بگو" },
+    { role: "user", content: "یک جمله پنج کلمه‌ای با خورشید بنویس" },
     { role: "assistant", content: groqAnswer }
   ]);
 });
@@ -36,10 +38,10 @@ test("durable parent job enriches Telegram reply with the original user request"
 test("reply history avoids duplicating an already stored exact exchange", () => {
   const result = buildReplyHistory({
     storedHistory: [
-      { role: "user", content: "یک شعر کوتاه از دهلوی بگو" },
+      { role: "user", content: "یک جمله پنج کلمه‌ای با خورشید بنویس" },
       { role: "assistant", content: groqAnswer }
     ],
-    parentJob: { text: "یک شعر کوتاه از دهلوی بگو", resultMessage: groqAnswer },
+    parentJob: { text: "یک جمله پنج کلمه‌ای با خورشید بنویس", resultMessage: groqAnswer },
     replyMessage: { text: groqAnswer + "\n\n━━ امضای پاسخ ━━" }
   });
   assert.equal(result.history.length, 2);
@@ -57,4 +59,5 @@ test("ordinary Telegram replies are not misclassified as SYNORA context", () => 
   const result = buildReplyHistory({ replyMessage });
   assert.equal(result.source, "none");
   assert.equal(result.history.length, 0);
+  assert.equal(buildReplyPrompt("سؤال مستقل", result), "سؤال مستقل");
 });
