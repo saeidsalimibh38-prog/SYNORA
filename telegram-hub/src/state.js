@@ -230,11 +230,19 @@ export class HubState {
       if (!chatId || !ownerId || !Number.isSafeInteger(messageId) || messageId <= 0) {
         return json({ ok: false, error: "invalid_message_reference" }, 400);
       }
-      const stored = await this.ctx.storage.list({ prefix: "job:", limit: 1000 });
       const matches = [];
-      for (const [, job] of stored) {
-        if (job && job.chatId === chatId && job.ownerId === ownerId
-          && Number(job.statusMessageId) === messageId) matches.push(job);
+      const pageSize = 1000;
+      let startAfter;
+      while (true) {
+        const options = { prefix: "job:", limit: pageSize };
+        if (startAfter) options.startAfter = startAfter;
+        const page = await this.ctx.storage.list(options);
+        for (const [key, job] of page) {
+          if (job && job.chatId === chatId && job.ownerId === ownerId
+            && Number(job.statusMessageId) === messageId) matches.push(job);
+          startAfter = key;
+        }
+        if (page.size < pageSize) break;
       }
       matches.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
       const job = matches[0] || null;
