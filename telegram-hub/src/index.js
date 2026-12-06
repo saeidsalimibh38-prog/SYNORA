@@ -1895,6 +1895,29 @@ async function sendProjectLatest(env, chatId, ownerId, projectId) {
   await telegramSendLongText(env, chatId, lines.join("\n").slice(0, 10000), "");
 }
 
+async function verifyGithubProjectReference(env, repository, branch) {
+  const token = env?.GITHUB_ACTIONS_TOKEN;
+  if (typeof token !== "string" || !token.trim()) throw new Error("GITHUB_PROJECTS_NOT_CONFIGURED");
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: "Bearer " + token.trim(),
+    "user-agent": "SYNORA-Telegram-Hub",
+    "x-github-api-version": "2022-11-28"
+  };
+  const repoResponse = await fetch("https://api.github.com/repos/" + repository, {
+    headers, signal: AbortSignal.timeout(12000)
+  });
+  if (repoResponse.status === 404) throw new Error("GITHUB_REPOSITORY_NOT_FOUND");
+  if (!repoResponse.ok) throw new Error("GITHUB_REPOSITORY_VERIFY_FAILED");
+  const repoData = await repoResponse.json();
+  const branchResponse = await fetch("https://api.github.com/repos/" + repository + "/branches/" + encodeURIComponent(branch), {
+    headers, signal: AbortSignal.timeout(12000)
+  });
+  if (branchResponse.status === 404) throw new Error("GITHUB_BRANCH_NOT_FOUND");
+  if (!branchResponse.ok) throw new Error("GITHUB_BRANCH_VERIFY_FAILED");
+  return { defaultBranch: String(repoData.default_branch || "").slice(0, 200) };
+}
+
 async function fetchTelegramGitHubProjectIssue(env, issueNumber, withComments = false) {
   const token = env?.GITHUB_ACTIONS_TOKEN;
   const number = Number(issueNumber);
@@ -1961,7 +1984,7 @@ async function handlePersistentMenuText(message, env, raw) {
     if (!result.projects?.length) await send("هنوز پروژه‌ای ثبت نشده است.", "projects");
     else {
       const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
-      const rows = result.projects.slice(0,12).flatMap(p => [[{text:(active.project?.id===p.id?"● ":"")+p.name.slice(0,34),callback_data:"project:select:"+p.id}], ...(p.taskId||p.provider?[[{text:"▶️ ادامه "+p.name.slice(0,24),callback_data:"project:continue:"+p.id}]]:[])]);
+      const rows = result.projects.slice(0,12).flatMap(p => [[{text:(active.project?.id===p.id?"● ":"")+p.name.slice(0,34),callback_data:"project:select:"+p.id}], [{text:"⚙️ مدیریت "+p.name.slice(0,22),callback_data:"project:manage:"+p.id}], ...(p.taskId||p.provider?[[{text:"▶️ ادامه "+p.name.slice(0,24),callback_data:"project:continue:"+p.id}]]:[])]);
       await send("پروژه‌ها؛ برای انتخاب یا ادامه روی نام آن بزن:", "projects", {inline_keyboard:rows});
     } return true;
   }
@@ -2444,6 +2467,10 @@ async function handleTelegramCallback(query, env) {
     const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", {
       chatId, ownerId, continueNext: true
     });
+    if (selected.project?.lifecycleStatus === "paused") {
+      await telegramSend(env, chatId, "این پروژه متوقف است؛ ابتدا از بخش مدیریت پروژه آن را ازسرگیری کن.");
+      return;
+    }
     if (!selected.project?.taskId && !selected.project?.provider && !selected.project?.githubIssueNumber) {
       await telegramSend(env, chatId, "این پروژه هنوز عامل، نشست یا Issue متصل ندارد؛ ابتدا یک درخواست در همین پروژه اجرا کن.");
       return;
@@ -3116,6 +3143,9 @@ export default {
       else if (action === "link") {
         const parts = value.split(/\s+/);
         operation = "github_bind"; extra.repository = parts[0] || ""; extra.branch = parts.slice(1).join(" ");
+        const verified = await verifyGithubProjectReference(env, extra.repository, extra.branch);
+        extra.verifiedAt = Date.now();
+        extra.defaultBranch = verified.defaultBranch;
       } else if (action === "unlink") operation = "github_unbind";
       else operation = action;
       try {
