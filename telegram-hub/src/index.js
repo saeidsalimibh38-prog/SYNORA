@@ -1,6 +1,7 @@
 import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
-import { listProviders, generateText } from "./providers.js";
+import { listProviders } from "./providers.js";
+import { createAgentGateway } from "./core/agents.js";
 import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
@@ -428,7 +429,7 @@ async function submitToManus(job, env, project, attachmentDocument = null) {
       const saved = await stateRequest(env, "/jobs/" + job.id + "/followup", "POST", { projectId: project.id });
       return saved.job;
     }
-    const created = await createManusTask(env, {
+    const created = await createAgentGateway(env).createTask("manus", {
       text: taskText,
       title: job.text.replace(/\s+/g, " ").slice(0, 100) || "SYNORA task",
       fileId: uploaded?.fileId || null
@@ -568,7 +569,7 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
   for (const candidate of candidates) {
     try {
       await onProgress("⏳ " + candidate + " در حال پاسخ‌گویی است...").catch(() => {});
-      const result = await generateText(env, candidate, job.text, history, modelOverride);
+      const result = await createAgentGateway(env).generateText(candidate, job.text, history, modelOverride);
       const saved = await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
         eventId: "provider:" + job.id, message: result.text, provider: result.provider, model: result.model, attachments: [],
         projectId
