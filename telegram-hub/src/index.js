@@ -2863,7 +2863,7 @@ export default {
       await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "مغز اصلی: Manus — انتخاب دستی مدل متنی: /use gemini یا /use groq یا /use openrouter — بازگشت به Manus: /use auto");
       return json({ ok: true, models: true });
     }
-    if (/^\/(?:auto|manus|gemini|openrouter)(?:@\w+)?$/i.test(raw)) {
+    if (/^\/(?:auto|manus|gemini|groq|openrouter)(?:@\w+)?$/i.test(raw)) {
       const selected = raw.match(/^\/(auto|manus|gemini|groq|openrouter)/i)[1].toLowerCase();
       const info = listProviders(env).find(item => item.id === selected);
       if (selected !== "auto" && !info?.available) {
