@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "check": "node --check src/index.js && node --check src/guardian.js && node --check src/core/index.js && node --check src/core/contracts.js && node --check src/core/agents.js && node --check src/core/coordinator.js && node --check src/core/workspace.js && node --check src/state.js && node --check src/manus.js && node --check src/providers.js && node --check src/orchestrator.js && node --check src/project-prompt.js && node --check src/github.js && node --check src/artifact-validation.js && node --test test/*.test.js",
+    "check": "node --check src/index.js && node --check src/guardian.js && node --check src/core/index.js && node --check src/core/contracts.js && node --check src/core/agents.js && node --check src/core/coordinator.js && node --check src/core/dispatcher.js && node --check src/core/workspace.js && node --check src/state.js && node --check src/manus.js && node --check src/providers.js && node --check src/orchestrator.js && node --check src/project-prompt.js && node --check src/github.js && node --check src/artifact-validation.js && node --test test/*.test.js",
     "dev": "wrangler dev --config wrangler.toml",
     "deploy:preview": "wrangler deploy --config wrangler.toml"
   },
