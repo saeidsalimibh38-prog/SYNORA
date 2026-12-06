@@ -203,21 +203,24 @@ export async function writeManusProjectArtifacts(env, {
     await writeTextNew(manifestPath, manifestText, "Register SYNORA project " + slug);
   }
 
-  if (!existingRows.some(match => match[2] === slug)) {
-    const row = "| " + manifest.name.replace(/[|\\r\n]/g, " ").slice(0, 120)
-      + " | `" + root + "/` | `needs_verification` | Manus task " + safeTaskId + " deliverables archived. |";
-    const updatedIndex = indexText.replace(/\s*$/, "\n") + row + "\n";
-    const indexWrite = await fetchImpl(API + encodePath(indexPath), {
-      method: "PUT", headers: headers(auth, true),
-      body: JSON.stringify({
-        message: "Register SYNORA project " + slug,
-        content: toBase64(new TextEncoder().encode(updatedIndex)),
-        sha: indexData.sha, branch: BRANCH
-      }),
-      signal: AbortSignal.timeout(20000)
-    });
-    if (!indexWrite.ok) throw fail("WORKSPACE_INDEX_UPDATE_FAILED", indexWrite.status);
-  }
+  const row = "| " + manifest.name.replace(/[|\r\n]/g, " ").slice(0, 120)
+    + " | `" + root + "/` | `needs_verification` | Manus task " + safeTaskId + " deliverables archived. |";
+  const updatedLines = indexText.split(/\r?\n/).map(line => {
+    const match = line.match(/^\|\s*([^|]+?)\s*\|\s*`experiments\/([a-z0-9-]+)\/`\s*\|\s*`?(available|in_progress|blocked|needs_verification|completed)`?\s*\|\s*([^|]*)\|$/i);
+    return match && match[2] === slug ? row : line;
+  });
+  if (!existingRows.some(match => match[2] === slug)) updatedLines.push(row);
+  const updatedIndex = updatedLines.join("\n").replace(/\s*$/, "\n");
+  const indexWrite = await fetchImpl(API + encodePath(indexPath), {
+    method: "PUT", headers: headers(auth, true),
+    body: JSON.stringify({
+      message: "Update SYNORA project registry for " + slug,
+      content: toBase64(new TextEncoder().encode(updatedIndex)),
+      sha: indexData.sha, branch: BRANCH
+    }),
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!indexWrite.ok) throw fail("WORKSPACE_INDEX_UPDATE_FAILED", indexWrite.status);
   return {
     written: true, repository: REPOSITORY, branch: BRANCH, project_id: slug,
     project_path: root + "/", task_path: taskFolder + "/", files: written
