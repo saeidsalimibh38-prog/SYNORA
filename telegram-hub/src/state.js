@@ -458,7 +458,7 @@ export class HubState {
           project.state = "running";
         } else {
           project.state = String(input.state || project.state);
-          if (["manus", "gemini", "openrouter"].includes(String(input.provider || ""))) { project.provider = String(input.provider); project.lastAgent = String(input.provider); }
+          if (["manus", "gemini", "groq", "openrouter"].includes(String(input.provider || ""))) { project.provider = String(input.provider); project.lastAgent = String(input.provider); }
           if (input.model) project.model = String(input.model).slice(0, 160);
           if (Array.isArray(input.conversation)) project.conversation = input.conversation.slice(-40).map(item => ({ role: item?.role === "assistant" ? "assistant" : "user", content: String(item?.content || "").slice(0, 12000) }));
         }
