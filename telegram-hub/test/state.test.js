@@ -769,3 +769,63 @@ test("Task Ledger view derives workflow, verification, lifecycle, and delivery r
   assert.equal(JSON.stringify(body.ledger).includes("unrelated.zip"), false);
   assert.equal(Object.keys(storage.data).some(key => key.includes("ledger-view")), false);
 });
+
+
+test("coordinator subtask states persist in the canonical job and enforce dependencies", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const coordinator = {
+    version: 1, mode: "planning_only", status: "planned",
+    tasks: [
+      { id: "analyze", dependencies: [], status: "planned" },
+      { id: "design", dependencies: ["analyze"], status: "planned" },
+      { id: "review", dependencies: ["analyze"], status: "planned" }
+    ]
+  };
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      updateId: 78101, chatId: "-1001", ownerId: "42", text: "Build a project",
+      plan: { intent: "project.build", route: "manus", provider: "manus", expectedOutputs: [],
+        execution: { workflow: { steps: [] }, coordinator } }
+    })
+  }));
+  const job = (await intake.json()).job;
+  const transition = (taskId, status) => hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/coordinator", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId, status, chatId: "-1001", ownerId: "42" })
+  }));
+  const blockedEarly = await transition("design", "running");
+  assert.equal(blockedEarly.status, 409);
+  assert.equal((await blockedEarly.json()).error, "coordinator_dependencies_unmet");
+  assert.equal((await transition("analyze", "running")).status, 200);
+  assert.equal((await transition("analyze", "completed")).status, 200);
+  assert.equal((await transition("design", "running")).status, 200);
+  assert.equal((await transition("review", "running")).status, 200);
+  assert.equal((await transition("design", "completed")).status, 200);
+  const reviewDone = await transition("review", "completed");
+  assert.equal(reviewDone.status, 200);
+  const ledger = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42"));
+  const body = await ledger.json();
+  assert.equal(body.ledger.coordinator.status, "completed");
+  assert.ok(body.ledger.coordinator.tasks.every(item => item.status === "completed"));
+});
+
+test("coordinator state endpoint rejects cross-owner access and terminal rewrites", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      updateId: 78102, chatId: "-1001", ownerId: "42", text: "Build",
+      plan: { execution: { coordinator: { status: "planned", tasks: [{ id: "one", dependencies: [], status: "planned" }] } } }
+    })
+  }));
+  const job = (await intake.json()).job;
+  const request = (ownerId, status) => hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/coordinator", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "one", status, chatId: "-1001", ownerId })
+  }));
+  assert.equal((await request("other", "running")).status, 403);
+  assert.equal((await request("42", "running")).status, 200);
+  assert.equal((await request("42", "completed")).status, 200);
+  assert.equal((await request("42", "running")).status, 409);
+});
