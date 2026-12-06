@@ -21,16 +21,17 @@ export function isSynoraReply(message) {
 }
 
 /**
- * Builds cross-provider context from the actual Telegram reply payload first.
- * Durable job history is supplementary, never a prerequisite for carrying the
- * replied-to answer into the next model request.
+ * Builds stored conversational history from the Telegram reply payload first.
+ * The exact replied-to answer is also returned separately so it can be placed
+ * in the current provider prompt, avoiding reliance on consecutive user turns
+ * being interpreted as conversational history by every provider API.
  */
 export function buildReplyHistory({ storedHistory = [], parentJob = null, replyMessage = null } = {}) {
   const history = Array.isArray(storedHistory) ? [...storedHistory] : [];
   const telegramAnswer = isSynoraReply(replyMessage) ? extractRepliedAssistantText(replyMessage) : "";
   const parentAnswer = String(parentJob?.resultMessage || "").trim();
   const answer = telegramAnswer || parentAnswer;
-  if (!answer) return { history, source: "none", answerChars: 0, parentJobFound: Boolean(parentJob) };
+  if (!answer) return { history, source: "none", answer: "", answerChars: 0, parentJobFound: Boolean(parentJob) };
 
   const parentRequest = String(parentJob?.text || "").trim();
   const pairAlreadyPresent = parentRequest && history.some((item, index) =>
@@ -41,23 +42,32 @@ export function buildReplyHistory({ storedHistory = [], parentJob = null, replyM
   const answerAlreadyPresent = history.some(item =>
     item?.role === "assistant" && String(item.content || "").trim() === answer);
 
-  if (!pairAlreadyPresent && !answerAlreadyPresent) {
-    if (parentRequest) {
-      history.push({ role: "user", content: parentRequest });
-      history.push({ role: "assistant", content: answer });
-    } else {
-      // Gemini requires a user turn before a model turn. Clearly label the
-      // quoted prior answer instead of fabricating the original user prompt.
-      history.push({
-        role: "user",
-        content: "متن پاسخ قبلی SYNORA که کاربر اکنون به آن ارجاع داده است:\\n" + answer
-      });
-    }
+  if (parentRequest && !pairAlreadyPresent && !answerAlreadyPresent) {
+    history.push({ role: "user", content: parentRequest });
+    history.push({ role: "assistant", content: answer });
   }
+
   return {
     history: history.slice(-40),
     source: telegramAnswer ? "telegram_reply_payload" : "durable_job_result",
+    answer,
     answerChars: answer.length,
     parentJobFound: Boolean(parentJob)
   };
+}
+
+export function buildReplyPrompt(prompt, replyContext = {}) {
+  const input = String(prompt || "").trim();
+  const answer = String(replyContext?.answer || "").trim();
+  if (!answer) return input;
+  const quotedAnswer = answer.slice(0, 5500);
+  return [
+    "زمینهٔ مکالمه: کاربر در تلگرام مستقیماً به پاسخ قبلی SYNORA جواب داده است. متن زیر پاسخ قبلی است؛ آن را بخوان و درخواست فعلی را با توجه به آن پاسخ بده.",
+    "متن دقیق پاسخ قبلی:",
+    "<<<پایان‌نما-شروع>>>",
+    quotedAnswer,
+    "<<<پایان‌نما-پایان>>>",
+    "درخواست فعلی کاربر:",
+    input
+  ].join("\n\n");
 }
