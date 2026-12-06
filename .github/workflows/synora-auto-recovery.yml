@@ -78,7 +78,7 @@ jobs:
             fi
 
             marker="<!-- SYNORA_RESULT_FOR_ISSUE:$issue_number -->"
-            existing="$(gh api --paginate "repos/$REPOSITORY/issues/$issue_number/comments?per_page=100" | jq -r --arg marker "$marker" '.[] | select(.body | contains($marker)) | .id' | head -n1)"
+            existing="$(gh api --paginate "repos/$REPOSITORY/issues/$issue_number/comments?per_page=100" | jq -s -r --arg marker "$marker" '[.[][] | select(.body | contains($marker)) | .id] | first // empty')"
             if [ -n "$existing" ]; then
               comment_id="$existing"
               echo "Result comment already exists for issue #$issue_number; not posting a duplicate."
