@@ -77,7 +77,7 @@ test("explicit GitHub bridge marker overrides the selected provider", () => {
 
 
 test("combined /use provider command preserves the following request body", () => {
-  const result = parseUseCommand("/use groq\\n\\nExplain generative AI and agentic AI.");
+  const result = parseUseCommand("/use groq\n\nExplain generative AI and agentic AI.");
   assert.deepEqual(result, { provider: "groq", text: "Explain generative AI and agentic AI." });
 });
 
