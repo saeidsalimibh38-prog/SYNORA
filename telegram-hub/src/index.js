@@ -17,6 +17,7 @@ import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
+import { isFreshManusCompletionEvent } from "./manus-events.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -1227,6 +1228,13 @@ async function handleManusWebhook(request, env) {
     const lookup = await stateRequest(env, "/tasks/" + encodeURIComponent(taskId));
     const job = lookup.job;
     if (!job) throw new Error("MANUS_TASK_JOB_NOT_FOUND");
+    if (job.selfCorrection?.status === "requested"
+      && !isFreshManusCompletionEvent(event, detail, job.selfCorrection.sentAt)) {
+      // Ignore delayed callbacks for the pre-correction result. A new stop
+      // event must carry a timestamp newer than the correction handoff.
+      await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
+      return json({ ok: true, staleCorrectionEvent: true, awaitingFreshCorrectionResult: true, jobId: job.id });
+    }
     if (["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state)) {
       await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
       return json({ ok: true, duplicate: true, alreadyFinalized: true, jobId: job.id });
