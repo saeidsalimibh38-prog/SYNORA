@@ -1428,7 +1428,7 @@ async function handleTelegramCallback(query, env) {
       await telegramSend(env, chatId, "هنوز گفتگویی در این پروژه ذخیره نشده است.");
       return;
     }
-    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\\n\\n");
+    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\n\n");
     await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\\n\\n" + transcript, "");
     return;
   }
@@ -1797,20 +1797,8 @@ export default {
 
       const deliveryBase = "github-bridge:" + deliveryId;
       try {
-        const chunks = [];
-        let remaining = messageText;
-        while (remaining.length > 3400) {
-          let splitAt = remaining.lastIndexOf("\n", 3400);
-          if (splitAt < 1800) splitAt = remaining.lastIndexOf(" ", 3400);
-          if (splitAt < 1800) splitAt = 3400;
-          chunks.push(remaining.slice(0, splitAt));
-          remaining = remaining.slice(splitAt).replace(/^\n|^\s+/, "");
-        }
-        if (remaining) chunks.push(remaining);
-        for (let index = 0; index < chunks.length; index++) {
-          await deliverTelegramOnce(env, deliveryBase + ":text:" + index, () =>
-            telegramSend(env, chatId, (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index], null));
-        }
+        const job = (await stateRequest(env, "/jobs/" + jobId)).job;
+        if (!job || String(job.chatId) !== chatId) return json({ ok: false, error: "job_destination_mismatch" }, 403);
 
         const deliveredFiles = [];
         const deliveryFailures = [];
@@ -1828,11 +1816,10 @@ export default {
           }
         }
 
-        const job = (await stateRequest(env, "/jobs/" + jobId)).job;
         const qualityStatus = deliveryFailures.length ? "warning" : "passed";
         const eventId = deliveryBase;
         await stateRequest(env, "/jobs/" + jobId + "/completion", "POST", {
-          eventId, message: messageText, provider: "manus", model: null,
+          eventId, message: messageText, provider: "manus", model: job.model || null,
           attachments: attachments.map(item => ({
             file_name: item.file_name, mime_type: item.mime_type, size_bytes: item.size_bytes
           }))
@@ -1840,7 +1827,7 @@ export default {
         await stateRequest(env, "/jobs/" + jobId + "/verification", "POST", {
           status: qualityStatus,
           checkedAt: Date.now(),
-          expectedArtifacts: requestExpectsArtifact(job?.text || ""),
+          expectedArtifacts: requestExpectsArtifact(job.text || ""),
           receivedArtifacts: attachments.length,
           validatedArtifacts: deliveredFiles.length,
           archiveVerified: false,
@@ -1856,8 +1843,13 @@ export default {
         await setExecutionStep(env, jobId, "deliver", deliveryFailures.length ? "blocked" : "completed",
           deliveryFailures.length ? "تحویل متن انجام شد؛ بعضی فایل‌ها ارسال نشدند." : "پاسخ و فایل‌ها به گفت‌وگوی تلگرام تحویل شدند.");
 
+        const attribution = formatProviderAttribution(job.provider || "manus", job.model);
+        const finalText = [messageText, attribution].filter(Boolean).join("\\n\\n");
+        await deliverJobTextOnce(env, jobId, chatId, deliveryBase + ":text", finalText);
+
         return json({
           ok: true, delivered: true, delivered_text: Boolean(messageText),
+          edited_status_message: Boolean(job.statusMessageId),
           delivered_files: deliveredFiles.length, failed_files: deliveryFailures
         });
       } catch (error) {
