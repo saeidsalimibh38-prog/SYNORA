@@ -226,7 +226,7 @@ async function setExecutionStep(env, jobId, id, status, detail = "") {
   return updated;
 }
 
-async function deliverTelegramTextOnce(env, chatId, deliveryKey, value) {
+async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMessageId = null) {
   const text = String(value || "");
   const max = 3400;
   const chunks = [];
@@ -240,10 +240,20 @@ async function deliverTelegramTextOnce(env, chatId, deliveryKey, value) {
   }
   if (remaining || !chunks.length) chunks.push(remaining);
   for (let index = 0; index < chunks.length; index++) {
-    await deliverTelegramOnce(env, deliveryKey + ":part:" + index, () =>
-      telegramSend(env, chatId, (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index], null));
+    const partText = (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index];
+    await deliverTelegramOnce(env, deliveryKey + ":part:" + index, () => {
+      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, null);
+      return telegramSend(env, chatId, partText, null);
+    });
   }
-  return { deliveredParts: chunks.length };
+  return { deliveredParts: chunks.length, editedStatusMessage: Boolean(statusMessageId) };
+}
+
+async function deliverJobTextOnce(env, jobId, chatId, deliveryKey, value) {
+  const found = await stateRequest(env, "/jobs/" + jobId).catch(() => null);
+  const job = found?.job;
+  const finalText = withWorkflowStatus(job, value);
+  return deliverTelegramTextOnce(env, chatId || job?.chatId, deliveryKey, finalText, job?.statusMessageId || null);
 }
 
 async function telegramSendLongText(env, chatId, value, prefix = "") {
@@ -637,8 +647,8 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
   const attribution = formatProviderAttribution(job.provider || provider, job.model);
   await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل پاسخ به تلگرام.");
-  await deliverTelegramTextOnce(env, message.chat.id, "provider:" + job.id + ":result", String(job.resultMessage || "درخواستت انجام شد.") + "\n\n" + attribution);
   await setExecutionStep(env, job.id, "deliver", "completed", "پاسخ به تلگرام تحویل شد.");
+  await deliverJobTextOnce(env, job.id, message.chat.id, "provider:" + job.id + ":result", String(job.resultMessage || "درخواستت انجام شد.") + "\n\n" + attribution);
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
 
@@ -891,6 +901,7 @@ async function handleManusWebhook(request, env) {
     const job = lookup.job;
     const taskUrl = safeHttpsUrl(detail.task_url) || safeHttpsUrl(job.taskUrl);
     const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
+    const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
     if (detail.stop_reason === "ask") {
       await setJobStatus(env, job.id, job.chatId, "❔ Manus برای ادامه کار به پاسخ شما نیاز دارد.");
       const options = Array.isArray(detail.question_expectation?.options) ? detail.question_expectation.options : [];
@@ -927,9 +938,7 @@ async function handleManusWebhook(request, env) {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
-      await deliverTelegramOnce(env, deliveryBase + ":message", () =>
-        telegramSend(env, job.chatId, (message || "درخواستت انجام شد.") + "\n\n" + formatProviderAttribution("manus")));
+      // The final text replaces the existing progress message after all quality checks.
 
       const deliveredIndices = new Set();
       const deliveryFailures = [];
@@ -995,6 +1004,10 @@ async function handleManusWebhook(request, env) {
       } else {
         const headline = qualityStatus === "failed" ? "❌ کنترل کیفیت خروجی ناموفق بود." : "⚠️ کار انجام شد، اما کنترل کیفیت کامل نشد.";
         await setJobStatus(env, job.id, job.chatId, headline + "\n" + warnings.join("\n"));
+      }
+      if (message) {
+        await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
+          message + "\n\n" + formatProviderAttribution("manus"));
       }
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
@@ -1585,8 +1598,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     attachments: committedAttachments.length ? committedAttachments : sourceAttachments
   });
 
-  await deliverTelegramOnce(env, deliveryBase + ":message", () =>
-    telegramSend(env, job.chatId, (message || "نتیجهٔ متنی مستقلی از Manus دریافت نشد.") + "\n\n" + formatProviderAttribution("manus")));
+  // Deliver the final Manus response by replacing the progress message after verification.
   const delivered = new Set();
   const failures = [];
   for (let i = 0; i < sourceAttachments.slice(0, 10).length; i++) {
@@ -1626,6 +1638,10 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   await setExecutionStep(env, job.id, "deliver",
     telegramDelivered === sourceAttachments.length || sourceAttachments.length === 0 ? "completed" : "blocked",
     warnings.length ? warnings.join(" ") : "نتیجه و فایل‌های قابل تأیید به تلگرام تحویل شدند.");
+  if (message) {
+    await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
+      message + "\n\n" + formatProviderAttribution("manus"));
+  }
   return { state: qualityStatus, eventId };
 }
 
