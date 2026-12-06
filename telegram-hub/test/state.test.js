@@ -157,7 +157,17 @@ test("completion webhook state persists final text and generated attachments", a
   const intake = await hub.fetch(new Request("https://hub-state/intake", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ updateId: 102, chatId: -5338351363, ownerId: 5777213371, text: "Create a report" })
+    body: JSON.stringify({
+      updateId: 102, chatId: -5338351363, ownerId: 5777213371, text: "Create a report",
+      plan: { execution: { workflow: {
+        version: 1, status: "running", currentStepId: "execute",
+        steps: [
+          { id: "execute", order: 1, status: "running" },
+          { id: "verify", order: 2, status: "planned" },
+          { id: "deliver", order: 3, status: "planned" }
+        ]
+      } } }
+    })
   }));
   const job = (await intake.json()).job;
   await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
@@ -178,6 +188,11 @@ test("completion webhook state persists final text and generated attachments", a
   assert.equal(result.state, "completed");
   assert.equal(result.resultMessage, "Report created successfully.");
   assert.equal(result.attachments[0].file_name, "report.pdf");
+  assert.equal(result.plan.execution.workflow.steps[0].status, "completed");
+  assert.equal(result.plan.execution.workflow.currentStepId, "verify");
+  assert.equal(result.plan.execution.workflow.status, "running");
+  assert.equal(result.lifecycle.some(item =>
+    item.type === "execution_step" && item.stepId === "execute" && item.status === "completed"), true);
 });
 
 test("ask webhook state records a waiting prompt and suggested options", async () => {
