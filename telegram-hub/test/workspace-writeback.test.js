@@ -45,9 +45,11 @@ function makeFetch() {
       assert.equal(init.method || "GET", "GET");
       const found = files.get(path);
       if (!found) return new Response("Not found", { status: 404 });
+      const bytes = Buffer.isBuffer(found) ? found : found.bytes;
+      const sha = Buffer.isBuffer(found) ? gitSha(bytes) : found.sha;
       return Response.json({
-        encoding: "base64", content: found.bytes.toString("base64"), sha: found.sha,
-        size: found.bytes.length, html_url: "https://github.com/example/" + path
+        encoding: "base64", content: bytes.toString("base64"), sha,
+        size: bytes.length, html_url: "https://github.com/example/" + path
       });
     }
     assert.ok(url.pathname.startsWith(gitPrefix), url.pathname);
