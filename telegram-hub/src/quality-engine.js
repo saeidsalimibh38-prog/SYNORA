@@ -16,6 +16,7 @@ export function evaluateExecutionQuality(input = {}) {
   const resultTextPresent = Boolean(clean(input.resultText, 12000));
   const expectsArtifact = Boolean(input.expectsArtifact);
   const warnings = [];
+  const artifactReview = input.artifactReview && typeof input.artifactReview === "object" ? input.artifactReview : null;
   const checks = {
     resultTextPresent,
     expectedArtifactPresent: !expectsArtifact || received > 0,
@@ -31,6 +32,17 @@ export function evaluateExecutionQuality(input = {}) {
     noDeliveryFailures: !Array.isArray(input.deliveryFailures) || input.deliveryFailures.length === 0
   };
 
+  if (artifactReview && artifactReview.status === "completed" && artifactReview.decision === "revise") {
+    warnings.push("داور مستقل ایراد محتوایی مهمی در خروجی شناسایی کرد؛ اصلاح خودکار لازم است.");
+    for (const finding of (Array.isArray(artifactReview.findings) ? artifactReview.findings : []).filter(item => ["critical","major"].includes(item.severity)).slice(0, 5)) {
+      warnings.push("بازبینی محتوایی " + clean(finding.file || "فایل خروجی", 80) + ": " + clean(finding.issue, 180)
+        + (finding.requiredChange ? "؛ اصلاح لازم: " + clean(finding.requiredChange, 180) : ""));
+    }
+  } else if (artifactReview && ["skipped","unparseable"].includes(artifactReview.status)) {
+    warnings.push("بازبینی محتوایی مستقل کامل نشد: " + clean(artifactReview.summary || artifactReview.status, 180));
+  } else if (artifactReview && artifactReview.status === "completed" && artifactReview.decision === "insufficient_evidence") {
+    warnings.push("داور مستقل برای تأیید محتوای فایل شواهد کافی نداشت.");
+  }
   if (!resultTextPresent && received === 0) warnings.push("نه متن نتیجه دریافت شد و نه فایل خروجی.");
   if (expectsArtifact && received === 0) warnings.push("فایل خروجی مورد انتظار بود اما هیچ پیوستی از عامل دریافت نشد.");
   if (received !== artifacts.length) warnings.push("تعداد فایل‌های دریافتی با تعداد فایل‌های ارزیابی‌شده یکسان نیست.");
@@ -73,6 +85,13 @@ export function evaluateExecutionQuality(input = {}) {
     archiveVerified: artifacts.length === 0 ? !expectsArtifact : artifacts.every(item => item.archived === true),
     telegramDelivered: artifacts.filter(item => item.delivered === true).length,
     artifactError: clean(input.archiveError, 180) || null,
+    artifactReview: artifactReview ? {
+      status: clean(artifactReview.status, 40), decision: clean(artifactReview.decision, 40),
+      provider: clean(artifactReview.provider, 80), model: clean(artifactReview.model, 120),
+      summary: clean(artifactReview.summary, 800),
+      findings: Array.isArray(artifactReview.findings) ? artifactReview.findings.slice(0, MAX_ARTIFACTS) : [],
+      output: clean(artifactReview.output, 5000)
+    } : null,
     deliveryFailures: Array.isArray(input.deliveryFailures) ? input.deliveryFailures.slice(0, MAX_ARTIFACTS).map(item => ({
       fileName: clean(item?.fileName || "output", 120),
       reason: clean(item?.reason || "unknown")
