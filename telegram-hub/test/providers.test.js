@@ -77,9 +77,34 @@ test("OpenRouter defaults to the explicitly free model when no model variable is
   }
 });
 
+
+test("Groq adapter uses the OpenAI-compatible endpoint and configured default model", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url: String(url), options };
+    return new Response(JSON.stringify({
+      model: "openai/gpt-oss-120b",
+      choices: [{ message: { content: "Groq independent review" } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await generateText({ GROQ_API_KEY: "test-groq-key" }, "groq", "Review this answer");
+    assert.equal(result.text, "Groq independent review");
+    assert.equal(result.provider, "groq");
+    assert.equal(result.model, "openai/gpt-oss-120b");
+    assert.equal(captured.url, "https://api.groq.com/openai/v1/chat/completions");
+    assert.equal(captured.options.headers.authorization, "Bearer test-groq-key");
+    assert.ok(captured.options.body.includes('"model":"openai/gpt-oss-120b"'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("text adapters reject missing credentials without making a network call", async () => {
   await assert.rejects(() => generateText({}, "gemini", "Hello"), error => error.code === "GEMINI_NOT_CONFIGURED");
   await assert.rejects(() => generateText({}, "openrouter", "Hello"), error => error.code === "OPENROUTER_NOT_CONFIGURED");
+  await assert.rejects(() => generateText({}, "groq", "Hello"), error => error.code === "GROQ_NOT_CONFIGURED");
 });
 
 
