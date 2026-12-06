@@ -173,6 +173,62 @@ async function sha256(bytes) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+
+const REVIEWABLE_TEXT_EXTENSIONS = new Set(["txt","md","markdown","csv","json","xml","html","css","js","mjs","cjs","ts","tsx","jsx","log","py","java","kt","go","rs","yaml","yml","toml","ini","sh","sql","gradle","properties","swift","dart","vue","svelte","php","rb","cs","c","h","cpp","hpp"]);
+function redactReviewContent(value) {
+  return String(value || "")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g, "[REDACTED TOKEN]")
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED KEY]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b(\s*[:=]\s*)(["']?)[^"'\\s,;]+\\3/gi, "$1$2[REDACTED]")
+    .slice(0, 14000);
+}
+function xmlText(value) {
+  return String(value || "").replace(/<w:tab\s*\/>/g, " ").replace(/<w:br\s*\/>/g, "\n")
+    .replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/\s+/g, " ").trim();
+}
+async function extractArtifactReviewContent(fileName, bytes) {
+  const name = String(fileName || "").replace(/\\/g, "/").split("/").pop();
+  const ext = extensionOf(name);
+  if (["apk","pdf","png","jpg","jpeg","gif","webp","mp4","m4v","mov","mp3","wav","ogg"].includes(ext))
+    return { reviewable: false, preview: "", reason: "binary_format_not_extracted" };
+  if (REVIEWABLE_TEXT_EXTENSIONS.has(ext)) {
+    try {
+      const preview = redactReviewContent(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      return preview.trim() ? { reviewable: true, preview, reason: null } : { reviewable: false, preview: "", reason: "empty_text" };
+    } catch { return { reviewable: false, preview: "", reason: "text_decode_failed" }; }
+  }
+  if (ext !== "zip" && !["docx","pptx","xlsx"].includes(ext))
+    return { reviewable: false, preview: "", reason: "unsupported_format" };
+  const entries = readZipEntries(bytes);
+  if (!entries) return { reviewable: false, preview: "", reason: "archive_contents_unavailable" };
+  const selected = entries.filter(entry => {
+    const path = entry.name.replace(/\\/g, "/"), lower = path.toLowerCase(), base = lower.split("/").pop();
+    if (path.startsWith("/") || path.split("/").some(part => part === "..")) return false;
+    if (/(^|\/)(?:\.env|secrets?|credentials?|private|node_modules|vendor|dist|build|\.git)(\/|$)/i.test(path)) return false;
+    if (/\.(?:pem|key|p12|pfx|keystore|jks|db|sqlite|png|jpe?g|gif|webp|mp4|mp3|pdf|apk)$/i.test(path)) return false;
+    if (ext === "docx") return lower === "word/document.xml" || lower === "word/footnotes.xml" || lower === "word/endnotes.xml";
+    if (ext === "pptx") return /^ppt\/slides\/slide\d+\.xml$/.test(lower);
+    if (ext === "xlsx") return lower === "xl/sharedstrings.xml" || /^xl\/worksheets\/sheet\d+\.xml$/.test(lower);
+    return REVIEWABLE_TEXT_EXTENSIONS.has(extensionOf(base));
+  }).slice(0, 8);
+  const chunks = []; let remaining = 12000;
+  for (const entry of selected) {
+    if (remaining <= 0 || entry.uncompressedSize > 200000) continue;
+    try {
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(await unpackZipEntry(entry));
+      const body = ["docx","pptx","xlsx"].includes(ext) ? xmlText(decoded) : decoded;
+      const safe = redactReviewContent(body).slice(0, Math.min(3500, remaining));
+      if (safe.trim()) { chunks.push("### " + entry.name + "\n" + safe); remaining -= safe.length; }
+    } catch {}
+  }
+  const preview = chunks.join("\n\n").slice(0, 12000);
+  return preview.trim() ? { reviewable: true, preview, reason: null } : { reviewable: false, preview: "", reason: "no_readable_entries" };
+}
+
 /**
  * Validates downloaded artifact bytes before they are archived or delivered.
  * Unknown extensions receive transport-level validation instead of a false
@@ -228,6 +284,7 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
     }
   }
   checks.semanticJson = semanticIssues.length === 0;
+  const contentReview = await extractArtifactReviewContent(name, data);
   const ok = Object.values(checks).every(Boolean);
   const warnings = [];
   if (!expected) warnings.push("ساختار داخلی این پسوند به‌صورت تخصصی بررسی نشد؛ اندازه و دریافت فایل کنترل شد.");
@@ -257,6 +314,9 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
     mimeType: mime,
     detectedType: detected,
     verificationLevel: expected ? "format_and_transport" : "transport_only",
+    contentReviewable: contentReview.reviewable,
+    contentPreview: contentReview.preview,
+    contentReviewReason: contentReview.reason,
     sha256: data.length ? await sha256(data) : null,
     checks,
     warnings,
