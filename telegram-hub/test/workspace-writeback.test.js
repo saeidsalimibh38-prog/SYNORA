@@ -19,13 +19,13 @@ function gitSha(bytes) {
   ])).digest("hex");
 }
 
-function makeFetch(extraFiles = []) {
+function makeFetch(extraFiles = [], extraBlobs = []) {
   const files = new Map([
     ["experiments/PROJECT_INDEX.md", Buffer.from(indexText)],
     ...extraFiles.map(([path, bytes]) => [path, Buffer.from(bytes)])
   ]);
   const writes = [];
-  const blobs = new Map();
+  const blobs = new Map(extraBlobs);
   let headSha = "a".repeat(40);
   let treeSha = "b".repeat(40);
   let pendingTree = [];
@@ -159,9 +159,8 @@ test("write-back reuses an already verified Manus archive blob without downloadi
     test_record: { status: "not_recorded" }, artifacts: [], latest_commit: null, updated_at: "2026-12-01", notes: []
   }));
   const mock = makeFetch([
-    [archivedPath, archivedBytes],
     ["experiments/calculator/SYNORA_PROJECT.json", existingManifest]
-  ]);
+  ], [[archivedSha, archivedBytes]]);
   const result = await writeManusProjectArtifacts({ GITHUB_ACTIONS_TOKEN: "test-token" }, {
     project: { name: "Existing Calculator", workspaceProjectId: "calculator" },
     taskId: "Task_12345678",
@@ -181,4 +180,36 @@ test("write-back reuses an already verified Manus archive blob without downloadi
   assert.equal(mock.commits, 1);
   const deliverable = mock.files.get("experiments/calculator/deliverables/Task_12345678/01-source.txt");
   assert.equal(deliverable.sha, archivedSha);
+});
+
+test("write-back reuses a verified blob from the archive branch without downloading it", async () => {
+  const archivedBytes = Buffer.from("Cross-branch verified source file.\\n");
+  const archivedPath = "artifacts/manus/Task_87654321/123456789abc-01-source.txt";
+  const archivedSha = gitSha(archivedBytes);
+  const existingManifest = Buffer.from(JSON.stringify({
+    schema_version: 1, project_id: "calculator", name: "Calculator experiment",
+    status: "available", summary: "Existing calculator", repository: "saeidsalimibh38-prog/SYNORA",
+    branch: "synora-workspace", path: "experiments/calculator/", entry_points: [],
+    test_record: { status: "not_recorded" }, artifacts: [], latest_commit: null, updated_at: "2026-12-01", notes: []
+  }));
+  const mock = makeFetch([["experiments/calculator/SYNORA_PROJECT.json", existingManifest]], [[archivedSha, archivedBytes]]);
+  const result = await writeManusProjectArtifacts({ GITHUB_ACTIONS_TOKEN: "test-token" }, {
+    project: { name: "Existing Calculator", workspaceProjectId: "calculator" },
+    taskId: "Task_87654321",
+    attachments: [{
+      file_name: "source.txt", path: archivedPath, size_bytes: archivedBytes.length,
+      url: "https://manus.example/must-not-download",
+      verification: { githubIntegrity: true, githubBlobSha: archivedSha, githubSizeBytes: archivedBytes.length,
+        sha256: createHash("sha256").update(archivedBytes).digest("hex") }
+    }],
+    fetchImpl: async (input, init = {}) => {
+      if (new URL(input).hostname === "manus.example") throw new Error("archive must be reused");
+      return mock.fetchImpl(input, init);
+    }
+  });
+  assert.equal(result.written, true);
+  assert.equal(result.files[0].rawPath, archivedPath);
+  assert.equal(mock.commits, 1);
+  assert.equal(mock.files.get(archivedPath).sha, archivedSha);
+  assert.equal(mock.files.get("experiments/calculator/deliverables/Task_87654321/01-source.txt").sha, archivedSha);
 });

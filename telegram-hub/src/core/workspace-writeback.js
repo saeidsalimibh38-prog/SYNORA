@@ -185,13 +185,18 @@ export async function writeManusProjectArtifacts(env, {
     const archivedPath = String(item.path || "");
     const archivedSha = String(item.verification?.githubBlobSha || "");
     const archivedSize = Number(item.size_bytes || item.verification?.githubSizeBytes || 0);
-    const archivedEntry = archivedPath ? existing.get(archivedPath) : null;
-    // Reuse an already verified Manus archive blob; do not download/upload it again.
-    if (item.verification?.githubIntegrity === true && archivedEntry
-      && /^[0-9a-f]{40}$/i.test(archivedSha) && archivedEntry.sha === archivedSha
-      && Number(archivedEntry.size) === archivedSize && archivedSize > 0) {
+    const archivePrefix = "artifacts/manus/" + safeTaskId + "/";
+    const validArchivePath = archivedPath.startsWith(archivePrefix)
+      && archivedPath.split("/").length === 4 && !archivedPath.split("/").some(part => part === "." || part === "..");
+    // Archive and workspace branches share Git objects. Reuse the verified blob SHA
+    // directly across branches; no archive-branch tree lookup or file download is needed.
+    if (item.verification?.githubIntegrity === true && validArchivePath
+      && /^[0-9a-f]{40}$/i.test(archivedSha) && archivedSize > 0) {
       const digest = String(item.verification.sha256 || "").slice(0, 64);
       if (!/^[a-f0-9]{64}$/i.test(digest)) throw fail("WORKSPACE_ARCHIVED_SHA256_MISSING");
+      const currentRaw = existing.get(archivedPath);
+      if (currentRaw && (currentRaw.sha !== archivedSha || Number(currentRaw.size) !== archivedSize)) throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
+      if (!currentRaw) pendingTree.set(archivedPath, { path: archivedPath, mode: "100644", type: "blob", sha: archivedSha });
       const current = existing.get(path);
       if (current && (current.sha !== archivedSha || Number(current.size) !== archivedSize)) throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
       if (!current) pendingTree.set(path, { path, mode: "100644", type: "blob", sha: archivedSha });

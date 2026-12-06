@@ -1142,7 +1142,13 @@ export class HubState {
                   String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 60), Boolean(value)
                 ]))
                 : {},
-              warnings: Array.isArray(input.warnings) ? input.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : []
+              warnings: Array.isArray(input.warnings) ? input.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : [],
+              workspaceWriteback: input.workspaceWriteback && typeof input.workspaceWriteback === "object" ? {
+                status: String(input.workspaceWriteback.status || "").slice(0, 40),
+                branch: String(input.workspaceWriteback.branch || "").slice(0, 100),
+                projectPath: String(input.workspaceWriteback.projectPath || "").slice(0, 200),
+                commit: String(input.workspaceWriteback.commit || "").slice(0, 64)
+              } : null
             };
             job.state = status === "passed" ? "completed" : status === "failed" ? "completed_with_errors" : "completed_with_warnings";
             job.finishedAt = now;

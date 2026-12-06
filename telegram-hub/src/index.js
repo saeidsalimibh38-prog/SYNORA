@@ -2847,7 +2847,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
 }
 
 async function runSafeRecovery(env) {
-  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.MANUS_API_KEY || !env.TELEGRAM_BOT_TOKEN) return;
+  if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.TELEGRAM_BOT_TOKEN) return;
   const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
   const { jobs = [] } = await stateRequest(env, "/jobs/stale" + query);
   for (const candidate of jobs.slice(0, 10)) {
@@ -2864,14 +2864,37 @@ async function runSafeRecovery(env) {
         try {
           const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, job.attachments || []);
           if (!saved?.written) throw new Error("WORKSPACE_WRITEBACK_NO_FILES");
-          await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
-            action: "completed", detail: "Workspace write-back recovered from verified GitHub blobs; Manus was not rerun."
+          const previousQuality = job.quality || {};
+          const remainingWarnings = (Array.isArray(previousQuality.warnings) ? previousQuality.warnings : [])
+            .filter(item => !String(item).includes("synora-workspace"));
+          await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
+            ...previousQuality,
+            status: remainingWarnings.length ? "warning" : "passed",
+            checkedAt: Date.now(), archiveVerified: true, warnings: remainingWarnings,
+            workspaceWriteback: { status: "completed", branch: "synora-workspace",
+              projectPath: saved.project_path, commit: saved.commit }
           });
-          await telegramSend(env, job.chatId, "✅ ذخیره‌سازی بازیابی شد. خروجی همان Task در شاخه synora-workspace ثبت شد. Commit: " + saved.commit);
+          await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+            action: "completed", detail: "Workspace write-back recovered from verified GitHub blobs; Manus was not rerun. Commit " + saved.commit
+          });
+          await telegramSend(env, job.chatId,
+            "✅ ذخیره‌سازی پروژه بازیابی شد؛ بدون اجرای دوباره Manus.\nشاخه: synora-workspace\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
         } catch (error) {
           const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_RECOVERY_FAILED").replace(/[\r\n]+/g, " ").slice(0, 220);
-          await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "writeback_pending", detail });
+          const exhausted = Number(job.recoveryAttempts || 0) >= 5;
+          await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+            action: exhausted ? "review" : "writeback_pending",
+            detail: exhausted ? "Workspace write-back reached five safe attempts and needs review: " + detail : detail
+          });
+          if (exhausted) await telegramSend(env, job.chatId,
+            "⚠️ ذخیره‌سازی خودکار پس از پنج تلاش ناموفق متوقف شد تا حلقهٔ بی‌پایان ایجاد نشود. Manus دوباره اجرا نشده است. علت آخر: " + detail);
         }
+        continue;
+      }
+      if (!env.MANUS_API_KEY) {
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+          action: "review", detail: "Manus credential unavailable; no provider request was attempted."
+        });
         continue;
       }
       if (!job.taskId) {
