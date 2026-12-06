@@ -21,5 +21,8 @@ export function selectLedgerJob(jobs = [], text = "") {
   const candidates = correctionQuery
     ? values.filter(job => /(self.?correction|اصلاح خودکار|اصلاح)/i.test(String(job.text || "")))
     : values;
+  // A topic-specific lookup must never silently fall back to an unrelated,
+  // newer job. Returning null lets the caller report "not found" accurately.
+  if (!candidates.length) return null;
   return candidates.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0] || null;
 }
