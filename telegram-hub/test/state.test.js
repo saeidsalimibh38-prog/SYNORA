@@ -668,3 +668,59 @@ test("execution step transitions are persisted and reject unknown steps", async 
   }));
   assert.equal(invalid.status, 404);
 });
+
+
+test("Task Ledger view derives workflow, verification, lifecycle, and delivery receipts from canonical records", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      updateId: 12348, chatId: "-1001", ownerId: "42", text: "Build and deliver a project",
+      plan: { execution: { workflow: {
+        version: 1, status: "running", currentStepId: "deliver",
+        steps: [{ id: "analyze", order: 1, status: "completed" }, { id: "deliver", order: 2, status: "running" }]
+      } } }
+    })
+  }));
+  const job = (await intake.json()).job;
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/dispatch", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId: "ledger-task-123", taskUrl: "https://manus.im/task/ledger-task-123" })
+  }));
+  const current = await storage.get("job:" + job.id);
+  current.verification = { status: "passed", validatedArtifacts: 1 };
+  await storage.put("job:" + job.id, current);
+  storage.data.set("delivery:manus:ledger-task-123:run-1:file:0", {
+    state: "done", completedAt: 100, receipt: {
+      messageId: 901, chatId: "-1001", kind: "document", fileName: "release.zip",
+      sizeBytes: 512, sha256: "b".repeat(64), mimeType: "application/zip"
+    }
+  });
+  storage.data.set("delivery:provider:" + job.id + ":result:part:0", {
+    state: "done", completedAt: 101, receipt: {
+      messageId: 902, chatId: "-1001", kind: "text", fileName: null,
+      sizeBytes: 120, sha256: null, mimeType: "text/plain"
+    }
+  });
+  storage.data.set("delivery:manus:another-task:run-1:file:0", {
+    state: "done", completedAt: 99, receipt: { messageId: 999, fileName: "unrelated.zip" }
+  });
+
+  const missingOwner = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger"));
+  assert.equal(missingOwner.status, 400);
+  const forbidden = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=other"));
+  assert.equal(forbidden.status, 403);
+  const response = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42"));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ledger.jobId, job.id);
+  assert.equal(body.ledger.taskId, "ledger-task-123");
+  assert.equal(body.ledger.workflow.steps.length, 2);
+  assert.equal(body.ledger.verification.status, "passed");
+  assert.equal(body.ledger.lifecycle.some(item => item.type === "submitted"), true);
+  assert.equal(body.ledger.deliveries.length, 2);
+  assert.deepEqual(body.ledger.deliveries.map(item => item.receipt.messageId), [901, 902]);
+  assert.equal(JSON.stringify(body.ledger).includes("unrelated.zip"), false);
+  assert.equal(Object.keys(storage.data).some(key => key.includes("ledger-view")), false);
+});
