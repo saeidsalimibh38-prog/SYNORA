@@ -24,8 +24,8 @@ export function evaluateExecutionQuality(input = {}) {
       ? artifacts.every(item => item.validation?.ok === true) : !expectsArtifact,
     allArtifactsArchived: artifacts.length > 0
       ? artifacts.every(item => item.archived === true) : !expectsArtifact,
-    allArtifactsDelivered: artifacts.length > 0
-      ? artifacts.every(item => item.delivered === true) : !expectsArtifact,
+    allArtifactsDelivered: input.deliveryRequired === false || (artifacts.length > 0
+      ? artifacts.every(item => item.delivered === true) : !expectsArtifact),
     noArchiveError: !input.archiveError,
     archiveIntegrity: artifacts.length === 0 ? !expectsArtifact : input.archiveVerified === true,
     noDeliveryFailures: !Array.isArray(input.deliveryFailures) || input.deliveryFailures.length === 0
@@ -38,7 +38,7 @@ export function evaluateExecutionQuality(input = {}) {
     const name = clean(artifact.fileName || "output", 120);
     if (artifact.validation?.ok !== true) warnings.push("اعتبارسنجی فایل " + name + " موفق نبود.");
     if (artifact.archived !== true) warnings.push("آرشیو تأییدشده برای فایل " + name + " موجود نیست.");
-    if (artifact.delivered !== true) warnings.push("تحویل تلگرام فایل " + name + " تأیید نشد.");
+    if (input.deliveryRequired !== false && artifact.delivered !== true) warnings.push("تحویل تلگرام فایل " + name + " تأیید نشد.");
     if (artifact.deliveryFailure) warnings.push("خطای تحویل " + name + ": " + clean(artifact.deliveryFailure));
   }
   if (input.archiveError) warnings.push("آرشیو GitHub تأیید نشد: " + clean(input.archiveError));
