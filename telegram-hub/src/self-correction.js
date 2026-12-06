@@ -41,6 +41,15 @@ export function buildSelfCorrectionPrompt({ request, report, attempt, maxAttempt
     "Failed checks:",
     ...(failedChecks.length ? failedChecks.map(item => "- " + item) : ["- Review the report and identify the missing evidence."]),
     "",
+    ...(report?.artifactReview ? [
+      "INDEPENDENT CONTENT REVIEW:",
+      "Decision: " + clean(report.artifactReview.decision || report.artifactReview.status, 50),
+      "Summary: " + clean(report.artifactReview.summary, 700),
+      ...(Array.isArray(report.artifactReview.findings) ? report.artifactReview.findings.slice(0, 10).map(item =>
+        "- [" + clean(item.severity, 20) + "] " + clean(item.file, 100) + ": " + clean(item.issue, 400)
+        + (item.requiredChange ? " | Required change: " + clean(item.requiredChange, 400) : "")) : [])
+    ] : []),
+    "",
     ...schemaGuidance,
     "",
     "REQUIRED ACTION:",
