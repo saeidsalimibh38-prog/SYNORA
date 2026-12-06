@@ -479,7 +479,7 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery|ledger|coordinator))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery|ledger|coordinator|correction))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
@@ -571,6 +571,45 @@ export class HubState {
           return { found: true, acquired: input.action === "claim", job };
         });
         return json({ ok: result.found, ...result }, result.found ? 200 : 404);
+      }
+      if (request.method === "POST" && action === "correction") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        const result = await this.ctx.storage.transaction(async txn => {
+          const job = await txn.get("job:" + jobId);
+          if (!job) return { error: "not_found", status: 404 };
+          const now = Date.now();
+          job.selfCorrection = job.selfCorrection || { attempts: 0, status: "idle" };
+          const correction = job.selfCorrection;
+          if (input.action === "claim") {
+            if (correction.status === "sending" || correction.status === "requested"
+              || correction.status === "review" || correction.attempts >= 2) {
+              return { acquired: false, correction };
+            }
+            correction.attempts += 1;
+            correction.status = "sending";
+            correction.startedAt = now;
+            correction.updatedAt = now;
+          } else if (input.action === "requested") {
+            if (correction.status !== "sending") return { error: "correction_not_claimed", status: 409 };
+            correction.status = "requested";
+            correction.updatedAt = now;
+            correction.detail = String(input.detail || "").slice(0, 500);
+          } else if (input.action === "review") {
+            correction.status = "review";
+            correction.updatedAt = now;
+            correction.detail = String(input.detail || "").slice(0, 500);
+          } else return { error: "invalid_correction_action", status: 400 };
+          job.updatedAt = now;
+          job.lastProgressAt = now;
+          job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
+            type: "self_correction_" + correction.status, at: now, attempt: correction.attempts
+          }].slice(-30);
+          await txn.put("job:" + jobId, job);
+          return { acquired: input.action === "claim", correction };
+        });
+        if (result.error) return json({ ok: false, error: result.error }, result.status);
+        return json({ ok: true, acquired: Boolean(result.acquired), correction: result.correction });
       }
       if (request.method === "POST" && action === "coordinator") {
         let input;
