@@ -4,7 +4,8 @@ import { generateText, listProviders } from "../providers.js";
 const ADAPTERS = Object.freeze({
   manus: Object.freeze({ id: "manus", mode: "agent", capabilities: ["project.build", "code.execute", "files.create", "media.generate", "task.track"] }),
   gemini: Object.freeze({ id: "gemini", mode: "text", capabilities: ["text.generate", "document.analyze"] }),
-  openrouter: Object.freeze({ id: "openrouter", mode: "text", capabilities: ["text.generate", "document.analyze"] })
+  openrouter: Object.freeze({ id: "openrouter", mode: "text", capabilities: ["text.generate", "document.analyze"] }),
+  groq: Object.freeze({ id: "groq", mode: "text", capabilities: ["text.generate", "document.analyze"] })
 });
 
 /** Shared adapter boundary over existing provider implementations. No duplicate task or retry system. */
