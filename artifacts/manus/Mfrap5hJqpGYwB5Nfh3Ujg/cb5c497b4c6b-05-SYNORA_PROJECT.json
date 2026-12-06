@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "project_id": "calculator",
+  "name": "Calculator experiment",
+  "status": "completed",
+  "summary": "A dependency-free responsive web calculator with four basic arithmetic operations, decimal and negative input, expression/result display, clear/backspace controls, keyboard support, and divide-by-zero handling.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/calculator/",
+  "entry_points": [
+    "experiments/calculator/index.html",
+    "experiments/calculator/calculator.js",
+    "experiments/calculator/test.html"
+  ],
+  "test_record": {
+    "status": "passed",
+    "commands": [
+      "npm test",
+      "python3 -m http.server 4173",
+      "curl -fsS http://127.0.0.1:4173/index.html",
+      "curl -fsS http://127.0.0.1:4173/test.html"
+    ],
+    "result": "Correction verified: npm test 10 passing, 0 failing; node --check calculator.js: passed; Chromium browser test 8/8 passing; local HTTP checks: all deliverable files returned HTTP 200 and were non-empty."
+  },
+  "artifacts": [
+    { "path": "experiments/calculator/index.html", "verified": true },
+    { "path": "experiments/calculator/styles.css", "verified": true },
+    { "path": "experiments/calculator/calculator.js", "verified": true },
+    { "path": "experiments/calculator/test.html", "verified": true },
+    { "path": "experiments/calculator/README.md", "verified": true }
+  ],
+  "latest_commit": "54e137c",
+  "updated_at": "2026-12-06",
+  "notes": [
+    "This project remains isolated from main and Production configuration.",
+    "The browser test now safely imports calculator.js without requiring calculator UI elements, and reports 8/8 passing in Chromium."
+  ]
+}
