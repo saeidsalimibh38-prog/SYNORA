@@ -1,4 +1,4 @@
-import { validateArtifact } from "./artifact-validation.js";
+import { validateArtifact } from "../artifact-validation.js";
 
 const REPOSITORY = "saeidsalimibh38-prog/SYNORA";
 const BRANCH = "synora-workspace";
