@@ -19,6 +19,19 @@ test("latest matching Self-Correction job is selected from owner-scoped Ledger r
   assert.equal(selectLedgerJob(jobs, "گزارش آزمایش Self-Correction").id, "newer-correction");
 });
 
+test("UUID quoted inside a copied Ledger report is not treated as an explicit command", () => {
+  const id = "b3ff5afa-5d74-4127-9a58-edc71647bea3";
+  assert.equal(extractLedgerJobId("گزارش قبلی شناسه: " + id + " را بررسی کن"), null);
+  assert.equal(extractLedgerJobId("/ledger " + id), id);
+});
+
+test("exact filename lookup preserves a job matched by its durable delivery receipt", () => {
+  const jobs = [
+    { id: "receipt-match", createdAt: 20, text: "Run the live Self-Correction Engine test" }
+  ];
+  assert.equal(selectLedgerJob(jobs, "گزارش SYNORA_SELF_CORRECTION_LIVE_TEST.zip")?.id, "receipt-match");
+});
+
 test("exact ZIP filename lookup does not select an older generic correction review", () => {
   const jobs = [
     { id: "old-code-review", createdAt: 10, text: "اصلاح سه مورد Self-Correction در کد SYNORA" },
