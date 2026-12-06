@@ -704,8 +704,12 @@ export class HubState {
             correction.updatedAt = now;
             correction.reviewedAt = now;
             correction.detail = String(input.detail || "").slice(0, 500);
-            const latest = correction.history[correction.history.length - 1];
-            if (latest) Object.assign(latest, { status: "review", reviewedAt: now, detail: correction.detail });
+            correction.history.push({
+              attempt: correction.attempts,
+              status: "review",
+              at: now,
+              detail: correction.detail
+            });
           } else return { error: "invalid_correction_action", status: 400 };
           correction.history = correction.history.slice(-6);
           job.updatedAt = now;
