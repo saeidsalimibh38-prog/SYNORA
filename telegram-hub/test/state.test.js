@@ -874,4 +874,7 @@ test("self-correction claims are atomic, bounded, and persisted in the canonical
   const stored = await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json();
   assert.equal(stored.job.selfCorrection.attempts, 2);
   assert.equal(stored.job.selfCorrection.status, "requested");
+  const ledgerResponse = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42"));
+  const ledger = await ledgerResponse.json();
+  assert.equal(ledger.ledger.selfCorrection.attempts, 2);
 });
