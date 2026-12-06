@@ -1344,8 +1344,73 @@ async function handleTelegramCallback(query, env) {
       [{ text: "📂 فهرست پروژه‌های SYNORA", callback_data: "project:list" }],
       [{ text: "🐙 پروژه‌های GitHub", callback_data: "github-projects:list" }],
       [{ text: "🆕 ساخت پروژه جدید", callback_data: "project:new" }],
-      [{ text: "📌 نمایش پروژه فعال", callback_data: "project:active" }]
+      [{ text: "📌 نمایش پروژه فعال", callback_data: "project:active" }],
+      [{ text: "🗂 پروژه‌های ذخیره‌شده Workspace", callback_data: "workspace:list" }]
     ]));
+    return;
+  }
+  if (data === "workspace:list") {
+    try {
+      const workspace = createWorkspaceGateway(env);
+      const projects = await workspace.listProjects();
+      if (!projects.length) {
+        await telegramEdit(env, chatId, message.message_id, "در Workspace پروژه ثبت‌شده‌ای پیدا نشد.", sectionKeyboard([
+          [{ text: "🔄 تلاش دوباره", callback_data: "workspace:list" }]
+        ]));
+      } else {
+        const rows = projects.slice(0, 12).map(project => [{
+          text: project.name.slice(0, 48) + " · " + project.status,
+          callback_data: "workspace:detail:" + project.slug
+        }]);
+        rows.push([{ text: "↩️ بازگشت به پروژه‌های من", callback_data: "menu:projects" }]);
+        await telegramEdit(env, chatId, message.message_id,
+          "🗂 پروژه‌های ذخیره‌شده در Workspace\nشاخه: synora-workspace\n\nبرای مشاهده جزئیات، پروژه را انتخاب کن. این بخش فقط‌خواندنی است.",
+          { inline_keyboard: rows });
+      }
+    } catch (error) {
+      const code = String(error?.code || "WORKSPACE_READ_FAILED");
+      await telegramEdit(env, chatId, message.message_id,
+        code === "WORKSPACE_NOT_CONFIGURED"
+          ? "اتصال خواندن Workspace هنوز روی این Worker تنظیم نشده است."
+          : "خواندن Workspace ناموفق بود. کد خطا: " + code,
+        sectionKeyboard([[{ text: "🔄 تلاش دوباره", callback_data: "workspace:list" }]]));
+    }
+    return;
+  }
+  if (data.startsWith("workspace:detail:")) {
+    const slug = data.slice("workspace:detail:".length);
+    try {
+      const project = await createWorkspaceGateway(env).getProject(slug);
+      const lines = [
+        "📁 " + project.name,
+        "شناسه: " + project.project_id,
+        "وضعیت: " + project.status,
+        "مخزن: " + project.repository,
+        "شاخه: " + project.branch,
+        "مسیر: " + project.path,
+        "",
+        "خلاصه:",
+        project.summary || "ثبت نشده",
+        "",
+        "نقاط ورود:",
+        ...(project.entry_points.length ? project.entry_points.map(item => "• " + item) : ["ثبت نشده"]),
+        "",
+        "وضعیت تست:",
+        project.test_record ? [project.test_record.status, project.test_record.command, project.test_record.result].filter(Boolean).join(" — ") : "ثبت نشده",
+        "",
+        "README:",
+        project.readme || "وجود ندارد",
+        "",
+        "این اطلاعات فقط خوانده شده‌اند؛ هیچ فایلی تغییر نکرده است."
+      ];
+      await telegramEdit(env, chatId, message.message_id, lines.join("\n").slice(0, 9000), sectionKeyboard([
+        [{ text: "↩️ بازگشت به فهرست Workspace", callback_data: "workspace:list" }]
+      ]));
+    } catch (error) {
+      await telegramEdit(env, chatId, message.message_id,
+        "نمایش پروژه ممکن نشد. کد خطا: " + String(error?.code || "WORKSPACE_READ_FAILED"),
+        sectionKeyboard([[{ text: "↩️ بازگشت به فهرست Workspace", callback_data: "workspace:list" }]]));
+    }
     return;
   }
   if (data === "menu:tracking") {
