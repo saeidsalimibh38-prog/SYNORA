@@ -101,3 +101,26 @@ test("explicit requests to retrieve an existing task report remain Ledger lookup
   assert.equal(isLedgerLookupRequest("وضعیت Task قبلی را نشان بده"), true);
   assert.equal(isLedgerLookupRequest("لطفاً گزارش Task با شناسه پیگیری را نمایش بده"), true);
 });
+
+
+test("full Ledger report retrieval phrasing is classified as a lookup, not new work", () => {
+  assert.equal(
+    isLedgerLookupRequest("گزارش یکپارچه درخواست آزمون Self-Correction مربوط به فایل synora-self-correction-test.zip را نمایش بده"),
+    true
+  );
+  assert.equal(
+    isLedgerLookupRequest("گزارش یکپارچه نتیجه پروژه را بساز"),
+    false
+  );
+});
+
+test("Ledger lookup jobs cannot select themselves by quoted ZIP filename or topic", () => {
+  const jobs = [
+    { id: "lookup", createdAt: 30, text: "گزارش آخرین درخواست مربوط به فایل synora-self-correction-test.zip" },
+    { id: "original", createdAt: 10, text: "Create a test package for Self-Correction" }
+  ];
+  assert.equal(
+    selectLedgerJob(jobs, "گزارش آخرین درخواست مربوط به فایل synora-self-correction-test.zip"),
+    null
+  );
+});
