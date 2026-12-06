@@ -139,27 +139,29 @@ async function unpackZipEntry(entry) {
   return data;
 }
 
-function validateTestJson(value) {
+function validateTestJson(value, { requireCompleted = false } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return ["ریشه test.json باید یک شیء JSON باشد."];
   const issues = [];
   for (const key of ["project", "test", "version", "status"]) {
-    if (!(key in value)) issues.push("فیلد الزامی " + key + " در test.json وجود ندارد.");
+    if (!(key in value)) {
+      issues.push("فیلد الزامی " + key + " در test.json وجود ندارد.");
+    } else if (typeof value[key] !== "string" || !value[key].trim()) {
+      issues.push("فیلد " + key + " در test.json باید یک رشته غیرخالی باشد.");
+    }
   }
-  if ("status" in value && (typeof value.status !== "string" || !value.status.trim())) {
-    issues.push("فیلد status در test.json باید یک رشته غیرخالی باشد.");
-  }
-  if (String(value.test || "").toLowerCase().includes("self-correction") && value.status !== "completed") {
-    issues.push("برای آزمون Self-Correction مقدار status باید completed باشد.");
+  const testName = String(value.test || "").toLowerCase().replace(/[\\s_]+/g, "-");
+  if ((requireCompleted || testName.includes("self-correction")) && value.status !== "completed") {
+    issues.push("برای آزمون Self-Correction مقدار status باید دقیقاً completed باشد.");
   }
   return issues;
 }
 
-async function inspectSemanticJson(fileName, bytes) {
+async function inspectSemanticJson(fileName, bytes, options = {}) {
   const issues = [];
   const name = String(fileName || "").split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase();
   try {
     const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (name === "test.json") issues.push(...validateTestJson(value));
+    if (name === "test.json") issues.push(...validateTestJson(value, options));
   } catch {
     issues.push("JSON از نظر نحوی معتبر نیست.");
   }
@@ -202,12 +204,26 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
     if (!parsedEntries) {
       semanticIssues = ["فراداده فایل‌های داخل ZIP قابل بررسی نیست."];
     } else {
-      const semanticEntry = parsedEntries.find(entry => entry.name.split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase() === "test.json");
-      const testArchive = /(?:test|self.?correction)/i.test(name);
-      if (!semanticEntry && testArchive) semanticIssues = ["فایل الزامی test.json داخل بسته آزمون وجود ندارد."];
-      if (semanticEntry) {
-        try { semanticIssues = await inspectSemanticJson(semanticEntry.name, await unpackZipEntry(semanticEntry)); }
-        catch { semanticIssues = ["محتوای test.json داخل ZIP قابل استخراج یا اعتبارسنجی نیست."]; }
+      const testArchive = /(?:^|[^a-z0-9])test(?:[^a-z0-9]|$)|self.?correction/i.test(name);
+      const selfCorrectionArchive = /self.?correction/i.test(name);
+      const rootTestEntries = parsedEntries.filter(entry =>
+        entry.name.split(String.fromCharCode(92)).join("/").toLowerCase() === "test.json"
+      );
+      const semanticEntry = testArchive
+        ? rootTestEntries[0]
+        : parsedEntries.find(entry => entry.name.split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase() === "test.json");
+      if (testArchive && rootTestEntries.length !== 1) {
+        semanticIssues = ["بسته آزمون باید دقیقاً یک فایل test.json در ریشه ZIP داشته باشد."];
+      } else if (semanticEntry) {
+        try {
+          semanticIssues = await inspectSemanticJson(
+            semanticEntry.name,
+            await unpackZipEntry(semanticEntry),
+            { requireCompleted: selfCorrectionArchive }
+          );
+        } catch {
+          semanticIssues = ["محتوای test.json داخل ZIP قابل استخراج یا اعتبارسنجی نیست."];
+        }
       }
     }
   }
