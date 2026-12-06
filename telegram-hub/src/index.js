@@ -372,15 +372,22 @@ async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMe
     const id = String(jobId || "").trim();
     const idOffset = index === chunks.length - 1 && /^[0-9a-f-]{36}$/i.test(id)
       ? partText.lastIndexOf(id) : -1;
+    const trackingUrl = /^[0-9a-f-]{36}$/i.test(id)
+      ? "https://t.me/SYNORA_Hub_AI_Bot?start=ledger_" + id : "";
     const entities = idOffset >= 0 ? [{
       type: "text_link",
       offset: idOffset,
       length: id.length,
-      url: "https://t.me/SYNORA_Hub_AI_Bot?start=ledger_" + id
+      url: trackingUrl
     }] : [];
+    // Restore the dedicated tracking button beneath the final response chunk.
+    // The deep link opens the private, owner-scoped evidence ledger.
+    const replyMarkup = index === chunks.length - 1 && trackingUrl ? {
+      inline_keyboard: [[{ text: "📌 شناسه پیگیری و گزارش", url: trackingUrl }]]
+    } : null;
     await deliverTelegramOnce(env, deliveryKey + ":part:" + index, () => {
-      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, null, entities);
-      return telegramSend(env, chatId, partText, null, entities);
+      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, replyMarkup, entities);
+      return telegramSend(env, chatId, partText, replyMarkup, entities);
     });
   }
   return { deliveredParts: chunks.length, editedStatusMessage: Boolean(statusMessageId) };
