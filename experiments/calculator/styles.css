@@ -23,6 +23,7 @@ h1 { margin: 0; font-size: clamp(1.7rem, 7vw, 2.2rem); letter-spacing: -.04em; }
 .display { min-height: 140px; padding: 18px 4px 24px; text-align: right; overflow: hidden; }
 .display__expression { height: 24px; color: var(--muted); font-size: .95rem; white-space: nowrap; }
 .display__value { display: block; margin-top: 12px; font-size: clamp(2.6rem, 12vw, 4.5rem); font-weight: 700; letter-spacing: -.07em; line-height: 1; overflow-wrap: anywhere; }
+.display__status { min-height: 1.25rem; margin: 12px 0 0; color: #ffb4ab; font-size: .8rem; }
 .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 11px; }
 .key { min-height: clamp(58px, 15vw, 72px); border: 0; border-radius: 18px; color: #f8fafc; background: var(--key); cursor: pointer; font-size: 1.25rem; font-weight: 650; transition: transform .12s ease, background .12s ease, box-shadow .12s ease; -webkit-tap-highlight-color: transparent; }
 .key:hover { background: var(--key-hover); }

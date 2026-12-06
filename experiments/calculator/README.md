@@ -1,31 +1,39 @@
 # Synora Calculator
 
-A dependency-free, responsive web calculator experiment. It is intentionally isolated under `experiments/calculator/` and does not change the SYNORA production application.
+A dependency-free, responsive web calculator built with standalone HTML, CSS, and modern JavaScript. It is isolated under `experiments/calculator/` and does not change the SYNORA production application.
 
 ## Features
 
 - Addition, subtraction, multiplication, and division.
-- Percentage conversion, clear, backspace, decimal input, and divide-by-zero handling.
-- Mouse/touch controls plus keyboard shortcuts.
-- Responsive layout with accessible labels, focus states, and live display updates.
+- Decimal input and explicit positive/negative sign toggle.
+- Expression and result display, including the completed expression after `=`.
+- Clear (`AC`), delete-last-digit (`⌫`), and equals controls.
+- Graceful `Cannot divide by zero` handling without `Infinity` or `NaN`.
+- Mouse/touch controls plus keyboard shortcuts: numbers, operators, `Enter`, `Backspace`, `Escape`, and `F9` for sign toggle.
+- Responsive mobile-first layout with accessible labels and visible focus states.
+- No external dependencies or build step.
 
 ## Run locally
 
-No build step or package installation is required. Serve this directory with any static HTTP server, for example:
+Serve this directory with any static HTTP server:
 
 ```bash
 cd experiments/calculator
 python3 -m http.server 8080
 ```
 
-Open `http://localhost:8080` in a browser. ES modules are used, so opening `index.html` directly via `file://` may be blocked by browser module security; use a local server instead.
+Open `http://localhost:8080` in a modern browser. Serving over HTTP is recommended because the JavaScript is an ES module.
 
 ## Test
 
-From this directory:
+Run the Node unit tests:
 
 ```bash
 npm test
 ```
 
-The test suite uses Node's built-in test runner and has no external dependencies.
+Open `http://localhost:8080/test.html` for the lightweight browser test page. It exercises the same exported calculation helpers used by the application and reports a visible pass/fail summary.
+
+## Project scope
+
+This is a client-side experiment only. It has no backend, database, secret, deployment, or production configuration.

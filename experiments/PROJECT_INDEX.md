@@ -4,7 +4,7 @@ This file is the concise registry for independent projects in this workspace. De
 
 | Project | Path | Status | Notes |
 |---|---|---|---|
-| Calculator experiment | `experiments/calculator/` | `available` | Existing responsive web calculator. Its README and core source files are present on this branch. |
+| Calculator experiment | `experiments/calculator/` | `completed` | Standalone responsive calculator with decimal/negative input, expression/result display, divide-by-zero handling, and passing Node/browser checks. |
 | ماشین‌حساب هوشمند | `experiments/smart-calculator/` | `completed` | Dependency-free responsive calculator with Persian UI, decimal/negative input, keyboard support, error handling, and passing Node unit tests. |
 
 ## Registry rules
