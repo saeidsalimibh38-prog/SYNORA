@@ -1235,8 +1235,11 @@ async function handleManusWebhook(request, env) {
         });
       } catch (error) {
         correctionSendError = String(error?.code || error?.message || "MANUS_CORRECTION_SEND_FAILED").slice(0, 180);
+        const correctionFailureMessage = error?.correctionSent
+          ? "⚠️ پیام اصلاح به Manus ارسال شد، اما ثبت تأیید ارسال در SYNORA کامل نشد؛ نتیجه ارسال نامطمئن است."
+          : "⚠️ ارسال اصلاح خودکار به Manus تأیید نشد؛ نتیجه ارسال نامطمئن است.";
         await setJobStatus(env, job.id, job.chatId,
-          "⚠️ اصلاح خودکار به Manus ارسال نشد. وضعیت در گزارش پیگیری ثبت شد. شناسه پیگیری: " + job.id
+          correctionFailureMessage + " شناسه پیگیری: " + job.id
           + "\nعلت: " + correctionSendError);
       }
       const correctionClaim = correction.claim || null;
