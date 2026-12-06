@@ -2860,7 +2860,7 @@ export default {
         return "• " + provider.label + " — " + state;
       });
       const newline = String.fromCharCode(10);
-      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "مغز اصلی: Manus — انتخاب دستی مدل متنی: /use gemini یا /use openrouter — بازگشت به Manus: /use auto");
+      await telegramSend(env, message.chat.id, "فهرست عامل‌های SYNORA:" + newline + lines.join(newline) + newline + newline + "مغز اصلی: Manus — انتخاب دستی مدل متنی: /use gemini یا /use groq یا /use openrouter — بازگشت به Manus: /use auto");
       return json({ ok: true, models: true });
     }
     if (/^\/(?:auto|manus|gemini|openrouter)(?:@\w+)?$/i.test(raw)) {
@@ -2878,7 +2878,7 @@ export default {
       const selected = raw.slice(4).trim().toLowerCase();
       if (!selected) {
         const current = await getSelectedProvider(env);
-        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
+        await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use groq یا /use openrouter");
         return json({ ok: true, provider: current });
       }
       if (!["auto", "manus", "gemini", "groq", "openrouter"].includes(selected)) {
