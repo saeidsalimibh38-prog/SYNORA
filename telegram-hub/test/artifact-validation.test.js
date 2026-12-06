@@ -142,3 +142,13 @@ test("test.json inside ZIP is semantically validated and missing required status
   assert.equal(valid.ok, true);
   assert.equal(valid.checks.semanticJson, true);
 });
+
+test("test archives must include the test.json manifest", async () => {
+  const result = await validateArtifact({
+    fileName: "SYNORA_SELF_CORRECTION_LIVE_TEST.zip",
+    bytes: makeZipWithFiles({ "README.txt": "No manifest included" })
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "artifact_json_schema_invalid");
+  assert.ok(result.warnings.some(item => item.includes("test.json")));
+});
