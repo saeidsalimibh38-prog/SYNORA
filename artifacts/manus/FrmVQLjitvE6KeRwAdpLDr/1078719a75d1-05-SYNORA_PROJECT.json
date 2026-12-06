@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "project_id": "smart-calculator",
+  "name": "ماشین‌حساب هوشمند",
+  "status": "completed",
+  "summary": "ماشین‌حساب وب واکنش‌گرا و مستقل با پشتیبانی از عملیات پایه، اعداد اعشاری و منفی، کنترل خطا و صفحه‌کلید.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/smart-calculator/",
+  "entry_points": [
+    "experiments/smart-calculator/index.html",
+    "experiments/smart-calculator/script.js"
+  ],
+  "test_record": {
+    "status": "passed",
+    "command": "cd experiments/smart-calculator && npm test",
+    "result": "5 tests passed; node --check passed for calculator-core.js and script.js; both project JSON files parsed successfully; all required files were present and non-empty."
+  },
+  "artifacts": [
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/execution-summary.md",
+      "type": "execution-report",
+      "verified": true
+    },
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/smart-calculator-source.zip",
+      "type": "source-archive",
+      "verified": true
+    },
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/smart-calculator-source.zip.sha256",
+      "type": "sha256-checksum",
+      "verified": true
+    },
+    {
+      "path": "artifacts/manus/FrmVQLjitvE6KeRwAdpLDr/validation-report.md",
+      "type": "artifact-validation-report",
+      "verified": true
+    }
+  ],
+  "latest_commit": "7e524d50adbd342ac93d89fc69bf6a6a96e395dc",
+  "updated_at": "2026-12-06",
+  "notes": [
+    "Created as a separate project; existing experiments/calculator remains unchanged.",
+    "No external API, paid service, production setting, Cloudflare binding, or main branch was modified."
+  ]
+}
