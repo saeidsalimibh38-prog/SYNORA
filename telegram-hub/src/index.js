@@ -2,14 +2,14 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders } from "./providers.js";
 import { createAgentGateway } from "./core/agents.js";
-import { dispatchReviewGroup } from "./core/dispatcher.js";
+import { dispatchReviewGroup, dispatchIndependentResponseReview } from "./core/dispatcher.js";
 import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
-import { evaluateExecutionQuality } from "./quality-engine.js";
+import { evaluateExecutionQuality, evaluateTextResponseQuality } from "./quality-engine.js";
 import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-correction.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-prompt.js";
@@ -288,6 +288,12 @@ async function setExecutionStep(env, jobId, id, status, detail = "") {
     await setJobStatus(env, jobId, job.chatId, job.statusText || "🧠 SYNORA در حال مدیریت اجرای درخواست است...");
   }
   return updated;
+}
+
+async function updateCoordinatorTask(env, jobId, taskId, status, detail = "", output = undefined) {
+  return stateRequest(env, "/jobs/" + jobId + "/coordinator", "POST", {
+    taskId, status, detail, ...(output !== undefined ? { output } : {})
+  });
 }
 
 async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMessageId = null) {
@@ -570,12 +576,29 @@ async function reportLedger(message, env, expectedFilename = "") {
     lines.push("", "مراحل اجرا:");
     for (const step of steps) {
       const labels = { planned: "در انتظار", running: "در حال اجرا", waiting: "منتظر پاسخ", completed: "انجام‌شده", blocked: "مسدود", skipped: "ردشده" };
-      lines.push((step.order || "") + ". " + String(step.id || "مرحله") + " — " + (labels[step.status] || step.status || "نامشخص"));
+      lines.push((step.order || "") + ". " + String(step.id || "مرحله") + " — " + (labels[step.status] || step.status || "نامشخص")
+        + (step.detail ? " · " + String(step.detail).slice(0, 260) : ""));
     }
   }
   if (ledger.verification) {
     const verification = ledger.verification;
-    lines.push("", "کنترل کیفیت: " + String(verification.status || "ثبت‌شده"));
+    const qualityLabels = {
+      passed: "قبول‌شده بر اساس شواهد ثبت‌شده",
+      warning: "تکمیل‌شده با هشدار",
+      failed: "ناموفق",
+      reviewed: "بازبینی مستقل انجام شد؛ صحت قطعی اثبات نشده",
+      unverified: "تأییدنشده؛ داوری مستقل انجام نشده"
+    };
+    lines.push("", "کنترل کیفیت: " + (qualityLabels[verification.status] || String(verification.status || "ثبت‌شده")));
+    if (verification.kind) lines.push("نوع بررسی: " + String(verification.kind));
+    if (verification.verificationLevel) lines.push("سطح بررسی: " + String(verification.verificationLevel));
+    if (verification.independentReview) {
+      const review = verification.independentReview;
+      lines.push("داوری مستقل: " + (review.status === "completed" ? "انجام‌شده" : "انجام‌نشده"));
+      if (review.provider) lines.push("عامل بررسی‌کننده: " + review.provider + (review.model ? " · " + review.model : ""));
+      if (review.detail) lines.push("جزئیات داوری: " + String(review.detail).slice(0, 300));
+      if (review.output) lines.push("گزارش عامل بررسی‌کننده:\\n" + String(review.output).slice(0, 1800));
+    }
     if (Number.isFinite(Number(verification.validatedArtifacts))) {
       lines.push("فایل‌های تأییدشده: " + Number(verification.validatedArtifacts));
     }
@@ -628,7 +651,10 @@ async function reportLedger(message, env, expectedFilename = "") {
   if (ledger.coordinator?.tasks?.length) {
     lines.push("", "وضعیت عامل‌های هماهنگ‌شده:");
     for (const task of ledger.coordinator.tasks.slice(0, 8)) {
-      lines.push("• " + String(task.id || "مرحله") + ": " + String(task.status || "نامشخص"));
+      lines.push("• " + String(task.id || "مرحله") + ": " + String(task.status || "نامشخص")
+        + (task.executor ? " · عامل: " + String(task.executor) : "")
+        + (task.detail ? " · " + String(task.detail).slice(0, 240) : ""));
+      if (task.output) lines.push("  خروجی ثبت‌شده: " + String(task.output).slice(0, 1000));
     }
   }
   const deliveries = ledger.deliveries || [];
@@ -878,14 +904,40 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
   const history = textProject.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
+  await updateCoordinatorTask(env, saved.job.id, "analyze", "completed", "درخواست و مسیر اجرا توسط SYNORA تحلیل شد.");
+  await updateCoordinatorTask(env, saved.job.id, "respond", "running", "مدل اصلی در حال تولید پاسخ است.");
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
   await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه و تاریخچه پروژه آماده شد.");
   await setExecutionStep(env, saved.job.id, "execute", "running", "مدل متنی در حال پاسخ‌گویی است.");
   const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id);
+  await updateCoordinatorTask(env, job.id, "respond", "completed", "پاسخ از مدل اصلی دریافت شد.", String(job.resultMessage || "").slice(0, 8000));
   await setExecutionStep(env, job.id, "execute", "completed", "پاسخ از مدل دریافت شد.");
-  await setExecutionStep(env, job.id, "verify", "completed", "پاسخ غیرخالی دریافت و ثبت شد.");
+
+  const independentReview = await dispatchIndependentResponseReview({
+    job: saved.job,
+    coordinator: plan.execution.coordinator,
+    primaryProvider: provider,
+    response: String(job.resultMessage || ""),
+    gateway: createAgentGateway(env),
+    updateTask: (taskId, status, detail, output) => updateCoordinatorTask(env, job.id, taskId, status, detail, output)
+  });
+  const textQuality = evaluateTextResponseQuality({
+    resultText: String(job.resultMessage || ""),
+    provider: job.provider || provider,
+    model: job.model || modelOverride || "",
+    independentReview
+  });
+  await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", textQuality);
+  const reviewCompleted = independentReview.status === "completed";
+  const verifyDetail = reviewCompleted
+    ? "بازبینی مدل دوم ثبت شد؛ این بررسی به‌تنهایی صحت factual ادعاها را اثبات نمی‌کند."
+    : "داوری مستقل انجام نشد؛ فقط دریافت پاسخ غیرخالی بررسی شد.";
+  await updateCoordinatorTask(env, job.id, "verify", reviewCompleted ? "completed" : "skipped", verifyDetail);
+  await setExecutionStep(env, job.id, "verify", reviewCompleted ? "completed" : "skipped", verifyDetail);
   if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
-  await setJobStatus(env, job.id, message.chat.id, "✅ پاسخ از " + providerLabel + " دریافت شد.");
+  await setJobStatus(env, job.id, message.chat.id, reviewCompleted
+    ? "🟡 پاسخ از " + providerLabel + " دریافت شد و یک مدل مستقل آن را بازبینی کرد؛ صحت قطعی تضمین نشده است."
+    : "🟡 پاسخ از " + providerLabel + " دریافت شد؛ بازبینی مستقل انجام نشد.");
   if (textProject) {
     const nextConversation = [...history, { role: "user", content: text }, { role: "assistant", content: String(job.resultMessage || "") }].slice(-40);
     await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/touch", "POST", {
@@ -894,8 +946,10 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     });
   }
   const attribution = formatProviderAttribution(job.provider || provider, job.model);
+  await updateCoordinatorTask(env, job.id, "deliver", "running", "در حال تحویل پاسخ به تلگرام.");
   await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل پاسخ به تلگرام.");
   await deliverJobTextOnce(env, job.id, message.chat.id, "provider:" + job.id + ":result", String(job.resultMessage || "درخواستت انجام شد.") + "\n\n" + attribution);
+  await updateCoordinatorTask(env, job.id, "deliver", "completed", "پاسخ با موفقیت به تلگرام تحویل شد.");
   await setExecutionStep(env, job.id, "deliver", "completed", "پاسخ با موفقیت به تلگرام تحویل شد.");
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
