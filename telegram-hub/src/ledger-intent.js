@@ -6,7 +6,7 @@ export function extractLedgerJobId(text = "") {
 
 export function isLedgerLookupRequest(text = "") {
   const value = String(text || "").trim();
-  if (!value || /^\\/(?:ledger|status)(?:@\\w+)?(?:\\s|$)/i.test(value)) return false;
+  if (!value || value.startsWith("/ledger") || value.startsWith("/status")) return false;
   const action = /(گزارش|وضعیت|پیگیری|نتیجه|وضعیت‌یابی|status|ledger)/i.test(value);
   const subject = /(تسک|task|درخواست|اجرا|آزمایش|کار قبلی)/i.test(value);
   const reference = /(آخرین|قبلی|همین|مربوط|شناسه|شماره|آزمایش|recent|latest|previous)/i.test(value);
