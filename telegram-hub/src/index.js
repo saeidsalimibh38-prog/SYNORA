@@ -1020,7 +1020,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   } else if (activeBeforeRoute.project?.id !== textProject.id) {
     await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   }
-  const history = textProject.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
+  const history = Array.isArray(textProject.conversation) ? textProject.conversation : [];
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
   await updateCoordinatorTask(env, saved.job.id, "analyze", "running", "تحلیل درخواست و تعیین مسیر اجرا آغاز شد.");
   await updateCoordinatorTask(env, saved.job.id, "analyze", "completed", "درخواست و مسیر اجرا توسط SYNORA تحلیل شد.");
