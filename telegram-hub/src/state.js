@@ -223,6 +223,7 @@ export class HubState {
       return json({ ok: true, jobs: jobs.slice(0, 20), checkedAt: now });
     }
 
+    // Preview deploy trigger for cross-provider Reply continuation.
     if (url.pathname === "/jobs/by-message" && request.method === "GET") {
       const chatId = String(url.searchParams.get("chatId") || "");
       const ownerId = String(url.searchParams.get("ownerId") || "");
