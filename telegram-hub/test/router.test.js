@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseBridgePrefix, resolveRoute } from "../src/router.js";
+import { parseBridgePrefix, parseProviderPrefix, resolveRoute } from "../src/router.js";
 
 test("GitHub bridge prefixes are recognized and removed", () => {
   for (const prompt of [
@@ -22,6 +22,33 @@ test("ordinary mentions of GitHub do not force the bridge", () => {
   const result = parseBridgePrefix("GitHub چیست؟");
   assert.equal(result.explicit, false);
   assert.equal(result.text, "GitHub چیست؟");
+});
+
+
+test("leading Persian and English provider names select an explicit route and are removed", () => {
+  const cases = [
+    ["جمینی لطفاً این متن را خلاصه کن", "gemini", "لطفاً این متن را خلاصه کن"],
+    ["جیمینی: این سؤال را جواب بده", "gemini", "این سؤال را جواب بده"],
+    ["Gemini, explain this", "gemini", "explain this"],
+    ["ان روتر این متن را بررسی کن", "openrouter", "این متن را بررسی کن"],
+    ["اوپن روتر: compare these options", "openrouter", "compare these options"],
+    ["OpenRouter, summarize this", "openrouter", "summarize this"],
+    ["مانوس این اپ را بساز", "manus", "این اپ را بساز"],
+    ["Manus: create a project", "manus", "create a project"]
+  ];
+  for (const [input, provider, text] of cases) {
+    const result = parseProviderPrefix(input);
+    assert.equal(result.provider, provider, input);
+    assert.equal(result.text, text, input);
+  }
+});
+
+test("provider names later in a sentence do not change routing", () => {
+  for (const input of ["لطفاً درباره جمینی توضیح بده", "من OpenRouter را می‌شناسم", "این کار را با مانوس مقایسه کن"]) {
+    const result = parseProviderPrefix(input);
+    assert.equal(result.provider, null, input);
+    assert.equal(result.text, input);
+  }
 });
 
 test("Manus is the default direct agent for every ordinary request", () => {
