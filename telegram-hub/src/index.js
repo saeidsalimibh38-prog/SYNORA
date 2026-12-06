@@ -3,7 +3,7 @@ import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTask
 import { listProviders } from "./providers.js";
 import { createAgentGateway } from "./core/agents.js";
 import { dispatchReviewGroup, dispatchIndependentResponseReview } from "./core/dispatcher.js";
-import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
+import { parseBridgePrefix, parseProviderPrefix, parseUseCommand } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
@@ -2874,8 +2874,9 @@ export default {
       await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
       return json({ ok: true, provider: selected });
     }
-    if (raw === "/use" || raw.startsWith("/use ")) {
-      const selected = raw.slice(4).trim().toLowerCase();
+    const useCommand = parseUseCommand(raw);
+    if (useCommand) {
+      const selected = useCommand.provider;
       if (!selected) {
         const current = await getSelectedProvider(env);
         await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use groq یا /use openrouter");
@@ -2891,8 +2892,13 @@ export default {
         return json({ ok: false, error: "provider_not_configured" });
       }
       await stateRequest(env, "/settings/provider", "POST", { provider: selected, mode: selected === "auto" ? "auto" : "manual" });
-      await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
-      return json({ ok: true, provider: selected });
+      if (useCommand.text) {
+        message.text = useCommand.text;
+        message.caption = undefined;
+      } else {
+        await telegramSend(env, message.chat.id, "حالت مسیریابی SYNORA تغییر کرد: " + (selected === "auto" ? "خودکار" : selected));
+        return json({ ok: true, provider: selected });
+      }
     }
     if (/^\/commands_check(?:@\w+)?$/i.test(raw)) {
       const chatScope = { type: "chat", chat_id: String(message.chat.id) };
