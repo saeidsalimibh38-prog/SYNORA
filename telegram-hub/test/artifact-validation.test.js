@@ -2,6 +2,42 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateArtifact } from "../src/artifact-validation.js";
 
+function makeZip(entryNames) {
+  const localParts = [];
+  const centralParts = [];
+  let localOffset = 0;
+  for (const entryName of entryNames) {
+    const name = new TextEncoder().encode(entryName);
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    localParts.push(local);
+
+    const central = new Uint8Array(46 + name.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, localOffset, true);
+    central.set(name, 46);
+    centralParts.push(central);
+    localOffset += local.length;
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entryNames.length, true);
+  ev.setUint16(10, entryNames.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, localOffset, true);
+  return new Uint8Array([...localParts, ...centralParts, end].flatMap(part => [...part]));
+}
+
 test("valid PNG signature is accepted and fingerprinted", async () => {
   const bytes = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]);
   const result = await validateArtifact({ fileName: "image.png", mimeType: "image/png", bytes });
@@ -40,4 +76,27 @@ test("unknown extensions are reported as transport-only rather than falsely form
   assert.equal(result.ok, true);
   assert.equal(result.verificationLevel, "transport_only");
   assert.equal(result.warnings.length, 1);
+});
+
+test("ZIP artifacts require a valid central directory, not only a PK header", async () => {
+  const valid = await validateArtifact({ fileName: "project.zip", bytes: makeZip(["README.txt"]) });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.checks.archiveStructure, true);
+
+  const malformed = await validateArtifact({
+    fileName: "broken.zip",
+    bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0])
+  });
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.error, "artifact_archive_invalid");
+});
+
+test("APK artifacts must contain AndroidManifest.xml at archive root", async () => {
+  const valid = await validateArtifact({ fileName: "application.apk", bytes: makeZip(["AndroidManifest.xml", "classes.dex"]) });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.checks.apkManifest, true);
+
+  const ordinaryZip = await validateArtifact({ fileName: "not-an-app.apk", bytes: makeZip(["README.txt"]) });
+  assert.equal(ordinaryZip.ok, false);
+  assert.equal(ordinaryZip.error, "artifact_apk_manifest_missing");
 });
