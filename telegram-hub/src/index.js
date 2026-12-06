@@ -2,7 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
-import { planRequest, resolveProjectForRequest, buildExecutionWorkflow } from "./core/index.js";
+import { planCoreRequest, resolveProjectForRequest, buildExecutionWorkflow } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
@@ -613,7 +613,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const projectResolution = resolveProjectForRequest({ text, projects: projectsBeforeRoute.projects || [], activeProject: activeBeforeRoute.project || null });
   const routedProject = projectResolution.project || null;
   const armedContinuation = Boolean(routedProject?.continuationArmed === true);
-  const basePlan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: configuredProviders });
+  const basePlan = planCoreRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: configuredProviders, context: { channel: "telegram" } });
   let plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
   if (requestedProvider && !attachmentDocument && !parsed.explicit) {
     plan = requestedProvider === "manus"
