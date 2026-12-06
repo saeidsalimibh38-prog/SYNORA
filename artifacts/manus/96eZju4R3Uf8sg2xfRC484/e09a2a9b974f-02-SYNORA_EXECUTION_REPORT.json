@@ -1,0 +1,30 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "manus_task_id": "96eZju4R3Uf8sg2xfRC484",
+  "attempts": {
+    "initial_build_and_quality_gate": 1,
+    "correction_requests": 1,
+    "correction_builds": 1,
+    "quality_remediation_attempt_1": 1,
+    "quality_remediation_attempt_2": 1
+  },
+  "result": "PASS",
+  "same_task_preserved": true,
+  "quality_warning_resolution": {
+    "warning": "MIME declared type vs signature evidence",
+    "resolution": "Explicit manifest and raw evidence show application/zip mapped to ZIP signature 504b0304",
+    "checks_run": [
+      "file --brief --mime-type",
+      "Python raw-byte inspection",
+      "Python zipfile.testzip",
+      "unzip -t",
+      "sha256sum"
+    ]
+  },
+  "files": [
+    "final_validation.json",
+    "delivery_receipt.json",
+    "mime_evidence_attempt_2.json"
+  ],
+  "final_sha256": "3a9ce4e15cc383efde361c0b2ebe46cc85d84b16bb7a4c691149d2b153d98c10"
+}
