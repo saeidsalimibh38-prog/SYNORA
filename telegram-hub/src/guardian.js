@@ -64,8 +64,10 @@ export async function runGuardianCheck(env, persist) {
   try {
     const runs = await githubGet(env, "/actions/runs?per_page=1");
     const latest = runs.workflow_runs?.[0];
+    const failedConclusions = new Set(["failure", "timed_out", "action_required", "startup_failure"]);
+    const latestFailed = Boolean(latest && failedConclusions.has(String(latest.conclusion || "").toLowerCase()));
     report.checks.workflows = {
-      status: "ok",
+      status: latestFailed ? "error" : "ok",
       totalCount: Number(runs.total_count || 0),
       latest: latest ? {
         name: String(latest.name || "Workflow").slice(0, 100),
@@ -75,6 +77,7 @@ export async function runGuardianCheck(env, persist) {
         url: latest.html_url || null
       } : null
     };
+    if (latestFailed) report.errors.push("LATEST_WORKFLOW_" + String(latest.conclusion).toUpperCase());
   } catch (error) {
     report.checks.workflows = { status: "error", totalCount: null, latest: null };
     report.errors.push(String(error?.code || "WORKFLOW_CHECK_FAILED").slice(0, 100));
