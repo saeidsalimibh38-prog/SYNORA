@@ -3101,7 +3101,7 @@ export default {
     }
 
     // Project lifecycle commands operate only on the owner's selected project.
-    const lifecycleCommand = raw.match(/^\\/project_(rename|description|link|unlink|pause|resume)(?:@\\w+)?(?:\\s+([\\s\\S]+))?$/i);
+    const lifecycleCommand = raw.match(/^\/project_(rename|description|link|unlink|pause|resume)(?:@\w+)?(?:\s+([\s\S]+))?$/i);
     if (lifecycleCommand) {
       const action = lifecycleCommand[1].toLowerCase();
       const value = String(lifecycleCommand[2] || "").trim();
@@ -3114,7 +3114,7 @@ export default {
       if (action === "rename") { operation = "rename"; extra.name = value; }
       else if (action === "description") { operation = "description"; extra.description = value; }
       else if (action === "link") {
-        const parts = value.split(/\\s+/);
+        const parts = value.split(/\s+/);
         operation = "github_bind"; extra.repository = parts[0] || ""; extra.branch = parts.slice(1).join(" ");
       } else if (action === "unlink") operation = "github_unbind";
       else operation = action;
