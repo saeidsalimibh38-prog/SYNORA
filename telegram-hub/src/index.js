@@ -1205,10 +1205,36 @@ async function handleTelegramCallback(query, env) {
     return;
   }
   if (data === "menu:tracking") {
-    await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی و وضعیت پروژه‌ها را ببینی. برای آرشیو آخرین خروجی Manus از فرمان /archive_latest استفاده کن؛ این فرمان Task تازه‌ای نمی‌سازد و فقط در Preview آرشیو می‌کند.", sectionKeyboard([
+    await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی، وضعیت پروژه‌ها و فایل‌های خروجی را مدیریت کنی.", sectionKeyboard([
       [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
-      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }]
+      [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }],
+      [{ text: "📦 آرشیو و ساخت ZIP", callback_data: "archive:menu" }]
     ]));
+    return;
+  }
+  if (data === "archive:menu") {
+    await telegramEdit(env, chatId, message.message_id, "📦 آرشیو و فایل‌های ZIP\n\nاین ابزارها فقط خروجی Taskهای Manus را در شاخه Preview آرشیو می‌کنند و Task جدیدی نمی‌سازند. شناسه Task را از پیام نتیجه Manus بردار و فرمان مربوط را بفرست.", sectionKeyboard([
+      [{ text: "📦 راهنمای ساخت ZIP", callback_data: "archive:zip-help" }],
+      [{ text: "📂 مشاهده فایل‌های آرشیوشده", callback_data: "archive:status-help" }],
+      [{ text: "🗃 آرشیو خروجی Task", callback_data: "archive:task-help" }],
+      [{ text: "⏱ آرشیو آخرین Task متوقف‌شده", callback_data: "archive:latest-help" }]
+    ]));
+    return;
+  }
+  if (data === "archive:zip-help") {
+    await telegramSend(env, chatId, "📦 برای ساخت ZIP همه فایل‌های یک Task، این فرمان را با شناسه واقعی Task بفرست:\n/archive_zip TASK_ID\n\nپس از ثبت درخواست، برای دریافت لینک‌ها بفرست:\n/archive_status TASK_ID");
+    return;
+  }
+  if (data === "archive:status-help") {
+    await telegramSend(env, chatId, "📂 برای دیدن فایل‌ها و لینک‌های دانلود آرشیوشده این فرمان را با شناسه Task بفرست:\n/archive_status TASK_ID");
+    return;
+  }
+  if (data === "archive:task-help") {
+    await telegramSend(env, chatId, "🗃 برای آرشیو فایل‌های قابل دانلود یک Task متوقف‌شده این فرمان را با شناسه Task بفرست:\n/archive_task TASK_ID");
+    return;
+  }
+  if (data === "archive:latest-help") {
+    await telegramSend(env, chatId, "⏱ برای آرشیو خروجی آخرین Task متوقف‌شده این فرمان را بفرست:\n/archive_latest");
     return;
   }
   if (data === "menu:tools") {
