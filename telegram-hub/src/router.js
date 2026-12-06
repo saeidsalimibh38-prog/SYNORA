@@ -32,8 +32,8 @@ export function resolveRoute(explicitBridge, selectedProvider = "auto") {
 
 
 export function parseUseCommand(input) {
-  const text = String(input || "").replace(/[\\u200B-\\u200D\\uFEFF]/g, "").replace(/\\u00A0/g, " ").trim();
-  const match = text.match(/^\\/use(?:@[^\\s]+)?(?:\\s+([^\\s]+))?(?:\\s+([\\s\\S]*))?$/i);
+  const text = String(input || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\u00A0/g, " ").trim();
+  const match = text.match(/^\/use(?:@[^\s]+)?(?:\s+([^\s]+))?(?:\s+([\s\S]*))?$/i);
   if (!match) return null;
   return { provider: String(match[1] || "").toLowerCase(), text: String(match[2] || "").trim() };
 }
