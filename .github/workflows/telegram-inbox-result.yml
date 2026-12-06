@@ -89,8 +89,19 @@ jobs:
             rm -f "$ledger_file"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] && { [ "$delivery_status" = "in_progress" ] || [ "$delivery_status" = "failed" ]; }; then
-            echo "Automatic event cannot resume delivery state $delivery_status; manual recovery is required."
+          if [ "$delivery_status" = "in_progress" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              payload='{"stages":{"delivery":{"status":"needs_verification","evidence":"اجرای قبلی هنگام ارسال متوقف شده است؛ برای جلوگیری از پیام یا فایل تکراری، ابتدا مقصد تلگرام باید دستی بررسی شود."}}}'
+              curl --fail --silent --show-error --max-time 20 -X POST "$ledger_url" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$payload" >/dev/null
+              echo "Previous run stopped mid-delivery; marked needs_verification instead of risking duplicates."
+            else
+              echo "Delivery is already in_progress; automatic event will not interfere."
+            fi
+            rm -f "$ledger_file"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] && [ "$delivery_status" = "failed" ]; then
+            echo "Automatic event cannot resume failed delivery; manual recovery is required."
             rm -f "$ledger_file"
             exit 0
           fi
