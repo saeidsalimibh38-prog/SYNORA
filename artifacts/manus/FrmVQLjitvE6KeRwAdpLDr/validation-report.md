@@ -2,8 +2,11 @@
 
 - Task ID: `FrmVQLjitvE6KeRwAdpLDr`
 - Archive: `smart-calculator-source.zip`
-- Archive integrity: PASS (`unzip -tq`)
-- SHA-256: `8791d2e69e42041d2773a7f50b7d7ba6029ed617064f8ff649236d46c4060d6e`
+- Archive integrity: PASS (`unzip -tq`; 9 entries)
+- External checksum format: PASS (`sha256sum -c` from artifact directory)
+- SHA-256: `4000be4f3c3911093fe6e1bb1e0f8249551d4ae35c764e3066a5100bc53fdbb2`
+- Internal checksum manifest: PASS (8 source files verified with `sha256sum -c` after extraction)
+- Archive root: `smart-calculator-source/`
 - Source scope: `experiments/smart-calculator/`
 - Source files: 8
 - npm unit tests: PASS (5 passed, 0 failed)
