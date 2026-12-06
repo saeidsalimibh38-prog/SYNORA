@@ -1052,7 +1052,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   await updateCoordinatorTask(env, saved.job.id, "analyze", "completed", "درخواست و مسیر اجرا توسط SYNORA تحلیل شد.");
   await updateCoordinatorTask(env, saved.job.id, "respond", "running", "مدل اصلی در حال تولید پاسخ است.");
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
-  await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه آماده شد؛ منبع=" + replyContext.source + "؛ پیام‌های تاریخچه=" + history.length + "؛ طول پاسخ قبلی=" + replyContext.answerChars + " نویسه.");
+  await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه آماده شد؛ منبع=" + replyContext.source + "؛ پیام‌های تاریخچه=" + history.length + "؛ طول پاسخ قبلی=" + replyContext.answerChars + " نویسه؛ درخواست اصلی=" + replyContext.originalRequestChars + " نویسه؛ Job والد=" + (replyContext.parentJobFound ? "یافت‌شده" : "یافت‌نشده") + ".");
   await setExecutionStep(env, saved.job.id, "execute", "running", "مدل متنی در حال پاسخ‌گویی است.");
   const providerPrompt = buildReplyPrompt(text, replyContext);
   const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id, providerPrompt);
