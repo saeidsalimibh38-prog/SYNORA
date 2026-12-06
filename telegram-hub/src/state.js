@@ -916,8 +916,19 @@ export class HubState {
               warnings: job.preDeliveryQuality.warnings
             }].slice(-30);
           } else if (action === "verification") {
-            const status = ["passed", "warning", "failed"].includes(input.status) ? input.status : "warning";
+            const status = ["passed", "warning", "failed", "reviewed", "unverified"].includes(input.status) ? input.status : "warning";
+            const independentReview = input.independentReview && typeof input.independentReview === "object" ? {
+              status: ["completed", "skipped", "not_run", "not_required", "failed"].includes(String(input.independentReview.status))
+                ? String(input.independentReview.status) : "not_run",
+              provider: String(input.independentReview.provider || "").slice(0, 80),
+              model: String(input.independentReview.model || "").slice(0, 120),
+              output: String(input.independentReview.output || "").slice(0, 5000),
+              detail: String(input.independentReview.detail || "").slice(0, 300)
+            } : null;
             job.quality = {
+              kind: String(input.kind || "artifact_quality").slice(0, 40),
+              verificationLevel: String(input.verificationLevel || "").slice(0, 60),
+              independentReview,
               status,
               checkedAt: Number(input.checkedAt) || Date.now(),
               expectedArtifacts: Boolean(input.expectedArtifacts),
