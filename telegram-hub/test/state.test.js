@@ -1194,3 +1194,35 @@ test("self-correction records each handoff, review and resolution in the durable
   const body = await ledger.json();
   assert.equal(body.ledger.selfCorrection.history[0].status, "resolved");
 });
+
+
+test("exact artifact lookup ignores Ledger lookup jobs that quote the searched filename", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const lookupJob = {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    chatId: "-1001", ownerId: "42",
+    text: "گزارش آخرین درخواست مربوط به فایل synora-self-correction-test.zip",
+    state: "completed", provider: "gemini", createdAt: 30
+  };
+  const originalJob = {
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    chatId: "-1001", ownerId: "42",
+    text: "Run the Self-Correction artifact test",
+    state: "completed", provider: "manus", taskId: "manus-self-correction-test",
+    createdAt: 10
+  };
+  storage.data.set("job:" + lookupJob.id, lookupJob);
+  storage.data.set("job:" + originalJob.id, originalJob);
+  storage.data.set("delivery:manus:" + originalJob.taskId + ":artifact", {
+    state: "done",
+    receipt: { kind: "document", fileName: "synora-self-correction-test.zip", messageId: 652 }
+  });
+
+  const response = await hub.fetch(new Request(
+    "https://hub-state/jobs?chatId=-1001&ownerId=42&filename=synora-self-correction-test.zip"
+  ));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.jobs.map(job => job.id), [originalJob.id]);
+});
