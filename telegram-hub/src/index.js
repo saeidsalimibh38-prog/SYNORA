@@ -1023,7 +1023,10 @@ async function handleManusWebhook(request, env) {
         await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
           message + "\n\n" + formatProviderAttribution("manus"));
       }
-      await setExecutionStep(env, job.id, "deliver", "completed", "ارسال‌های نتیجه پردازش شدند؛ وضعیت هر پیام و فایل در رسید تحویل ثبت شد.");
+      await setExecutionStep(env, job.id, "deliver", deliveryFailures.length ? "blocked" : "completed",
+        deliveryFailures.length
+          ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
+          : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
@@ -1648,15 +1651,18 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     deliveryFailures: failures.slice(0, 10), warnings
   });
   if (warnings.length) {
-    await telegramSend(env, job.chatId, "⚠️ بازیابی نتیجه انجام شد، اما نیازمند توجه است:\n" + warnings.join("\n"));
+    await deliverTelegramOnce(env, deliveryBase + ":warning", () =>
+      telegramSend(env, job.chatId, "⚠️ بازیابی نتیجه انجام شد، اما نیازمند توجه است:\n" + warnings.join("\n")));
   }
-  await setExecutionStep(env, job.id, "deliver",
-    telegramDelivered === sourceAttachments.length || sourceAttachments.length === 0 ? "completed" : "blocked",
-    warnings.length ? warnings.join(" ") : "نتیجه و فایل‌های قابل تأیید به تلگرام تحویل شدند.");
   if (message) {
     await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
       message + "\n\n" + formatProviderAttribution("manus"));
   }
+  await setExecutionStep(env, job.id, "deliver",
+    failures.length ? "blocked" : "completed",
+    failures.length
+      ? "تحویل یک یا چند فایل تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
+      : "متن و فایل‌های نتیجه با موفقیت به تلگرام تحویل شدند.");
   return { state: qualityStatus, eventId };
 }
 
