@@ -957,9 +957,11 @@ test("coordinator subtask states persist in the canonical job and enforce depend
   assert.equal((await transition("analyze", "completed")).status, 200);
   assert.equal((await transition("design", "running")).status, 200);
   assert.equal((await transition("review", "running")).status, 200);
+  assert.equal((await transition("review", "skipped")).status, 200);
   assert.equal((await transition("design", "completed")).status, 200);
   const reviewDone = await transition("review", "completed");
   assert.equal(reviewDone.status, 200);
+  assert.equal((await transition("review", "skipped")).status, 409);
   const ledger = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42"));
   const body = await ledger.json();
   assert.equal(body.ledger.coordinator.status, "completed");
