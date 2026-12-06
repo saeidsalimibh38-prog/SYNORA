@@ -72,7 +72,8 @@ test("Manus output attachment is downloaded, validated, and committed with verif
     const result = await saveManusAttachmentsToGitHub(
       { GITHUB_ACTIONS_TOKEN: "test-token" },
       "task_123",
-      [{ file_name: "output.zip", url: "https://files.example/output.zip", size_bytes: bytes.length }]
+      [{ file_name: "output.zip", url: "https://files.example/output.zip", size_bytes: bytes.length }],
+      "rebuild/telegram-hub-v1"
     );
     assert.equal(result.length, 1);
     assert.equal(result[0].file_name, "output.zip");
@@ -83,6 +84,8 @@ test("Manus output attachment is downloaded, validated, and committed with verif
     assert.ok(result[0].raw_url.includes("raw.githubusercontent.com"));
     assert.equal(calls.length, 2);
     assert.equal(calls[1].options.method, "PUT");
+    assert.match(calls[1].url, /\/contents\/artifacts\/manus\/task_123\/[a-f0-9]{12}-01-output\.zip\?ref=rebuild%2Ftelegram-hub-v1$/);
+    assert.equal(JSON.parse(calls[1].options.body).branch, "rebuild/telegram-hub-v1");
     assert.equal(calls[1].options.headers.authorization, "Bearer test-token");
   } finally {
     globalThis.fetch = originalFetch;
@@ -310,6 +313,68 @@ test("Manus ZIP archive request rejects any branch other than the Preview archiv
       error => error.code === "GITHUB_ARCHIVE_BRANCH_INVALID"
     );
     assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("Manus corrections with the same filename are archived as separate immutable versions", async () => {
+  const originalFetch = globalThis.fetch;
+  const versions = {
+    first: new TextEncoder().encode("first corrected artifact candidate"),
+    second: new TextEncoder().encode("second corrected artifact candidate")
+  };
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url) === "https://files.example/first.txt") {
+      return new Response(versions.first, { status: 200 });
+    }
+    if (String(url) === "https://files.example/second.txt") {
+      return new Response(versions.second, { status: 200 });
+    }
+    if (String(url).includes("/contents/") && options.method === "PUT") {
+      const body = JSON.parse(options.body);
+      const bytes = new Uint8Array(Buffer.from(body.content, "base64"));
+      const header = new TextEncoder().encode("blob " + bytes.length + "\0");
+      const payload = new Uint8Array(header.length + bytes.length);
+      payload.set(header);
+      payload.set(bytes, header.length);
+      const digest = await crypto.subtle.digest("SHA-1", payload);
+      const blobSha = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      const path = decodeURIComponent(String(url).split("/contents/")[1].split("?")[0]);
+      return new Response(JSON.stringify({
+        content: {
+          html_url: "https://github.com/saeidsalimibh38-prog/SYNORA/blob/rebuild/telegram-hub-v1/" + path,
+          sha: blobSha,
+          size: bytes.length
+        }
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected fetch: " + url);
+  };
+  try {
+    await saveManusAttachmentsToGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      "task_123",
+      [{ file_name: "result.txt", url: "https://files.example/first.txt" }],
+      "rebuild/telegram-hub-v1"
+    );
+    await saveManusAttachmentsToGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      "task_123",
+      [{ file_name: "result.txt", url: "https://files.example/second.txt" }],
+      "rebuild/telegram-hub-v1"
+    );
+    const putCalls = calls.filter(item => item.options.method === "PUT");
+    assert.equal(putCalls.length, 2);
+    const paths = putCalls.map(item => decodeURIComponent(String(item.url).split("/contents/")[1].split("?")[0]));
+    assert.notEqual(paths[0], paths[1]);
+    assert.match(paths[0], /artifacts\/manus\/task_123\/[a-f0-9]{12}-01-result\.txt$/);
+    assert.match(paths[1], /artifacts\/manus\/task_123\/[a-f0-9]{12}-01-result\.txt$/);
+    assert.equal(JSON.parse(putCalls[0].options.body).branch, "rebuild/telegram-hub-v1");
+    assert.equal(JSON.parse(putCalls[1].options.body).branch, "rebuild/telegram-hub-v1");
   } finally {
     globalThis.fetch = originalFetch;
   }
