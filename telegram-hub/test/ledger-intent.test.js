@@ -29,7 +29,10 @@ test("exact filename lookup preserves a job matched by its durable delivery rece
   const jobs = [
     { id: "receipt-match", createdAt: 20, text: "Run the live Self-Correction Engine test" }
   ];
-  assert.equal(selectLedgerJob(jobs, "گزارش SYNORA_SELF_CORRECTION_LIVE_TEST.zip")?.id, "receipt-match");
+  assert.equal(
+    selectLedgerJob(jobs, "گزارش SYNORA_SELF_CORRECTION_LIVE_TEST.zip", { filenameAlreadyFiltered: true })?.id,
+    "receipt-match"
+  );
 });
 
 test("exact ZIP filename lookup does not select an older generic correction review", () => {
@@ -72,9 +75,10 @@ test("topic-specific lookup returns not found instead of an unrelated latest job
   assert.equal(selectLedgerJob(jobs, "گزارش آخرین Task آزمایش Self-Correction"), null);
 });
 
-test("explicit UUID is extracted for direct Ledger lookup", () => {
+test("UUID is extracted only from an explicit /ledger command", () => {
   const id = "b8d56005-3e3f-4e50-99da-06dde2d32abe";
-  assert.equal(extractLedgerJobId("گزارش Task با شناسه " + id), id);
+  assert.equal(extractLedgerJobId("گزارش Task با شناسه " + id), null);
+  assert.equal(extractLedgerJobId("/ledger " + id), id);
 });
 
 test("exact ZIP filename is extracted consistently for lookup and explicit-ID reports", () => {
