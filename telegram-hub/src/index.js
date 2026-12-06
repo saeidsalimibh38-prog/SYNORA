@@ -1726,7 +1726,7 @@ export default {
       return json({ ok: true, service: "SYNORA Telegram Hub", version: "1.2.0", mode: "telegram-to-manus-auto-delivery" });
     }
     if (request.method === "POST" && url.pathname === "/internal/telegram/send") {
-      if (!env.GITHUB_ACTIONS_TOKEN || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_CHAT_ID) {
+      if (!env.GITHUB_ACTIONS_TOKEN || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_CHAT_ID || !env.HUB_STATE) {
         return json({ ok: false, error: "not_configured" }, 503);
       }
       const authorization = request.headers.get("authorization") || "";
@@ -1738,13 +1738,100 @@ export default {
       try { payload = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
       const chatId = String(payload.chat_id || "");
       const messageText = String(payload.text || "").trim();
+      const deliveryId = String(payload.delivery_id || "");
+      const jobId = String(payload.job_id || "");
+      const rawAttachments = Array.isArray(payload.attachments) ? payload.attachments : [];
       if (chatId !== String(env.TELEGRAM_ALLOWED_CHAT_ID)) return json({ ok: false, error: "chat_not_allowed" }, 403);
-      if (!messageText || messageText.length > 3900) return json({ ok: false, error: "invalid_message" }, 400);
+      if (!/^[0-9]{1,12}$/.test(deliveryId)) return json({ ok: false, error: "invalid_delivery_id" }, 400);
+      if (!/^[0-9a-f-]{36}$/i.test(jobId)) return json({ ok: false, error: "invalid_job_id" }, 400);
+      if ((!messageText && rawAttachments.length === 0) || messageText.length > 30000) return json({ ok: false, error: "invalid_message" }, 400);
+      if (rawAttachments.length > 4) return json({ ok: false, error: "too_many_attachments" }, 413);
+
+      const attachments = [];
+      for (const item of rawAttachments) {
+        let source;
+        try { source = new URL(String(item?.url || "")); } catch { return json({ ok: false, error: "invalid_attachment_url" }, 400); }
+        const host = source.hostname.toLowerCase();
+        if (source.protocol !== "https:" || !(host === "manuscdn.com" || host.endsWith(".manuscdn.com")) || source.username || source.password || (source.port && source.port !== "443")) {
+          return json({ ok: false, error: "attachment_host_not_allowed" }, 400);
+        }
+        const sizeBytes = Number(item?.size_bytes || item?.size || 0);
+        if (Number.isFinite(sizeBytes) && sizeBytes > 15 * 1024 * 1024) return json({ ok: false, error: "attachment_too_large" }, 413);
+        attachments.push({
+          url: source.href,
+          file_name: safeTelegramFilename(item?.filename || item?.file_name || "manus-output.bin"),
+          mime_type: String(item?.mime_type || item?.content_type || "application/octet-stream").slice(0, 120),
+          size_bytes: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0
+        });
+      }
+
+      const deliveryBase = "github-bridge:" + deliveryId;
       try {
-        await telegramSend(env, chatId, messageText);
-        return json({ ok: true, delivered: true });
-      } catch {
-        return json({ ok: false, error: "telegram_delivery_failed" }, 502);
+        const chunks = [];
+        let remaining = messageText;
+        while (remaining.length > 3400) {
+          let splitAt = remaining.lastIndexOf("\n", 3400);
+          if (splitAt < 1800) splitAt = remaining.lastIndexOf(" ", 3400);
+          if (splitAt < 1800) splitAt = 3400;
+          chunks.push(remaining.slice(0, splitAt));
+          remaining = remaining.slice(splitAt).replace(/^\n|^\s+/, "");
+        }
+        if (remaining) chunks.push(remaining);
+        for (let index = 0; index < chunks.length; index++) {
+          await deliverTelegramOnce(env, deliveryBase + ":text:" + index, () =>
+            telegramSend(env, chatId, (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index], null));
+        }
+
+        const deliveredFiles = [];
+        const deliveryFailures = [];
+        for (let index = 0; index < attachments.length; index++) {
+          const attachment = attachments[index];
+          try {
+            const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + index, () =>
+              telegramSendManusDocument(env, chatId, attachment));
+            if (delivery.duplicate || delivery.result?.validation?.ok) deliveredFiles.push(attachment.file_name);
+          } catch (error) {
+            deliveryFailures.push({
+              fileName: attachment.file_name,
+              reason: String(error?.code || error?.message || "telegram_delivery_failed").slice(0, 160)
+            });
+          }
+        }
+
+        const job = (await stateRequest(env, "/jobs/" + jobId)).job;
+        const qualityStatus = deliveryFailures.length ? "warning" : "passed";
+        const eventId = deliveryBase;
+        await stateRequest(env, "/jobs/" + jobId + "/completion", "POST", {
+          eventId, message: messageText, provider: "manus", model: null,
+          attachments: attachments.map(item => ({
+            file_name: item.file_name, mime_type: item.mime_type, size_bytes: item.size_bytes
+          }))
+        });
+        await stateRequest(env, "/jobs/" + jobId + "/verification", "POST", {
+          status: qualityStatus,
+          checkedAt: Date.now(),
+          expectedArtifacts: requestExpectsArtifact(job?.text || ""),
+          receivedArtifacts: attachments.length,
+          validatedArtifacts: deliveredFiles.length,
+          archiveVerified: false,
+          telegramDelivered: deliveredFiles.length,
+          deliveryFailures,
+          warnings: deliveryFailures.map(item => "تحویل فایل " + item.fileName + " تأیید نشد.")
+        });
+
+        await setExecutionStep(env, jobId, "approval", "completed", "تأیید انسانی GitHub ثبت شد.");
+        await setExecutionStep(env, jobId, "execute", "completed", "Manus اجرای درخواست را به پایان رساند.");
+        await setExecutionStep(env, jobId, "verify", qualityStatus === "passed" ? "completed" : "blocked",
+          qualityStatus === "passed" ? "پاسخ و پیوست‌ها برای تحویل آماده‌اند." : "برخی پیوست‌ها در تحویل تلگرام نیازمند بررسی‌اند.");
+        await setExecutionStep(env, jobId, "deliver", deliveryFailures.length ? "blocked" : "completed",
+          deliveryFailures.length ? "تحویل متن انجام شد؛ بعضی فایل‌ها ارسال نشدند." : "پاسخ و فایل‌ها به گفت‌وگوی تلگرام تحویل شدند.");
+
+        return json({
+          ok: true, delivered: true, delivered_text: Boolean(messageText),
+          delivered_files: deliveredFiles.length, failed_files: deliveryFailures
+        });
+      } catch (error) {
+        return json({ ok: false, error: String(error?.code || error?.message || "telegram_delivery_failed").slice(0, 160) }, 502);
       }
     }
     if (request.method === "POST" && url.pathname === "/manus/webhook") {
