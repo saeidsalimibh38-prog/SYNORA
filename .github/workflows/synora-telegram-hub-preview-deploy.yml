@@ -44,7 +44,7 @@ jobs:
           node --test test/*.test.js
 
   deploy-preview:
-    if: (github.event_name == 'workflow_dispatch' && inputs.confirm_preview == 'DEPLOY-PREVIEW') || (github.event_name == 'push' && hashFiles('telegram-hub/.preview-deploy-once') != '')
+    if: (github.event_name == 'workflow_dispatch' && inputs.confirm_preview == 'DEPLOY-PREVIEW') || (github.event_name == 'push' && github.event.head_commit.message == 'Trigger one-time isolated Preview deployment')
     needs: validate
     runs-on: ubuntu-latest
     defaults:
