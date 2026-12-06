@@ -17,9 +17,6 @@ export function isLedgerLookupRequest(text = "") {
   return action && subject && (reference || /گزارش وضعیت/i.test(value));
 }
 
-function normalizeMatchText(value) {
-  return String(value || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
-}
 
 export function selectLedgerJob(jobs = [], text = "") {
   const values = Array.isArray(jobs) ? jobs.filter(job => job && typeof job.id === "string") : [];
@@ -30,8 +27,9 @@ export function selectLedgerJob(jobs = [], text = "") {
   const filename = query.match(/[a-z0-9][a-z0-9_-]*\.zip\b/i)?.[0];
   let candidates = values;
   if (filename) {
-    const expected = normalizeMatchText(filename);
-    candidates = values.filter(job => normalizeMatchText(job.text).includes(expected));
+    // Match the literal filename, preserving underscores and hyphens. Removing
+    // punctuation here can make two different artifact names look identical.
+    candidates = values.filter(job => String(job.text || "").toLowerCase().includes(filename));
   } else if (/(self.?correction|اصلاح خودکار|اصلاح)/i.test(query)) {
     candidates = values.filter(job => /(self.?correction|اصلاح خودکار|اصلاح)/i.test(String(job.text || "")));
   }
