@@ -1,7 +1,9 @@
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
 
 export function extractLedgerJobId(text = "") {
-  return String(text || "").match(UUID)?.[0] || null;
+  // Only accept an explicit command argument. A UUID quoted in a copied
+  // report is context, not a request to reopen that historical job.
+  return String(text || "").match(/^\\s*\\/ledger(?:@\\w+)?\\s+([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\\s*$/i)?.[1] || null;
 }
 
 export function extractLedgerFilename(text = "") {
@@ -27,9 +29,11 @@ export function selectLedgerJob(jobs = [], text = "") {
   const filename = query.match(/[a-z0-9][a-z0-9_-]*\.zip\b/i)?.[0];
   let candidates = values;
   if (filename) {
-    // Match the literal filename, preserving underscores and hyphens. Removing
-    // punctuation here can make two different artifact names look identical.
-    candidates = values.filter(job => String(job.text || "").toLowerCase().includes(filename));
+    // The caller supplies results from the owner-scoped /jobs endpoint with
+    // its exact filename filter already applied against intake text and
+    // durable delivery receipts. Rechecking job.text here would discard
+    // legitimate receipt-only matches.
+    candidates = values;
   } else if (/(self.?correction|اصلاح خودکار|اصلاح)/i.test(query)) {
     candidates = values.filter(job => /(self.?correction|اصلاح خودکار|اصلاح)/i.test(String(job.text || "")));
   }
