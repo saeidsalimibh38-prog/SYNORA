@@ -943,6 +943,33 @@ export class HubState {
               archiveVerified: Boolean(input.archiveVerified),
               telegramDelivered: Math.max(0, Math.min(10, Number(input.telegramDelivered) || 0)),
               artifactError: String(input.artifactError || "").slice(0, 180) || null,
+              artifactReview: input.artifactReview && typeof input.artifactReview === "object" ? {
+                status: String(input.artifactReview.status || "not_run").slice(0, 40),
+                decision: String(input.artifactReview.decision || "").slice(0, 40),
+                provider: String(input.artifactReview.provider || "").slice(0, 80),
+                model: String(input.artifactReview.model || "").slice(0, 120),
+                summary: String(input.artifactReview.summary || "").slice(0, 800),
+                findings: Array.isArray(input.artifactReview.findings) ? input.artifactReview.findings.slice(0, 10).map(item => ({
+                  file: String(item?.file || "output").slice(0, 120),
+                  severity: String(item?.severity || "unknown").slice(0, 20),
+                  issue: String(item?.issue || "").slice(0, 300),
+                  requiredChange: String(item?.requiredChange || "").slice(0, 300)
+                })) : [],
+                output: String(input.artifactReview.output || "").slice(0, 5000)
+              } : null,
+              artifactEvidence: Array.isArray(input.artifactEvidence) ? input.artifactEvidence.slice(0, 10).map(item => ({
+                fileName: String(item?.fileName || "output").slice(0, 120),
+                sha256: String(item?.sha256 || "").slice(0, 64),
+                sizeBytes: Math.max(0, Math.min(15 * 1024 * 1024, Number(item?.sizeBytes) || 0)),
+                verificationLevel: String(item?.verificationLevel || "unknown").slice(0, 60),
+                contentReviewable: Boolean(item?.contentReviewable),
+                contentReviewReason: String(item?.contentReviewReason || "").slice(0, 100),
+                checks: item?.checks && typeof item.checks === "object"
+                  ? Object.fromEntries(Object.entries(item.checks).slice(0, 20).map(([key, value]) => [
+                    String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 60), Boolean(value)
+                  ]))
+                  : {}
+              })) : [],
               deliveryFailures: Array.isArray(input.deliveryFailures) ? input.deliveryFailures.slice(0, 10).map(item => ({
                 fileName: String(item?.fileName || "output").slice(0, 120),
                 reason: String(item?.reason || "unknown").slice(0, 180)
