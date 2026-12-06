@@ -2,6 +2,7 @@ import { planRequest } from "../orchestrator.js";
 import { createCoreInput, validateCoreOutput } from "./contracts.js";
 
 export { createCoreInput, validateCoreOutput } from "./contracts.js";
+export { createWorkspaceGateway } from "./workspace.js";
 export { resolveProjectForRequest, buildExecutionWorkflow } from "../orchestrator.js";
 import { buildExecutionWorkflow } from "../orchestrator.js";
 
