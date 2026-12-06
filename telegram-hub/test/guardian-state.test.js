@@ -72,3 +72,27 @@ test("Guardian monitoring notifies only on degraded/recovered status transitions
   const latest = await (await hub.fetch(new Request("https://hub-state/guardian"))).json();
   assert.equal(latest.report.status, "healthy");
 });
+
+
+test("Guardian automatic run records are persisted", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const send = record => hub.fetch(new Request("https://hub-state/guardian/auto-run", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(record)
+  }));
+  assert.equal((await send({ attemptedAt: 1796558400000, status: "running" })).status, 200);
+  assert.equal((await send({ attemptedAt: 1796558460000, status: "completed", reportStatus: "degraded",
+    notification: "degraded", deliveryStatus: "sent" })).status, 200);
+  const latest = await (await hub.fetch(new Request("https://hub-state/guardian/auto-run"))).json();
+  assert.equal(latest.latest.status, "completed");
+  assert.equal(latest.latest.deliveryStatus, "sent");
+  assert.equal(latest.latest.notification, "degraded");
+  assert.equal(latest.history.length, 2);
+});
+
+test("Guardian automatic run rejects invalid records", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const response = await hub.fetch(new Request("https://hub-state/guardian/auto-run", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "unknown" })
+  }));
+  assert.equal(response.status, 400);
+});
