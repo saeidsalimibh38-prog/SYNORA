@@ -847,3 +847,31 @@ test("quality verification persists deterministic check evidence in the canonica
   assert.equal(body.job.quality.checks.allArtifactsDelivered, false);
   assert.equal(body.job.quality.warnings[0], "delivery pending");
 });
+
+
+test("self-correction claims are atomic, bounded, and persisted in the canonical job", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 99201, chatId: "-1001", ownerId: "42", text: "Build a project" })
+  }));
+  const job = (await intake.json()).job;
+  const endpoint = "https://hub-state/jobs/" + job.id + "/correction";
+  const post = action => hub.fetch(new Request(endpoint, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action })
+  }));
+  const first = await (await post("claim")).json();
+  assert.equal(first.acquired, true);
+  assert.equal(first.correction.attempts, 1);
+  assert.equal((await (await post("claim")).json()).acquired, false);
+  assert.equal((await post("requested")).status, 200);
+  const second = await (await post("claim")).json();
+  assert.equal(second.acquired, true);
+  assert.equal(second.correction.attempts, 2);
+  assert.equal((await post("requested")).status, 200);
+  assert.equal((await (await post("claim")).json()).acquired, false);
+  const stored = await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json();
+  assert.equal(stored.job.selfCorrection.attempts, 2);
+  assert.equal(stored.job.selfCorrection.status, "requested");
+});
