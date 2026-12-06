@@ -332,7 +332,16 @@ async function updateCoordinatorTask(env, jobId, taskId, status, detail = "", ou
   });
 }
 
-async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMessageId = null) {
+function ledgerKeyboard(jobId) {
+  const id = String(jobId || "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  return { inline_keyboard: [[{
+    text: "📊 مشاهده گزارش /ledger " + id,
+    callback_data: "ledger:" + id
+  }]] };
+}
+
+async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMessageId = null, jobId = "") {
   const text = String(value || "");
   const max = 3400;
   const chunks = [];
@@ -347,9 +356,10 @@ async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMe
   if (remaining || !chunks.length) chunks.push(remaining);
   for (let index = 0; index < chunks.length; index++) {
     const partText = (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index];
+    const markup = index === chunks.length - 1 ? ledgerKeyboard(jobId) : null;
     await deliverTelegramOnce(env, deliveryKey + ":part:" + index, () => {
-      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, null);
-      return telegramSend(env, chatId, partText, null);
+      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, markup);
+      return telegramSend(env, chatId, partText, markup);
     });
   }
   return { deliveredParts: chunks.length, editedStatusMessage: Boolean(statusMessageId) };
@@ -366,7 +376,7 @@ async function deliverJobTextOnce(env, jobId, chatId, deliveryKey, value) {
   const found = await stateRequest(env, "/jobs/" + jobId).catch(() => null);
   const job = found?.job;
   const finalText = appendRequestReference(withWorkflowStatus(job, value), job?.id || jobId);
-  return deliverTelegramTextOnce(env, chatId || job?.chatId, deliveryKey, finalText, job?.statusMessageId || null);
+  return deliverTelegramTextOnce(env, chatId || job?.chatId, deliveryKey, finalText, job?.statusMessageId || null, job?.id || jobId);
 }
 
 async function telegramSendLongText(env, chatId, value, prefix = "") {
@@ -633,6 +643,31 @@ async function reportLedger(message, env, expectedFilename = "") {
     lines.push("", "کنترل کیفیت: " + (qualityLabels[verification.status] || String(verification.status || "ثبت‌شده")));
     if (verification.kind) lines.push("نوع بررسی: " + String(verification.kind));
     if (verification.verificationLevel) lines.push("سطح بررسی: " + String(verification.verificationLevel));
+    if (verification.artifactReview) {
+      const review = verification.artifactReview;
+      lines.push("بازبینی محتوایی: " + String(review.status || "ثبت‌نشده")
+        + (review.decision ? " · تصمیم: " + review.decision : ""));
+      if (review.provider) lines.push("بازبین: " + review.provider + (review.model ? " · " + review.model : ""));
+      if (review.summary) lines.push("خلاصه بازبینی: " + String(review.summary).slice(0, 700));
+      for (const finding of (review.findings || []).slice(0, 5)) {
+        lines.push("یافته " + String(finding.severity || "") + " — " + String(finding.file || "فایل")
+          + ": " + String(finding.issue || "").slice(0, 220));
+        if (finding.requiredChange) lines.push("  اصلاح لازم: " + String(finding.requiredChange).slice(0, 220));
+      }
+    }
+    if (Array.isArray(verification.artifactEvidence) && verification.artifactEvidence.length) {
+      lines.push("", "شواهد فایل‌ها:");
+      for (const evidence of verification.artifactEvidence.slice(0, 8)) {
+        lines.push("• " + String(evidence.fileName || "output") + " — "
+          + String(evidence.verificationLevel || "unknown")
+          + " · قابل‌خواندن: " + (evidence.contentReviewable ? "بله" : "خیر")
+          + " · حجم: " + Number(evidence.sizeBytes || 0) + " بایت");
+        if (evidence.sha256) lines.push("  SHA-256: " + evidence.sha256);
+        if (evidence.contentReviewReason) lines.push("  علت محدودیت بررسی محتوا: " + evidence.contentReviewReason);
+        const failed = Object.entries(evidence.checks || {}).filter(([, ok]) => ok === false).map(([name]) => name);
+        if (failed.length) lines.push("  کنترل‌های ناموفق: " + failed.join(", "));
+      }
+    }
     if (verification.independentReview) {
       const review = verification.independentReview;
       lines.push("داوری مستقل: " + (review.status === "completed" ? "انجام‌شده" : "انجام‌نشده"));
@@ -1769,6 +1804,15 @@ async function handleTelegramCallback(query, env) {
   }
   await answerTelegramCallback(env, query.id);
   const chatId = message.chat.id, ownerId = query.from.id, data = String(query.data || "");
+  if (data.startsWith("ledger:")) {
+    const jobId = data.slice("ledger:".length);
+    if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
+      await answerTelegramCallback(env, query.id, "شناسه گزارش معتبر نیست.");
+      return;
+    }
+    await reportLedger({ ...message, from: query.from, text: "/ledger " + jobId }, env);
+    return;
+  }
   if (data === "menu:home") {
     await telegramEdit(env, chatId, message.message_id, "به SYNORA خوش آمدی. از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
     return;
