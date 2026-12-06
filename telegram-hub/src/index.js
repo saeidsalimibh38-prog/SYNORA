@@ -2043,6 +2043,43 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/guardian/preview-test") {
+      if (url.hostname !== "synora-telegram-hub-preview.saeidsalimissb76.workers.dev") {
+        return json({ ok: false, error: "not_found" }, 404);
+      }
+      if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_ALLOWED_CHAT_ID || !env.HUB_STATE) {
+        return json({ ok: false, error: "preview_test_not_configured" }, 503);
+      }
+      if (request.method === "GET") {
+        const testId = crypto.randomUUID();
+        const page = `<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SYNORA Preview Guardian Test</title><body style="font:16px sans-serif;max-width:560px;margin:40px auto;padding:20px;line-height:1.9"><h2>آزمون امن Guardian در Preview</h2><p>این فرم فقط یک پیام آزمایشی مشخص را از Worker آزمایشی به گفت‌وگوی مجاز SYNORA می‌فرستد. وبهوک تلگرام، تنظیمات Production و وضعیت پایش خودکار تغییر نمی‌کنند.</p><form method="post" action="/guardian/preview-test"><input type="hidden" name="test_id" value="${testId}"><label>Webhook Secret ذخیره‌شده برای Preview<input name="secret" type="password" minlength="32" maxlength="256" required autocomplete="off" style="display:block;width:100%;padding:12px;margin:10px 0;box-sizing:border-box"></label><button type="submit" style="padding:12px 20px">ارسال یک پیام آزمایشی</button></form><p style="font-size:13px;color:#666">کلید فقط از طریق HTTPS به همین Worker ارسال و برای احراز هویت بررسی می‌شود؛ در صفحه یا پاسخ نمایش داده نمی‌شود.</p></body></html>`;
+        return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
+      }
+      if (request.method === "POST") {
+        if (request.headers.get("origin") !== url.origin) return json({ ok: false, error: "invalid_origin" }, 403);
+        let form;
+        try { form = await request.formData(); } catch { return json({ ok: false, error: "invalid_form" }, 400); }
+        const supplied = String(form.get("secret") || "");
+        const testId = String(form.get("test_id") || "");
+        if (!constantTimeEqual(supplied, env.TELEGRAM_WEBHOOK_SECRET)) return json({ ok: false, error: "unauthorized" }, 401);
+        if (!/^[0-9a-f-]{36}$/i.test(testId)) return json({ ok: false, error: "invalid_test_id" }, 400);
+        const message = [
+          "🧪 آزمون دستی Guardian — SYNORA Preview",
+          "اتصال Worker آزمایشی به تلگرام در حال بررسی است.",
+          "زمان ارسال: " + new Date().toISOString(),
+          "این پیام فقط تحویل تلگرام از Preview را می‌سنجد؛ اجرای Cron و سلامت Production را تأیید نمی‌کند."
+        ].join("\\n");
+        try {
+          const delivery = await deliverTelegramOnce(env, "guardian-preview-manual-test:" + testId, () =>
+            telegramSend(env, env.TELEGRAM_ALLOWED_CHAT_ID, message, null)
+          );
+          return json({ ok: true, delivery: delivery.duplicate ? "already_delivered" : "sent", message_id: delivery.receipt?.messageId || null });
+        } catch (error) {
+          return json({ ok: false, error: String(error?.code || error?.message || "preview_test_delivery_failed").slice(0, 120) }, 502);
+        }
+      }
+      return json({ ok: false, error: "method_not_allowed" }, 405);
+    }
     if (url.pathname === "/setup/manus") {
       const required = ["MANUS_API_KEY", "TELEGRAM_WEBHOOK_SECRET"];
       if (required.some(key => !env[key])) return json({ ok: false, error: "not_configured" }, 503);
