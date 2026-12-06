@@ -25,7 +25,10 @@ export function selectFinalManusAttachments(attachments) {
     return primaryArchives.map(({item}) => item);
   }
 
-  // Generic self-correction artifacts: retain the newest version of each stem.
+  // Generic project artifacts: if no versioned siblings exist, preserve the
+  // original attachment set. Otherwise select the newest version per stem.
+  const hasVersionedSibling = named.some(({name}) => /^(.*?)-v\\d+(\\.[^.]+)$/i.test(name));
+  if (!hasVersionedSibling) return items;
   const latestByStem = new Map();
   for (const {name} of named) {
     const match = name.match(/^(.*?)-v(\d+)(\.[^.]+)$/i);
