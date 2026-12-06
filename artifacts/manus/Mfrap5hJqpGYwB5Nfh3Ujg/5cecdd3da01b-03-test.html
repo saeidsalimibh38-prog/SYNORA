@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Synora Calculator tests</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; background: #111827; color: #f9fafb; }
+      .pass { color: #86efac; } .fail { color: #fca5a5; }
+      li { margin: .35rem 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Calculator browser tests</h1>
+      <p id="summary">Running…</p>
+      <ul id="results"></ul>
+    </main>
+    <script type="module">
+      import { calculate, formatNumber, toggleSign } from './calculator.js';
+
+      const cases = [
+        ['addition', () => calculate(5, 'add', 3) === '8'],
+        ['subtraction with negative result', () => calculate(7, 'subtract', 10) === '-3'],
+        ['decimal multiplication', () => calculate(2.5, 'multiply', 4) === '10'],
+        ['division', () => calculate(9, 'divide', 3) === '3'],
+        ['decimal precision', () => calculate(0.1, 'add', 0.2) === '0.3'],
+        ['negative toggle', () => toggleSign('12') === '-12' && toggleSign('-12') === '12'],
+        ['divide-by-zero error', () => {
+          try { calculate(9, 'divide', 0); return false; }
+          catch (error) { return /divide by zero/i.test(error.message); }
+        }],
+        ['finite result guard', () => {
+          try { formatNumber(Infinity); return false; }
+          catch (error) { return /finite/i.test(error.message); }
+        }],
+      ];
+
+      const results = document.querySelector('#results');
+      let passed = 0;
+      for (const [name, run] of cases) {
+        const item = document.createElement('li');
+        try {
+          const ok = run();
+          if (!ok) throw new Error('assertion returned false');
+          item.textContent = `PASS — ${name}`;
+          item.className = 'pass';
+          passed += 1;
+        } catch (error) {
+          item.textContent = `FAIL — ${name}: ${error.message}`;
+          item.className = 'fail';
+        }
+        results.append(item);
+      }
+      document.querySelector('#summary').textContent = `${passed}/${cases.length} tests passed`;
+      document.title = `${passed === cases.length ? 'PASS' : 'FAIL'} — Synora Calculator tests`;
+    </script>
+  </body>
+</html>
