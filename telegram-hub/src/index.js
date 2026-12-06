@@ -9,6 +9,7 @@ import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
+import { evaluateExecutionQuality } from "./quality-engine.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
@@ -1122,29 +1123,27 @@ async function handleManusWebhook(request, env) {
       const archiveVerified = sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
         && committedAttachments.every(item => item.verification?.githubIntegrity === true);
       const deliveryVerified = sourceAttachments.length > 0 && deliveredIndices.size === sourceAttachments.length;
-      const invalidArtifact = Boolean(artifactError && /VALIDATION_FAILED|INTEGRITY_CHECK_FAILED/.test(artifactError));
-      const warnings = [];
-      if (expectsArtifact && sourceAttachments.length === 0) warnings.push("فایل خروجی مورد انتظار بود اما هیچ پیوستی از عامل دریافت نشد.");
-      if (artifactError) warnings.push("آرشیو GitHub تأیید نشد: " + artifactError);
-      if (sourceAttachments.length && !deliveryVerified) warnings.push("تحویل پیوست تلگرام برای " + (sourceAttachments.length - deliveredIndices.size) + " فایل تأیید نشد.");
-      if (sourceAttachments.length && !archiveVerified) warnings.push("یکپارچگی نسخه آرشیوشده در GitHub تأیید نشد.");
-      if (!String(message || "").trim() && sourceAttachments.length === 0) warnings.push("نه متن نتیجه دریافت شد و نه فایل خروجی.");
-
-      const qualityStatus = invalidArtifact || (!String(message || "").trim() && sourceAttachments.length === 0)
-        ? "failed"
-        : warnings.length ? "warning" : "passed";
-      const qualityReport = {
-        status: qualityStatus,
-        checkedAt: Date.now(),
-        expectedArtifacts: expectsArtifact,
-        receivedArtifacts: sourceAttachments.length,
-        validatedArtifacts: committedAttachments.filter(item => item.verification?.ok).length,
+      const qualityReport = evaluateExecutionQuality({
+        request: job.text,
+        resultText: message,
+        expectsArtifact: expectsArtifact,
+        artifacts: sourceAttachments.map((file, index) => ({
+          fileName: file.file_name || file.filename || "output",
+          received: true,
+          validation: committedAttachments[index]?.verification || null,
+          archived: committedAttachments[index]?.verification?.githubIntegrity === true
+            && Boolean(committedAttachments[index]?.verification?.sha256),
+          delivered: deliveredIndices.has(index),
+          deliveryFailure: deliveryFailures.find(item =>
+            item.fileName === String(file.file_name || file.filename || "output"))?.reason || null
+        })),
+        archiveError: artifactError,
         archiveVerified,
-        telegramDelivered: deliveredIndices.size,
-        artifactError,
-        deliveryFailures: deliveryFailures.slice(0, 10),
-        warnings
-      };
+        deliveryFailures,
+        receivedArtifactCount: sourceAttachments.length
+      });
+      const qualityStatus = qualityReport.status;
+      const warnings = qualityReport.warnings;
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
       const coordinatorTasks = job.plan?.execution?.coordinator?.tasks || [];
       const coordinatorUpdate = async (taskId, status, detailText) => {
