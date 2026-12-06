@@ -2095,9 +2095,89 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
 
   await setExecutionStep(env, job.id, "execute", "completed", "Manus اجرای Task را متوقف و نتیجه را آماده کرده است.");
   await setExecutionStep(env, job.id, "verify", "running", "در حال بررسی متن و فایل‌های خروجی.");
-  const committedAttachments = sourceAttachments.length
-    ? await saveManusAttachmentsToGitHub(env, taskId, sourceAttachments).catch(() => [])
-    : [];
+  let committedAttachments = [];
+  let artifactError = null;
+  if (sourceAttachments.length) {
+    try {
+      committedAttachments = await saveManusAttachmentsToGitHub(
+        env, taskId, sourceAttachments, MANUS_ARCHIVE_PREVIEW_BRANCH
+      );
+    } catch (error) {
+      artifactError = error.code || "GITHUB_ARTIFACT_DELIVERY_FAILED";
+    }
+  }
+
+  const expectsArtifact = requestExpectsArtifact(job.text);
+  const preDeliveryQuality = evaluateExecutionQuality({
+    request: job.text,
+    resultText: message,
+    expectsArtifact,
+    deliveryRequired: false,
+    artifacts: sourceAttachments.map((file, index) => ({
+      fileName: file.file_name || file.filename || "output",
+      validation: committedAttachments[index]?.verification || null,
+      archived: committedAttachments[index]?.verification?.githubIntegrity === true
+        && Boolean(committedAttachments[index]?.verification?.sha256),
+      delivered: true
+    })),
+    archiveError: artifactError,
+    archiveVerified: sourceAttachments.length > 0
+      && committedAttachments.length === sourceAttachments.length
+      && committedAttachments.every(item => item.verification?.githubIntegrity === true),
+    receivedArtifactCount: sourceAttachments.length
+  });
+  await stateRequest(env, "/jobs/" + job.id + "/preverification", "POST", preDeliveryQuality);
+
+  if (preDeliveryQuality.status === "passed" && job.selfCorrection?.status === "requested") {
+    await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+      action: "resolved", quality: preDeliveryQuality
+    });
+  }
+
+  if (preDeliveryQuality.status !== "passed") {
+    const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
+    try {
+      const correction = await requestSelfCorrection({
+        request: job.text,
+        taskId,
+        report: preDeliveryQuality,
+        attempts: correctionAttempts,
+        claimCorrection: () => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "claim", quality: preDeliveryQuality
+        }),
+        sendCorrection: (existingTaskId, prompt) => sendManusTaskMessage(env, existingTaskId, prompt),
+        markRequested: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "requested", detail
+        }),
+        markReview: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "review", detail
+        })
+      });
+      if (correction.requested) {
+        await setExecutionStep(env, job.id, "execute", "running",
+          "خروجی بازیابی‌شده از کنترل کیفیت عبور نکرد؛ درخواست اصلاح به همان Task ارسال شد.");
+        return { state: "correction_requested", eventId };
+      }
+      const detail = correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS
+        ? "حداکثر دفعات اصلاح انجام شد؛ خروجی بازیابی‌شده همچنان از دروازه کیفیت عبور نکرد."
+        : "اصلاح خودکار در مسیر بازیابی آغاز نشد؛ بررسی دستی لازم است: " + String(correction.reason || "unknown");
+      await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+        action: "review", detail
+      }).catch(() => {});
+      await setExecutionStep(env, job.id, "verify", "blocked", detail);
+      return { state: "review", eventId };
+    } catch (error) {
+      const detail = String(error?.code || error?.message || "MANUS_CORRECTION_SEND_FAILED")
+        .replace(/[\\r\\n]+/g, " ").slice(0, 220);
+      await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+        action: "review", detail
+      }).catch(() => {});
+      await setExecutionStep(env, job.id, "verify", "blocked",
+        "ارسال اصلاح در مسیر بازیابی تأیید نشد؛ بررسی دستی لازم است: " + detail);
+      return { state: "review", eventId };
+    }
+  }
+
   await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
     eventId, message: message || "Manus اجرای Task را متوقف کرده است؛ متن نتیجهٔ قابل بازیابی دریافت نشد.",
     provider: "manus", model: null,
@@ -2178,9 +2258,15 @@ async function runSafeRecovery(env) {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "waiting", detail: "Existing Manus task is waiting for user input." });
       } else if (["stopped", "completed", "complete", "failed", "error"].includes(status)) {
         const result = await deliverRecoveredManusTask(env, job, job.taskId, detail);
+        const recoveryAction = result.state === "waiting" ? "waiting"
+          : result.state === "correction_requested" ? "running"
+            : result.state === "review" ? "review" : "completed";
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
-          action: result.state === "waiting" ? "waiting" : "completed",
-          detail: result.state === "waiting" ? "Existing Manus task is waiting for user input." : "Recovered final result from the existing Manus task."
+          action: recoveryAction,
+          detail: result.state === "waiting" ? "Existing Manus task is waiting for user input."
+            : result.state === "correction_requested" ? "Same-task self-correction was requested; waiting for Manus to resume."
+              : result.state === "review" ? "Recovered result failed quality checks and requires review."
+                : "Recovered final result from the existing Manus task."
         });
       } else {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Unrecognized Manus task status requires review: " + status : "Manus task status unavailable." });
