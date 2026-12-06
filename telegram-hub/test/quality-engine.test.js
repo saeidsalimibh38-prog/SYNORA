@@ -128,3 +128,38 @@ test("text response with no answer fails the structural check", () => {
   assert.equal(report.status, "failed");
   assert.equal(report.checks.responsePresent, false);
 });
+
+
+test("independent artifact reviewer findings route a major content defect into correction", () => {
+  const report = evaluateExecutionQuality({
+    resultText: "File created.",
+    expectsArtifact: true,
+    deliveryRequired: false,
+    receivedArtifactCount: 1,
+    artifacts: [{ fileName: "app.txt", validation: goodValidation, archived: true, delivered: false }],
+    archiveVerified: true,
+    artifactReview: {
+      status: "completed", decision: "revise", provider: "groq", model: "review-model",
+      summary: "A required section is missing.",
+      findings: [{ severity: "major", file: "app.txt", issue: "The requested installation steps are absent.", requiredChange: "Add installation steps." }]
+    }
+  });
+  assert.equal(report.status, "warning");
+  assert.equal(report.artifactReview.provider, "groq");
+  assert.ok(report.warnings.some(item => item.includes("اصلاح خودکار لازم است")));
+  assert.ok(report.warnings.some(item => item.includes("installation steps")));
+});
+
+test("binary-only artifacts do not require semantic review", () => {
+  const report = evaluateExecutionQuality({
+    resultText: "Image created.",
+    expectsArtifact: true,
+    deliveryRequired: false,
+    receivedArtifactCount: 1,
+    artifacts: [{ fileName: "image.png", validation: goodValidation, archived: true, delivered: false }],
+    archiveVerified: true,
+    artifactReview: { status: "not_applicable", decision: "not_applicable", findings: [] }
+  });
+  assert.equal(report.artifactReview.decision, "not_applicable");
+  assert.equal(report.warnings.some(item => item.includes("بازبینی محتوایی")), false);
+});
