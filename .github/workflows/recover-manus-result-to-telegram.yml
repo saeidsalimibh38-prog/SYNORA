@@ -32,15 +32,28 @@ jobs:
             echo "::error::Target is not a valid owner-created SYNORA Manus issue."
             exit 1
           fi
-          if [[ "$body" != *"<!-- SYNORA_TELEGRAM_CHAT_ID:"* ]]; then
-            echo "::error::Issue has no Telegram destination marker."
+          chat_marker="$(printf '%s' "$body" | grep -oE '<!-- SYNORA_TELEGRAM_CHAT_ID:-?[0-9]+ -->' | head -n 1 || true)"
+          job_marker="$(printf '%s' "$body" | grep -oE '<!-- SYNORA_JOB_ID:[0-9a-fA-F-]{36} -->' | head -n 1 || true)"
+          chat_id="${chat_marker#'<!-- SYNORA_TELEGRAM_CHAT_ID:'}"
+          chat_id="${chat_id%' -->'}"
+          job_id="${job_marker#'<!-- SYNORA_JOB_ID:'}"
+          job_id="${job_id%' -->'}"
+          if ! printf '%s' "$chat_id" | grep -Eq '^-?[0-9]{1,15}$'; then
+            echo "::error::Telegram destination marker is missing or invalid."
             exit 1
           fi
+          if ! printf '%s' "$job_id" | grep -Eiq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+            echo "::error::SYNORA Job marker is missing or invalid."
+            exit 1
+          fi
+          echo "SYNORA_CHAT_ID=$chat_id" >> "$GITHUB_ENV"
+          echo "SYNORA_JOB_ID=$job_id" >> "$GITHUB_ENV"
 
-      - name: Poll existing Manus task and publish its result
+      - name: Poll existing Manus task and return its result to Telegram
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          SYNORA_HUB_URL: https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev
           GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           ISSUE_NUMBER: ${{ inputs.issue_number }}
@@ -60,10 +73,23 @@ jobs:
               exit 1
             fi
             answer="$(jq -r '.answer // empty' "$response_file")"
+            attachments="$(jq -c '.attachments // []' "$response_file")"
             rm -f "$response_file"
-            if [ -n "$answer" ]; then
-              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
-              echo "Recovered existing Manus result and published it on issue #$ISSUE_NUMBER."
+            if [ -n "$answer" ] || [ "$attachments" != "[]" ]; then
+              delivery_payload="$(jq -n --arg chat_id "$SYNORA_CHAT_ID" --arg job_id "$SYNORA_JOB_ID" --arg text "$answer" --arg delivery_id "$ISSUE_NUMBER" --argjson attachments "$attachments" '{chat_id:$chat_id,job_id:$job_id,text:$text,delivery_id:$delivery_id,attachments:$attachments}')"
+              delivery_file="$(mktemp)"
+              delivery_code="$(curl --silent --show-error --max-time 90 -o "$delivery_file" -w "%{http_code}" -X POST "$SYNORA_HUB_URL/internal/telegram/send" -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" --data-binary "$delivery_payload")"
+              if [ "$delivery_code" -lt 200 ] || [ "$delivery_code" -ge 300 ] || ! jq -e '.ok == true and .delivered == true' "$delivery_file" >/dev/null; then
+                delivery_error="$(jq -r '.error // empty' "$delivery_file" 2>/dev/null || true)"
+                rm -f "$delivery_file"
+                echo "::error::Telegram callback failed (HTTP $delivery_code): ${delivery_error:-delivery not confirmed}"
+                exit 1
+              fi
+              delivered_files="$(jq -r '.delivered_files // 0' "$delivery_file")"
+              failed_files="$(jq -c '.failed_files // []' "$delivery_file")"
+              rm -f "$delivery_file"
+              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="Recovered Manus result delivered to the originating Telegram chat. Files delivered: $delivered_files. File delivery warnings: $failed_files" >/dev/null
+              echo "Existing Manus result and supported files delivered to Telegram. No new task was submitted."
               exit 0
             fi
             sleep 15
