@@ -559,6 +559,13 @@ export class HubState {
         if (input.name) project.name = String(input.name).trim().slice(0, 100) || project.name;
         if (Number.isSafeInteger(Number(input.githubIssueNumber)) && Number(input.githubIssueNumber) > 0) project.githubIssueNumber = Number(input.githubIssueNumber);
         if (typeof input.githubIssueUrl === "string" && /^https:\/\/github\.com\//.test(input.githubIssueUrl)) project.githubIssueUrl = input.githubIssueUrl.slice(0, 500);
+        if (typeof input.workspaceProjectId === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(input.workspaceProjectId)) {
+          project.workspaceProjectId = input.workspaceProjectId;
+          project.workspaceRepo = "saeidsalimibh38-prog/SYNORA";
+          project.workspaceBranch = "synora-workspace";
+          project.workspacePath = "experiments/" + input.workspaceProjectId + "/";
+        }
+        if (typeof input.workspaceLastTaskId === "string") project.workspaceLastTaskId = input.workspaceLastTaskId.slice(0, 100);
         project.updatedAt = Date.now();
         project.activityAt = project.updatedAt;
         await this.ctx.storage.put("project:" + project.id, project);
