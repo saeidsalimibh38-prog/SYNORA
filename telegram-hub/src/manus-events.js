@@ -11,6 +11,10 @@ export function parseManusEventTimestamp(value) {
 export function isFreshManusCompletionEvent(event, detail, correctionSentAt) {
   const sentAt = parseManusEventTimestamp(correctionSentAt);
   if (!sentAt) return true;
-  const eventAt = parseManusEventTimestamp(event?.timestamp || event?.created_at || detail?.updated_at);
+  const eventAt = [
+    event?.timestamp,
+    event?.created_at,
+    detail?.updated_at
+  ].map(parseManusEventTimestamp).find(value => value > 0) || 0;
   return eventAt > sentAt;
 }
