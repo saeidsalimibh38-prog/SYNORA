@@ -213,7 +213,7 @@ export class HubState {
       const jobs = [];
       for (const [, job] of stored) {
         if (!job || job.chatId !== chatId || job.ownerId !== ownerId) continue;
-        if (["dispatching", "running"].includes(job.state)
+        if (["dispatching", "running", "verifying"].includes(job.state)
           && !["waiting", "review", "completed"].includes(job.recoveryStatus)
           && now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) >= 5 * 60 * 1000) {
           jobs.push({ id: job.id, state: job.state, provider: job.provider, taskId: job.taskId, createdAt: job.createdAt, updatedAt: job.updatedAt, lastProgressAt: job.lastProgressAt || job.updatedAt });
@@ -769,7 +769,7 @@ export class HubState {
           if (!job) return { found: false };
           const now = Date.now();
           if (input.action === "claim") {
-            if (!["dispatching", "running"].includes(job.state) || job.recoveryStatus === "review" || now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000) return { found: true, acquired: false, job };
+            if (!["dispatching", "running", "verifying"].includes(job.state) || job.recoveryStatus === "review" || now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000) return { found: true, acquired: false, job };
             if (job.recoveryLeaseUntil && Number(job.recoveryLeaseUntil) > now) return { found: true, acquired: false, job };
             job.recoveryLeaseUntil = now + 4 * 60 * 1000;
             job.recoveryAttempts = Number(job.recoveryAttempts || 0) + 1;
@@ -1016,14 +1016,17 @@ export class HubState {
               type: "failed", at: now, code: job.errorCode, detail: job.errorMessage
             }].slice(-30);
           } else if (action === "completion") {
-            job.state = "completed";
+            // Agent completion is not final job completion. Keep the job
+            // recoverable until quality, persistence and delivery are verified.
+            job.state = "verifying";
+            job.agentCompletedAt = now;
             job.resultMessage = String(input.message || "");
             job.provider = String(input.provider || job.provider || "unknown").slice(0, 80);
             job.model = input.model ? String(input.model).slice(0, 160) : null;
             job.attachments = Array.isArray(input.attachments) ? input.attachments : [];
             if (input.projectId) job.projectId = String(input.projectId);
             job.completionEventId = String(input.eventId || "");
-            job.finishedAt = now;
+            job.finishedAt = null;
             job.lastProgressAt = now;
             // Completion can arrive through several paths (Manus webhook,
             // GitHub bridge delivery, or recovery). Close the execute step
@@ -1128,6 +1131,7 @@ export class HubState {
             };
             job.state = status === "passed" ? "completed" : status === "failed" ? "completed_with_errors" : "completed_with_warnings";
             job.finishedAt = now;
+            job.callbackFailureCount = 0;
             job.lastProgressAt = now;
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "verified", at: now, quality: status }].slice(-30);
           } else {
@@ -1145,7 +1149,7 @@ export class HubState {
           if (job.projectId && ["completion", "waiting", "failure", "verification"].includes(action)) {
             const project = await txn.get("project:" + job.projectId);
             if (project && project.chatId === job.chatId && project.ownerId === job.ownerId) {
-              project.state = action === "completion" ? "completed" : action === "waiting" ? "waiting" : action === "verification" ? (job.quality.status === "passed" ? "completed" : job.quality.status === "failed" ? "completed_with_errors" : "completed_with_warnings") : "error";
+              project.state = action === "completion" ? "verifying" : action === "waiting" ? "waiting" : action === "verification" ? (job.quality.status === "passed" ? "completed" : job.quality.status === "failed" ? "completed_with_errors" : "completed_with_warnings") : "error";
               if (action === "completion") {
                 project.provider = job.provider;
                 project.lastAgent = job.provider;
