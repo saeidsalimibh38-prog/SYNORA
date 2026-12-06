@@ -513,10 +513,10 @@ export class HubState {
         if (!job) return json({ ok: false, error: "not_found" }, 404);
         if (job.chatId !== chatId || job.ownerId !== ownerId) return json({ ok: false, error: "forbidden" }, 403);
         const expectedFilename = String(url.searchParams.get("filename") || "").trim();
-        if (expectedFilename && !/^[a-z0-9][a-z0-9_-]*\\.zip$/i.test(expectedFilename)) {
+        if (expectedFilename && !/^[a-z0-9][a-z0-9_-]*\.zip$/i.test(expectedFilename)) {
           return json({ ok: false, error: "invalid_filename_filter" }, 400);
         }
-        const normalizeLedgerText = value => String(value || "").toLowerCase().replace(/[^a-z0-9\\u0600-\\u06ff]+/g, "");
+        const normalizeLedgerText = value => String(value || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
         if (expectedFilename && !normalizeLedgerText(job.text).includes(normalizeLedgerText(expectedFilename))) {
           return json({ ok: false, error: "artifact_request_mismatch" }, 409);
         }
