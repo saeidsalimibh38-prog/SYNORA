@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExecutionQuality } from "../src/quality-engine.js";
+import { evaluateExecutionQuality, evaluateTextResponseQuality } from "../src/quality-engine.js";
 
 const goodValidation = { ok: true, sha256: "a".repeat(64), verificationLevel: "format_and_transport" };
 
@@ -89,4 +89,42 @@ test("pre-delivery quality gate ignores Telegram delivery until content is appro
   });
   assert.equal(report.status, "passed");
   assert.equal(report.checks.allArtifactsDelivered, true);
+});
+
+
+test("text response without a second reviewer is explicitly unverified", () => {
+  const report = evaluateTextResponseQuality({
+    resultText: "A non-empty answer.",
+    provider: "gemini",
+    model: "gemini-test",
+    independentReview: { status: "not_required" }
+  });
+  assert.equal(report.status, "unverified");
+  assert.equal(report.verificationLevel, "structural_only");
+  assert.equal(report.checks.responsePresent, true);
+  assert.equal(report.checks.independentReviewCompleted, false);
+  assert.equal(report.independentReview.status, "not_required");
+  assert.ok(report.warnings.some(item => item.includes("بازبینی مستقل")));
+});
+
+test("text response records a different provider review without claiming factual proof", () => {
+  const report = evaluateTextResponseQuality({
+    resultText: "A non-empty answer.",
+    provider: "gemini",
+    model: "gemini-test",
+    independentReview: {
+      status: "completed", provider: "openrouter", model: "reviewer-test",
+      output: "Concerns found: two claims need sources."
+    }
+  });
+  assert.equal(report.status, "reviewed");
+  assert.equal(report.verificationLevel, "independent_model_review");
+  assert.equal(report.independentReview.provider, "openrouter");
+  assert.match(report.warnings.join(" "), /صحت factual/);
+});
+
+test("text response with no answer fails the structural check", () => {
+  const report = evaluateTextResponseQuality({ resultText: "  " });
+  assert.equal(report.status, "failed");
+  assert.equal(report.checks.responsePresent, false);
 });
