@@ -100,7 +100,7 @@ async function readJson(response, provider) {
 export async function generateText(env, providerId, prompt, history = [], modelOverride = null) {
   const input = String(prompt || "").trim();
   if (!input) throw new TypeError("A non-empty prompt is required.");
-  if (input.length > 12000) throw new RangeError("Prompt is too long.");
+  if (input.length > 18000) throw new RangeError("Prompt is too long.");
 
   if (providerId === "gemini") {
     const key = env?.GEMINI_API_KEY;
