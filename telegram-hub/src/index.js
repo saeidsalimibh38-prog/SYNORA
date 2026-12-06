@@ -654,7 +654,7 @@ async function reportLatestLedger(message, env) {
   // /jobs already applies exact filename matching against original intake text
   // OR durable delivery receipts. Do not re-filter by job.text here, because
   // valid receipt matches often have generic intake text.
-  const job = selectLedgerJob(result.jobs || [], message.text);
+  const job = selectLedgerJob(result.jobs || [], message.text, { filenameAlreadyFiltered: Boolean(requestedFilename) });
   if (!job) {
     await telegramSend(env, message.chat.id, "درخواست ثبت‌شده‌ای برای این موضوع پیدا نکردم. اگر شناسه پیگیری را داری، /ledger شناسه را بفرست.");
     return;
