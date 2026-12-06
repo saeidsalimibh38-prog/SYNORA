@@ -35,7 +35,7 @@ export async function createTelegramInboxIssue(env, { job, chatId, ownerId, text
     "ChatGPT باید درخواست را بررسی کند، ابهام‌های مسدودکننده را روشن کند و طرح اجرا، خروجی‌های مورد انتظار و معیارهای پذیرش را در Comment ثبت کند.",
     "پس از بررسی طرح، مالک مخزن باید دقیقاً یک Comment با متن /approve ثبت کند. فقط همین تأیید انسانی، مسیر اجرای Preview را فعال می‌کند.",
     "گردش کار تأییدشده با نشانگر اجرایی SYNORA و برچسب SYNORA-APPROVED به پل Manus در محیط Preview تحویل می‌شود؛ Production و وب‌هوک ربات اصلی هدف این گردش کار نیستند.",
-    "وضعیت و نتیجه نهایی در همین Issue ثبت می‌شود و از مسیر پل به تلگرام بازمی‌گردد."
+    "نتیجه نهایی Manus فعلاً در همین Issue ثبت می‌شود؛ اتصال callback برای بازگرداندن نتیجه و فایل‌ها به تلگرام در مرحله بعدی انجام خواهد شد."
   ].join("\n");
 
   const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/issues", {
