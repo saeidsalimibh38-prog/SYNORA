@@ -6,15 +6,15 @@ export function parseBridgePrefix(input) {
   return match ? { explicit: true, text: text.slice(match[0].length).trim() } : { explicit: false, text };
 }
 
-const PROVIDER_PREFIX = /^(?:(?:gemini|جمینی|جیمینی|گوگل\\s*جمینی)|(?:openrouter|open\\s*router|اوپن\\s*روتر|ان\\s*روتر)|(?:manus|مانوس))(?:[ \\t]*[,،:：-]?[ \\t]+|[ \\t]*[:：][ \\t]*)/i;
+const PROVIDER_PREFIX = /^(?:(?:gemini|جمینی|جیمینی|گوگل\s*جمینی)|(?:openrouter|open\s*router|اوپن\s*روتر|ان\s*روتر)|(?:manus|مانوس))(?:[ \t]*[,،:：-]?[ \t]+|[ \t]*[:：][ \t]*)/i;
 
 export function parseProviderPrefix(input) {
   const text = String(input || "").trim();
   const match = text.match(PROVIDER_PREFIX);
   if (!match) return { provider: null, text };
   const token = match[0].trim().replace(/[,،:：-]+$/, "").trim().toLowerCase();
-  const provider = /^(?:gemini|جمینی|جیمینی|گوگل\\s*جمینی)$/i.test(token) ? "gemini"
-    : /^(?:openrouter|open\\s*router|اوپن\\s*روتر|ان\\s*روتر)$/i.test(token) ? "openrouter"
+  const provider = /^(?:gemini|جمینی|جیمینی|گوگل\s*جمینی)$/i.test(token) ? "gemini"
+    : /^(?:openrouter|open\s*router|اوپن\s*روتر|ان\s*روتر)$/i.test(token) ? "openrouter"
     : "manus";
   return { provider, text: text.slice(match[0].length).trim() };
 }
