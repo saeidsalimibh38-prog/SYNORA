@@ -31,3 +31,19 @@ test("empty or oversized requests are rejected", () => {
   assert.throws(() => buildManusProjectPrompt("  ", { intent: "project.build" }), TypeError);
   assert.throws(() => buildManusProjectPrompt("x".repeat(12001), { intent: "project.build" }), RangeError);
 });
+
+
+test("linked GitHub project target is explicit without implying write access", () => {
+  const prompt = buildManusProjectPrompt("ادامه پروژه", { intent: "project.continue" }, null, {
+    githubRepo: "owner/repository",
+    githubBranch: "feature/mobile-app",
+    githubUrl: "https://github.com/owner/repository/tree/feature/mobile-app",
+    githubDefaultBranch: "main",
+    githubVerifiedAt: 1765000000000
+  });
+  assert.match(prompt, /LINKED GITHUB PROJECT TARGET/);
+  assert.match(prompt, /owner\/repository/);
+  assert.match(prompt, /feature\/mobile-app/);
+  assert.match(prompt, /do not push commits/i);
+  assert.match(prompt, /not proof that you have read or write permission/i);
+});
