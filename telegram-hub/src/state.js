@@ -1,3 +1,5 @@
+import { isLedgerLookupRequest } from "./ledger-intent.js";
+
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -234,6 +236,9 @@ export class HubState {
       }
       const filenameMatches = async job => {
         if (!requestedFilename) return true;
+        // A Ledger lookup may quote the filename it is searching for. It is
+        // never the original work request and must not match itself.
+        if (isLedgerLookupRequest(job.text)) return false;
         const expected = requestedFilename.toLowerCase();
         // The user's intake text may describe the task without naming the
         // eventual artifact. Match either an explicit filename in that text
