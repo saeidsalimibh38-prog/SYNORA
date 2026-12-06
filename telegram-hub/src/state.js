@@ -648,7 +648,7 @@ export class HubState {
           job.selfCorrection = job.selfCorrection || { attempts: 0, status: "idle" };
           const correction = job.selfCorrection;
           if (input.action === "claim") {
-            if (correction.status === "sending" || correction.status === "review" || correction.attempts >= 2) {
+            if (!["idle", "requested"].includes(correction.status) || correction.attempts >= 2) {
               return { acquired: false, correction };
             }
             correction.attempts += 1;
@@ -660,6 +660,24 @@ export class HubState {
             correction.status = "requested";
             correction.updatedAt = now;
             correction.detail = String(input.detail || "").slice(0, 500);
+          } else if (input.action === "resolved") {
+            if (correction.status !== "requested") return { error: "correction_not_pending", status: 409 };
+            const quality = input.quality && typeof input.quality === "object" ? input.quality : null;
+            if (quality?.status !== "passed") return { error: "correction_quality_not_passed", status: 409 };
+            correction.status = "resolved";
+            correction.resolvedAt = now;
+            correction.updatedAt = now;
+            correction.detail = "اصلاح در همان Task انجام شد و کنترل کیفیت مجدد موفق بود.";
+            correction.finalQuality = {
+              status: "passed",
+              checkedAt: Number(quality.checkedAt) || now,
+              checks: quality.checks && typeof quality.checks === "object" ? quality.checks : {},
+              warnings: Array.isArray(quality.warnings) ? quality.warnings.slice(0, 10).map(item => String(item).slice(0, 200)) : [],
+              expectedArtifacts: Boolean(quality.expectedArtifacts),
+              receivedArtifacts: Math.max(0, Number(quality.receivedArtifacts) || 0),
+              validatedArtifacts: Math.max(0, Number(quality.validatedArtifacts) || 0),
+              archiveVerified: Boolean(quality.archiveVerified)
+            };
           } else if (input.action === "review") {
             correction.status = "review";
             correction.updatedAt = now;
