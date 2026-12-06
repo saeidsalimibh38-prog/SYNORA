@@ -682,7 +682,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     else if (routedProject.githubIssueNumber && listProviders(env).some(item => item.id === "manus" && item.available)) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.start", reason: "github_project_selected" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
   }
-  plan = prepareCoreExecution(plan);
+  plan = prepareCoreExecution(plan, { request: text, agents: createAgentGateway(env).list() });
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
     inputAttachments: attachmentDocument ? [{ fileName: safeTelegramFilename(attachmentDocument.file_name || "telegram-attachment.bin"), mimeType: String(attachmentDocument.mime_type || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Number(attachmentDocument.file_size) || 0) }] : []
