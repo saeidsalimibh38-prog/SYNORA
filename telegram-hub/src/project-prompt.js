@@ -1,6 +1,6 @@
 const MAX_REQUEST_LENGTH = 12000;
 
-export function buildManusProjectPrompt(request, plan = {}) {
+export function buildManusProjectPrompt(request, plan = {}, workspaceProject = null) {
   const text = String(request || "").trim();
   if (!text) throw new TypeError("A non-empty project request is required.");
   if (text.length > MAX_REQUEST_LENGTH) throw new RangeError("Project request is too long.");
@@ -19,6 +19,25 @@ export function buildManusProjectPrompt(request, plan = {}) {
     "",
     "EXPECTED OUTPUTS:",
     ...(Array.isArray(plan.expectedOutputs) ? plan.expectedOutputs.map(output => "- " + output) : ["- source_project"]),
+    "",
+    ...(workspaceProject ? [
+      "EXISTING SYNORA WORKSPACE PROJECT (READ-ONLY REFERENCE):",
+      "- Repository: " + String(workspaceProject.repository || "saeidsalimibh38-prog/SYNORA"),
+      "- Branch: " + String(workspaceProject.branch || "synora-workspace"),
+      "- Project path: " + String(workspaceProject.path || ""),
+      "- Project ID: " + String(workspaceProject.project_id || ""),
+      "- Name: " + String(workspaceProject.name || ""),
+      "- Status: " + String(workspaceProject.status || "unknown"),
+      "- Summary: " + String(workspaceProject.summary || "").slice(0, 1800),
+      "- Entry points: " + (Array.isArray(workspaceProject.entry_points) ? workspaceProject.entry_points.join(", ") : ""),
+      "- Last test record: " + (workspaceProject.test_record ? [workspaceProject.test_record.status, workspaceProject.test_record.command, workspaceProject.test_record.result].filter(Boolean).join(" — ").slice(0, 900) : "not recorded"),
+      "",
+      "CURRENT README (reference only):",
+      String(workspaceProject.readme || "No README available.").slice(0, 9000),
+      "",
+      "WORKSPACE ACCESS LIMITATION:",
+      "The Workspace connection supplied to SYNORA is read-only. Use this information to understand and continue the existing project, but do not claim that you edited, committed, pushed, or changed files in the synora-workspace branch. Create and verify deliverables in your task workspace, and clearly state that Workspace write-back has not occurred."
+    ] : []),
     "",
     "EXECUTION RULES:",
     "1. Execute the project; do not respond with only a tutorial, proposal, pseudocode, or a list of instructions.",
