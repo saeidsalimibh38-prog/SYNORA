@@ -56,7 +56,7 @@ test("Guardian monitoring notifies only on degraded/recovered status transitions
     body: JSON.stringify(report)
   }));
   const healthy = { checkedAt: 1796558400000, status: "healthy", checks: { github: { status: "ok" } }, errors: [], durationMs: 10 };
-  const degraded = { ...healthy, checkedAt: 1796558460000, status: "degraded", errors: ["LATEST_WORKFLOW_FAILURE"] };
+  const degraded = { ...healthy, checkedAt: 1796558460000, status: "degraded", errors: ["WORKFLOW_FAILURES_1"] };
   const recovered = { ...healthy, checkedAt: 1796558520000 };
 
   const firstHealthy = await (await send(healthy)).json();
