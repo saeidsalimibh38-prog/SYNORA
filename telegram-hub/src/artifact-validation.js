@@ -149,7 +149,7 @@ function validateTestJson(value, { requireCompleted = false } = {}) {
       issues.push("فیلد " + key + " در test.json باید یک رشته غیرخالی باشد.");
     }
   }
-  const testName = String(value.test || "").toLowerCase().replace(/[\\s_]+/g, "-");
+  const testName = String(value.test || "").toLowerCase().replace(/[\s_]+/g, "-");
   if ((requireCompleted || testName.includes("self-correction")) && value.status !== "completed") {
     issues.push("برای آزمون Self-Correction مقدار status باید دقیقاً completed باشد.");
   }
