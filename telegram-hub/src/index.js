@@ -1768,15 +1768,23 @@ export default {
         await telegramSend(env, message.chat.id, "شناسه Task معتبر نیست. فرمان را دقیقاً به این شکل بفرست:\n/archive_zip TASK_ID");
         return json({ ok: true, error: "MANUS_TASK_ID_REQUIRED" });
       }
+      let statusMessage;
       try {
-        const requested = await requestManusArchiveZip(env, taskId, MANUS_ARCHIVE_PREVIEW_BRANCH);
-        await telegramSend(env, message.chat.id,
-          "📦 درخواست ساخت ZIP ثبت شد.\nTask: " + taskId
-          + "\nپس از پایان بسته‌بندی، فایل ZIP در آرشیو همین Task ظاهر می‌شود.\nبرای دریافت لینک، دوباره /archive_status " + taskId + " را بفرست.");
-        return json({ ok: true, taskId, zipRequested: true, commitSha: requested.commitSha });
+        statusMessage = await telegramSend(env, message.chat.id,
+          "📦 وضعیت ساخت ZIP\n\n🟡 درخواست ثبت شد؛ در انتظار شروع بسته‌بندی...\nTask: " + taskId, null);
+        const requested = await requestManusArchiveZip(env, taskId, MANUS_ARCHIVE_PREVIEW_BRANCH, {
+          chatId: message.chat.id,
+          messageId: statusMessage.message_id
+        });
+        return json({ ok: true, taskId, zipRequested: true, commitSha: requested.commitSha, statusMessageId: statusMessage.message_id });
       } catch (error) {
         const code = String(error?.code || error?.message || "GITHUB_ARCHIVE_ZIP_REQUEST_FAILED").replace(/[\r\n]+/g, " ").slice(0, 180);
-        await telegramSend(env, message.chat.id, "❌ درخواست ساخت ZIP ثبت نشد.\nعلت: " + code);
+        const failureText = "📦 وضعیت ساخت ZIP\n\n🔴 ثبت درخواست ناموفق بود.\nعلت: " + code + "\nTask: " + taskId;
+        if (statusMessage?.message_id) {
+          await telegramEdit(env, message.chat.id, statusMessage.message_id, failureText).catch(() => {});
+        } else {
+          await telegramSend(env, message.chat.id, failureText, null).catch(() => {});
+        }
         return json({ ok: false, error: code }, 502);
       }
     }
