@@ -1875,10 +1875,12 @@ async function sendProjectHistory(env, chatId, ownerId, projectId) {
         + (job.resultMessage ? "\nخروجی: " + job.resultMessage.slice(0, 900) : "")
         + (job.attachments?.length ? "\nفایل‌ها: " + job.attachments.map(item => item.file_name).join("، ") : ""));
     }
-  } else if ((result.conversation || []).length) {
+  }
+  if ((result.conversation || []).length) {
     lines.push("", "گفت‌وگوی ذخیره‌شده:");
-    for (const item of result.conversation.slice(-20)) lines.push((item.role === "assistant" ? "پاسخ: " : "درخواست: ") + String(item.content || "").slice(0, 500));
-  } else lines.push("", "هنوز تاریخچه اجرایی ثبت نشده است.");
+    for (const item of result.conversation.slice(-40)) lines.push((item.role === "assistant" ? "پاسخ: " : "درخواست: ") + String(item.content || "").slice(0, 500));
+  }
+  if (!(result.jobs || []).length && !(result.conversation || []).length) lines.push("", "هنوز تاریخچه اجرایی ثبت نشده است.");
   await telegramSendLongText(env, chatId, lines.join("\n").slice(0, 12000), "");
 }
 
@@ -1890,7 +1892,9 @@ async function sendProjectLatest(env, chatId, ownerId, projectId) {
   const lines = ["🕘 آخرین فعالیت پروژه: " + result.project.name,
     "وضعیت: " + job.state, "عامل: " + (job.provider || "نامشخص"),
     "درخواست: " + String(job.text || "").slice(0, 1200)];
-  if (job.resultMessage) lines.push("", "آخرین خروجی:", job.resultMessage.slice(0, 5000));
+  const latestConversationAnswer = [...(result.conversation || [])].reverse().find(item => item.role === "assistant")?.content || "";
+  const latestOutput = job.resultMessage || latestConversationAnswer;
+  if (latestOutput) lines.push("", "آخرین خروجی:", String(latestOutput).slice(0, 5000));
   if (job.attachments?.length) lines.push("", "فایل‌های خروجی:", ...job.attachments.map(item => "• " + item.file_name + (item.url ? "\n" + item.url : "")));
   await telegramSendLongText(env, chatId, lines.join("\n").slice(0, 10000), "");
 }
