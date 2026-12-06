@@ -5,14 +5,11 @@ on:
 permissions:
   issues: write
   contents: read
-concurrency:
-  group: synora-manus-preview-issue-${{ github.event.issue.number }}
-  cancel-in-progress: false
 jobs:
   send-to-manus-preview:
     if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 360
     steps:
       - name: Validate Preview bridge and GitHub comment credentials
         env:
@@ -22,6 +19,28 @@ jobs:
           set -euo pipefail
           if [ -z "$SYNORA_BRIDGE_SECRET" ]; then echo "::error::Repository secret SYNORA_BRIDGE_SECRET is missing."; exit 1; fi
           if [ -z "$GH_TOKEN" ]; then echo "::error::Repository secret SYNORA_GITHUB_ACTIONS_TOKEN is missing; stopping before creating a Manus task."; exit 1; fi
+      - name: Wait for the persistent workspace turn
+        env:
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo "Waiting in run-ID order so only one Manus write task uses synora-workspace at a time."
+          for attempt in $(seq 1 1200); do
+            runs="$(gh api "repos/$REPOSITORY/actions/workflows/synora-manus-preview-bridge.yml/runs?status=in_progress&per_page=100")"
+            older="$(jq --argjson current "$CURRENT_RUN_ID" '[.workflow_runs[] | select(.id < $current)] | length' <<< "$runs")"
+            if [ "$older" -eq 0 ]; then
+              echo "Workspace turn acquired for run $CURRENT_RUN_ID."
+              exit 0
+            fi
+            if [ "$attempt" -eq 1 ] || [ $((attempt % 20)) -eq 0 ]; then
+              echo "Another earlier task is using the workspace; waiting (attempt $attempt)."
+            fi
+            sleep 15
+          done
+          echo "::error::Timed out waiting for the persistent workspace queue."
+          exit 1
       - name: Submit issue to isolated Preview Worker
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
