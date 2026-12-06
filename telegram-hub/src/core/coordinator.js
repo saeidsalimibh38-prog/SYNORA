@@ -1,4 +1,4 @@
-const TEXT_AGENT_PRIORITY = Object.freeze(["gemini", "openrouter", "deepseek", "grok", "chatgpt", "claude"]);
+const TEXT_AGENT_PRIORITY = Object.freeze(["gemini", "groq", "openrouter", "deepseek", "grok", "chatgpt", "claude"]);
 
 function eligibleTextAgents(agents) {
   const values = Array.isArray(agents) ? agents : [];
