@@ -1901,6 +1901,7 @@ async function handlePersistentMenuText(message, env, raw) {
   }
   if (raw === "🤖 انتخاب خودکار") { await stateRequest(env,"/settings/provider","POST",{provider:"auto",mode:"auto"}); await send("انتخاب عامل به حالت خودکار برگشت.","agents"); return true; }
   if (raw === "🔗 پل GitHub") { await send("برای استفاده از پل GitHub، ابتدای درخواست بنویس:\nپل گیت‌هاب: توضیح کاری که باید از مسیر GitHub پیگیری شود","tools"); return true; }
+  // Keep Guardian toggle and refresh controls available alongside the persistent menu.
   if (raw === "🛡 Guardian") {
     const [c,r]=await Promise.all([stateRequest(env,"/guardian/auto-control"),stateRequest(env,"/guardian/auto-run")]);
     await send(formatGuardianAutoStatus(c.control||{enabled:true},r.latest),"tools");
