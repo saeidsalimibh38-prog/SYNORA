@@ -83,9 +83,7 @@ jobs:
               comment_id="$existing"
               echo "Result comment already exists for issue #$issue_number; not posting a duplicate."
             else
-              comment_body="$answer
-
-$marker"
+              comment_body="$(printf '%s\n\n%s' "$answer" "$marker")"
               comment_id="$(gh api "repos/$REPOSITORY/issues/$issue_number/comments" -f body="$comment_body" --jq '.id')"
               echo "Recovered existing Manus result for issue #$issue_number and published comment #$comment_id."
             fi
