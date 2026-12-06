@@ -33,6 +33,8 @@ test("leading Persian and English provider names select an explicit route and ar
     ["ان روتر این متن را بررسی کن", "openrouter", "این متن را بررسی کن"],
     ["اوپن روتر: compare these options", "openrouter", "compare these options"],
     ["OpenRouter, summarize this", "openrouter", "summarize this"],
+    ["گروک این متن را توضیح بده", "groq", "این متن را توضیح بده"],
+    ["Groq: explain this", "groq", "explain this"],
     ["مانوس این اپ را بساز", "manus", "این اپ را بساز"],
     ["Manus: create a project", "manus", "create a project"],
     ["دیپ سیک این را تحلیل کن", "deepseek", "این را تحلیل کن"],
