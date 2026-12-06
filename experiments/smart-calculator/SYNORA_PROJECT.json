@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project_id": "smart-calculator",
   "name": "ماشین‌حساب هوشمند",
-  "status": "in_progress",
+  "status": "completed",
   "summary": "ماشین‌حساب وب واکنش‌گرا و مستقل با پشتیبانی از عملیات پایه، اعداد اعشاری و منفی، کنترل خطا و صفحه‌کلید.",
   "repository": "saeidsalimibh38-prog/SYNORA",
   "branch": "synora-workspace",
@@ -23,7 +23,7 @@
       "verified": true
     }
   ],
-  "latest_commit": null,
+  "latest_commit": "829e441d45f37b81d0a395ea0ef6fcf550a22120",
   "updated_at": "2026-12-06",
   "notes": [
     "Created as a separate project; existing experiments/calculator remains unchanged.",
