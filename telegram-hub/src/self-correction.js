@@ -16,6 +16,16 @@ export function buildSelfCorrectionPrompt({ request, report, attempt, maxAttempt
     .filter(([, passed]) => passed !== true)
     .slice(0, 12)
     .map(([name]) => name);
+  const schemaFailure = warnings.some(item => /ARTIFACT_JSON_SCHEMA_INVALID|فیلد الزامی|test\\.json/i.test(item));
+  const schemaGuidance = schemaFailure ? [
+    "DETERMINISTIC JSON SCHEMA REPAIR:",
+    "- Include a root-level file named exactly test.json inside the ZIP.",
+    "- test.json must be valid UTF-8 JSON whose root is one JSON object, not an array or text block.",
+    "- Required non-empty keys: project, test, version, status.",
+    "- Every required key must exist; status must be a non-empty string.",
+    "- For a Self-Correction proof, set status to the exact string completed and make test identify the self-correction proof.",
+    "- Re-open and parse test.json, then inspect the ZIP and confirm the file is present before attaching the corrected archive."
+  ] : [];
   return [
     "SYNORA SELF-CORRECTION REQUEST",
     "This is a continuation of the existing task. Do not create a new task.",
@@ -30,6 +40,8 @@ export function buildSelfCorrectionPrompt({ request, report, attempt, maxAttempt
     ...(warnings.length ? warnings.map(item => "- " + item) : ["- No detailed warning was supplied."]),
     "Failed checks:",
     ...(failedChecks.length ? failedChecks.map(item => "- " + item) : ["- Review the report and identify the missing evidence."]),
+    "",
+    ...schemaGuidance,
     "",
     "REQUIRED ACTION:",
     "1. Correct the actual deliverable and address every listed quality issue.",
