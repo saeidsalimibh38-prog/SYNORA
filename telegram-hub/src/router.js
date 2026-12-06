@@ -15,6 +15,7 @@ export function parseProviderPrefix(input) {
   const token = match[0].trim().replace(/[,،:：-]+$/, "").trim().toLowerCase();
   const provider = /^(?:gemini|جمینی|جیمینی|گوگل\s*جمینی)$/i.test(token) ? "gemini"
     : /^(?:openrouter|open\s*router|اوپن\s*روتر|ان\s*روتر)$/i.test(token) ? "openrouter"
+    : /^(?:groq|گروک)$/i.test(token) ? "groq"
     : /^(?:manus|مانوس)$/i.test(token) ? "manus"
     : /^(?:deepseek|deep\s*seek|دیپ[\s\u200c]*سیک)$/i.test(token) ? "deepseek"
     : /^(?:grok|گروک)$/i.test(token) ? "grok"
