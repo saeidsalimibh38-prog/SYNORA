@@ -28,7 +28,7 @@ jobs:
         id: request
         shell: bash
         run: |
-          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | grep -E '(^|/)ZIP_REQUESTED[^/]*[.]json
+          mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | grep -E 'ZIP_REQUESTED[^/]*[.]json$' || true)
           if [ "${#MARKERS[@]}" -ne 1 ]; then
             echo "Expected exactly one ZIP request marker; found ${#MARKERS[@]}."
             exit 1
