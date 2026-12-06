@@ -18,7 +18,7 @@ test("project build is decomposed into analysis, parallel reviews, implementatio
     agents
   });
   assert.equal(plan.mode, "planning_only");
-  assert.equal(plan.taskCount, 7);
+  assert.equal(plan.taskCount, 6);
   assert.deepEqual(plan.parallelGroups, [
     ["analyze"],
     ["architecture", "independent_review"],
