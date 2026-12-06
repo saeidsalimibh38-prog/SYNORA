@@ -167,6 +167,7 @@ export class HubState {
         const listKey = "projects:" + chatId + ":" + ownerId;
         const ids = await txn.get(listKey) || [];
         let project = null;
+        let reused = false;
         for (const id of ids) {
           const candidate = await txn.get("project:" + id);
           if (candidate && candidate.chatId === chatId && candidate.ownerId === ownerId
@@ -174,6 +175,7 @@ export class HubState {
             && candidate.workspaceBranch === "synora-workspace"
             && candidate.workspaceProjectId === slug) {
             project = candidate;
+            reused = true;
             break;
           }
         }
@@ -202,7 +204,7 @@ export class HubState {
         await txn.put(listKey, ids.slice(0, 50));
         await txn.put("project:" + project.id, project);
         await txn.put("activeProject:" + chatId + ":" + ownerId, project.id);
-        return { project, reused: Boolean(ids.length && ids.includes(project.id) && project.createdAt !== now) };
+        return { project, reused };
       });
       return json({ ok: true, ...result });
     }
