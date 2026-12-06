@@ -183,10 +183,10 @@ export async function writeManusProjectArtifacts(env, {
   manifest.status = "needs_verification";
   if (isNew) {
     await writeTextNew(root + "/README.md",
-      "# " + manifest.name + "\\n\\nProject workspace created by SYNORA.\\n\\n## Deliverables\\n\\nTask outputs are stored in the `deliverables/` directory, grouped by Manus task ID.\\n",
+      "# " + manifest.name + "\n\nProject workspace created by SYNORA.\n\n## Deliverables\n\nTask outputs are stored in the `deliverables/` directory, grouped by Manus task ID.\n",
       "Initialize SYNORA project " + slug);
   }
-  const manifestText = JSON.stringify(manifest, null, 2) + "\\n";
+  const manifestText = JSON.stringify(manifest, null, 2) + "\n";
   if (manifestResponse) {
     const response = await fetchImpl(API + encodePath(manifestPath), {
       method: "PUT", headers: headers(auth, true),
@@ -204,9 +204,9 @@ export async function writeManusProjectArtifacts(env, {
   }
 
   if (!existingRows.some(match => match[2] === slug)) {
-    const row = "| " + manifest.name.replace(/[|\\r\\n]/g, " ").slice(0, 120)
+    const row = "| " + manifest.name.replace(/[|\\r\n]/g, " ").slice(0, 120)
       + " | `" + root + "/` | `needs_verification` | Manus task " + safeTaskId + " deliverables archived. |";
-    const updatedIndex = indexText.replace(/\s*$/, "\\n") + row + "\\n";
+    const updatedIndex = indexText.replace(/\s*$/, "\n") + row + "\n";
     const indexWrite = await fetchImpl(API + encodePath(indexPath), {
       method: "PUT", headers: headers(auth, true),
       body: JSON.stringify({
