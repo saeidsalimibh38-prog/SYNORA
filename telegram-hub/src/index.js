@@ -53,7 +53,9 @@ function buildCommandsHelp() {
     "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
     "/workspace — فهرست پروژه‌های ذخیره‌شده در Workspace.",
     "/workspace SLUG — مشاهده مشخصات یک پروژه ذخیره‌شده.",
-    "/guardian — بررسی فوری سلامت؛ پایش خودکار هر ۱۵ دقیقه نیز فعال است.",
+    "/guardian — بررسی فوری سلامت SYNORA.",
+    "/guardian status — وضعیت پایش خودکار و آخرین اجرای زمان‌بندی‌شده.",
+    "/guardian on یا /guardian off — روشن یا خاموش‌کردن پایش خودکار.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -72,6 +74,36 @@ function mainKeyboard() {
     [{ text: "📊 پیگیری و دریافت خروجی", callback_data: "menu:tracking" }],
     [{ text: "⚙️ ابزارها و تنظیمات", callback_data: "menu:tools" }]
   ] };
+}
+
+function guardianControlKeyboard(enabled) {
+  return { inline_keyboard: [
+    [{ text: enabled ? "⏸ خاموش‌کردن پایش خودکار" : "▶️ روشن‌کردن پایش خودکار", callback_data: "guardian:toggle" }],
+    [{ text: "🔄 بررسی فوری سلامت", callback_data: "guardian:run" }],
+    [{ text: "🔃 تازه‌سازی وضعیت", callback_data: "guardian:panel" }],
+    [{ text: "🏠 بازگشت به صفحه اصلی", callback_data: "menu:home" }]
+  ] };
+}
+
+function formatGuardianAutoStatus(control, latest) {
+  const enabled = control?.enabled !== false;
+  const lines = [
+    "🛡 تنظیمات پایش خودکار Guardian",
+    "وضعیت: " + (enabled ? "🟢 روشن" : "⏸ خاموش"),
+    "برنامه: Cron هر ۵ دقیقه اجرا می‌شود؛ بررسی سلامت حداکثر هر ۱۵ دقیقه انجام می‌شود.",
+    "", "آخرین اجرای زمان‌بندی‌شده:"
+  ];
+  if (!latest) lines.push("هنوز اجرای زمان‌بندی‌شده‌ای ثبت نشده است.");
+  else {
+    lines.push("نتیجه اجرا: " + String(latest.status || "نامشخص"));
+    lines.push("وضعیت سلامت: " + String(latest.reportStatus || "ثبت نشده"));
+    lines.push("زمان تلاش: " + (latest.attemptedAt ? new Date(latest.attemptedAt).toISOString() : "نامشخص"));
+    if (latest.checkedAt) lines.push("زمان بررسی: " + new Date(latest.checkedAt).toISOString());
+    lines.push("هشدار: " + (latest.notification || "نیازی نبوده"));
+    lines.push("تحویل تلگرام: " + String(latest.deliveryStatus || "نامشخص"));
+    if (latest.errorCode) lines.push("کد خطا: " + latest.errorCode);
+  }
+  return lines.join("\n");
 }
 
 function sectionKeyboard(rows) {
@@ -102,7 +134,7 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "ledger", description: "نمایش مراحل و رسیدهای تحویل درخواست" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" },
     { command: "workspace", description: "فهرست یا مشاهده پروژه‌های Workspace" },
-    { command: "guardian", description: "بررسی فوری سلامت و گزارش Guardian" }
+    { command: "guardian", description: "سلامت و تنظیم پایش خودکار Guardian" }
   ];
   const scopes = [
     { type: "all_group_chats" },
@@ -1508,7 +1540,8 @@ async function handleTelegramCallback(query, env) {
     await telegramEdit(env, chatId, message.message_id, "⚙️ ابزارها و تنظیمات\n\nعامل‌ها، پروژه‌های متصل به GitHub و راهنمای SYNORA.", sectionKeyboard([
       [{ text: "🧠 عامل‌ها و انتخاب مدل", callback_data: "menu:models" }],
       [{ text: "🔗 راهنمای پل گیت‌هاب", callback_data: "bridge:help" }],
-      [{ text: "🛡 بررسی سلامت SYNORA (Guardian)", callback_data: "guardian:run" }],
+      [{ text: "🛡 وضعیت و کلید روشن/خاموش Guardian", callback_data: "guardian:panel" }],
+      [{ text: "🔎 بررسی فوری سلامت SYNORA", callback_data: "guardian:run" }],
       [{ text: "🛠 بررسی سلامت فرمان‌های بات", callback_data: "commands:check" }],
       [{ text: "📖 راهنمای فرمان‌های پیشرفته", callback_data: "commands:help" }]
     ]));
@@ -1573,6 +1606,22 @@ async function handleTelegramCallback(query, env) {
     await fetchTelegramGitHubProjectIssue(env, project.githubIssueNumber);
     await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: true });
     await telegramSend(env, chatId, "مسیر پروژه فعال شد: " + project.name + "\nدرخواست بعدی و فایل‌های پیوست‌شده به همین پروژه متصل می‌شوند و در همان Issue اصلی GitHub ثبت خواهند شد. حالا درخواستت را بفرست.");
+    return;
+  }
+  if (data === "guardian:panel") {
+    const [controlResult, runResult] = await Promise.all([
+      stateRequest(env, "/guardian/auto-control"), stateRequest(env, "/guardian/auto-run")
+    ]);
+    const control = controlResult.control || { enabled: true };
+    await telegramEdit(env, chatId, message.message_id, formatGuardianAutoStatus(control, runResult.latest), guardianControlKeyboard(control.enabled !== false));
+    return;
+  }
+  if (data === "guardian:toggle") {
+    const current = await stateRequest(env, "/guardian/auto-control");
+    const enabled = current.control?.enabled === false;
+    const saved = await stateRequest(env, "/guardian/auto-control", "POST", { enabled });
+    const runResult = await stateRequest(env, "/guardian/auto-run");
+    await telegramEdit(env, chatId, message.message_id, formatGuardianAutoStatus(saved.control, runResult.latest), guardianControlKeyboard(enabled));
     return;
   }
   if (data === "guardian:run") {
@@ -2352,7 +2401,22 @@ export default {
       }
       return json({ ok: true, workspace: true, reference: reference || null });
     }
-    if (raw === "/guardian" || raw.startsWith("/guardian@")) {
+    if (/^\/guardian(?:@\w+)?(?:\s+(status|on|off))?$/i.test(raw)) {
+      const match = raw.match(/^\/guardian(?:@\w+)?(?:\s+(status|on|off))?$/i);
+      const action = String(match?.[1] || "").toLowerCase();
+      if (action === "on" || action === "off") {
+        const enabled = action === "on";
+        const saved = await stateRequest(env, "/guardian/auto-control", "POST", { enabled });
+        const runs = await stateRequest(env, "/guardian/auto-run");
+        await telegramSend(env, message.chat.id, formatGuardianAutoStatus(saved.control, runs.latest), guardianControlKeyboard(enabled));
+        return json({ ok: true, guardianAutoEnabled: enabled });
+      }
+      if (action === "status") {
+        const [controlResult, runResult] = await Promise.all([stateRequest(env, "/guardian/auto-control"), stateRequest(env, "/guardian/auto-run")]);
+        const control = controlResult.control || { enabled: true };
+        await telegramSend(env, message.chat.id, formatGuardianAutoStatus(control, runResult.latest), guardianControlKeyboard(control.enabled !== false));
+        return json({ ok: true, guardianAutoEnabled: control.enabled !== false, latestRun: runResult.latest || null });
+      }
       try {
         const report = await runGuardianCheck(env, value => stateRequest(env, "/guardian", "POST", value));
         await telegramSendLongText(env, message.chat.id, formatGuardianReport(report));
