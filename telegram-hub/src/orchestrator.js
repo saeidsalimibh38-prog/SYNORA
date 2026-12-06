@@ -1,4 +1,4 @@
-const TEXT_PROVIDERS = Object.freeze(["gemini", "openrouter"]);
+const TEXT_PROVIDERS = Object.freeze(["gemini", "groq", "openrouter"]);
 const MANUS_CAPABILITIES = Object.freeze([
   "project.build", "code.execute", "files.create", "media.generate", "task.track"
 ]);
