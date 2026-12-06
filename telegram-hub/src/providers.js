@@ -20,6 +20,13 @@ const PROVIDERS = Object.freeze({
     capabilities: ["text.generate", "document.analyze"],
     credential: "OPENROUTER_API_KEY"
   }),
+  groq: Object.freeze({
+    id: "groq",
+    label: "Groq",
+    mode: "text",
+    capabilities: ["text.generate", "document.analyze"],
+    credential: "GROQ_API_KEY"
+  }),
   deepseek: Object.freeze({
     id: "deepseek",
     label: "DeepSeek",
@@ -63,9 +70,7 @@ export function listProviders(env = {}) {
     configured: isConfigured(env, provider),
     available: provider.id === "manus"
       ? isConfigured(env, provider)
-      : provider.id === "openrouter"
-        ? isConfigured(env, provider)
-        : provider.mode === "text" && isConfigured(env, provider)
+      : provider.mode === "text" && isConfigured(env, provider)
   }));
 }
 
@@ -114,6 +119,29 @@ export async function generateText(env, providerId, prompt, history = [], modelO
     const text = (data.candidates || []).flatMap(candidate => candidate.content?.parts || []).map(part => part.text || "").join("\n").trim();
     if (!text) throw providerError("GEMINI_EMPTY_RESPONSE");
     return { provider: "gemini", model, text };
+  }
+
+  if (providerId === "groq") {
+    const key = env?.GROQ_API_KEY;
+    if (typeof key !== "string" || !key.trim()) throw providerError("GROQ_NOT_CONFIGURED");
+    const model = String(modelOverride || env.GROQ_MODEL || "openai/gpt-oss-120b").trim();
+    const messages = [
+      ...(Array.isArray(history) ? history.slice(-40) : []),
+      { role: "user", content: input }
+    ];
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + key.trim()
+      },
+      body: JSON.stringify({ model, messages, temperature: 0.2 }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const data = await readJson(response, "groq");
+    const text = String(data.choices?.[0]?.message?.content || "").trim();
+    if (!text) throw providerError("GROQ_EMPTY_RESPONSE");
+    return { provider: "groq", model: data.model || model, text };
   }
 
   if (providerId === "openrouter") {
