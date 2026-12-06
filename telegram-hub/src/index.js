@@ -49,8 +49,8 @@ function buildCommandsHelp() {
     "/models — مشاهده عامل‌های آماده.",
     "/use — مشاهده عامل فعلی و راهنمای تغییر آن.",
     "/use auto — انتخاب خودکار عامل (حالت پیشنهادی).",
-    "انتخاب مستقیم در ابتدای پیام: «جمینی متن»، «ان روتر متن» یا «مانوس درخواست». فقط کلمه اول مسیر را تعیین می‌کند.",
-    "/use manus یا /use gemini یا /use openrouter — انتخاب دستی، در صورت فعال بودن.",
+    "انتخاب مستقیم در ابتدای پیام: «جمینی متن»، «گروک متن»، «ان روتر متن» یا «مانوس درخواست». فقط کلمه اول مسیر را تعیین می‌کند.",
+    "/use manus یا /use gemini یا /use groq یا /use groq یا /use openrouter — انتخاب دستی، در صورت فعال بودن.",
     "",
     "پیگیری:",
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
@@ -116,7 +116,7 @@ function sectionKeyboard(rows) {
 }
 
 function providerKeyboard(env) {
-  const available = listProviders(env).filter(item => item.available && ["manus", "gemini", "openrouter"].includes(item.id));
+  const available = listProviders(env).filter(item => item.available && ["manus", "gemini", "groq", "openrouter"].includes(item.id));
   const buttons = available.map(item => ({ text: item.id === "manus" ? "Manus (عامل اصلی)" : item.label, callback_data: "provider:" + item.id }));
   return { inline_keyboard: [...buttons.map(button => [button]), [{ text: "بازگشت", callback_data: "menu:home" }]] };
 }
@@ -1955,7 +1955,7 @@ async function handleTelegramCallback(query, env) {
   }
   if (data.startsWith("provider:")) {
     const selected = data.slice(9), info = listProviders(env).find(item => item.id === selected);
-    if (!["manus", "gemini", "openrouter"].includes(selected) || !info?.available) { await telegramSend(env, chatId, "این عامل در حال حاضر آماده استفاده نیست."); return; }
+    if (!["manus", "gemini", "groq", "openrouter"].includes(selected) || !info?.available) { await telegramSend(env, chatId, "این عامل در حال حاضر آماده استفاده نیست."); return; }
     await stateRequest(env, "/settings/provider", "POST", { provider: selected, mode: "manual" });
     await telegramSend(env, chatId, "عامل فعال تغییر کرد: " + info.label + (selected === "manus" ? "\nManus برای ساخت پروژه و تولید خروجی انتخاب شده؛ پرسش‌های فنی همچنان خودکار به مدل متنی می‌روند." : "\nاین مدل ترجیح متنی است؛ درخواست‌های ساخت و تولید همچنان خودکار به عامل مناسب می‌روند."));
     return;
@@ -1995,7 +1995,7 @@ async function handleTelegramCallback(query, env) {
     const projectId = data.slice("project:history:".length);
     const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
     const project = (listed.projects || []).find(item => item.id === projectId);
-    if (!project || !["gemini", "openrouter"].includes(project.provider)) {
+    if (!project || !["gemini", "groq", "openrouter"].includes(project.provider)) {
       await telegramSend(env, chatId, "تاریخچه متنی این پروژه پیدا نشد.");
       return;
     }
@@ -2864,7 +2864,7 @@ export default {
       return json({ ok: true, models: true });
     }
     if (/^\/(?:auto|manus|gemini|openrouter)(?:@\w+)?$/i.test(raw)) {
-      const selected = raw.match(/^\/(auto|manus|gemini|openrouter)/i)[1].toLowerCase();
+      const selected = raw.match(/^\/(auto|manus|gemini|groq|openrouter)/i)[1].toLowerCase();
       const info = listProviders(env).find(item => item.id === selected);
       if (selected !== "auto" && !info?.available) {
         await telegramSend(env, message.chat.id, "این عامل هنوز آماده نیست؛ انتخاب فعلی تغییر نکرد.");
@@ -2881,8 +2881,8 @@ export default {
         await telegramSend(env, message.chat.id, "حالت فعلی: " + current + "\\nبرای تغییر: /use auto یا /use manus یا /use gemini یا /use openrouter");
         return json({ ok: true, provider: current });
       }
-      if (!["auto", "manus", "gemini", "openrouter"].includes(selected)) {
-        await telegramSend(env, message.chat.id, "گزینه‌ها: auto، manus، gemini، openrouter");
+      if (!["auto", "manus", "gemini", "groq", "openrouter"].includes(selected)) {
+        await telegramSend(env, message.chat.id, "گزینه‌ها: auto، manus، gemini، groq، openrouter");
         return json({ ok: false, error: "provider_not_supported" });
       }
       const info = listProviders(env).find(item => item.id === selected);
