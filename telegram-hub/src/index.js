@@ -607,7 +607,7 @@ async function reportLedger(message, env, expectedFilename = "") {
     lines.push("تلاش‌ها: " + Number(correction.attempts || 0) + " از " + MAX_SELF_CORRECTION_ATTEMPTS);
     const correctionLabels = {
       idle: "هنوز درخواست نشده", sending: "در حال ارسال به Manus",
-      requested: "درخواست اصلاح به Manus ارسال شد", review: "نیازمند بررسی دستی"
+      requested: "درخواست اصلاح به Manus ارسال شد", resolved: "اصلاح موفق و کنترل کیفیت مجدد تأیید شد", review: "نیازمند بررسی دستی"
     };
     lines.push("وضعیت: " + (correctionLabels[correction.status] || correction.status || "نامشخص"));
     if (correction.detail) lines.push("جزئیات: " + String(correction.detail).slice(0, 350));
@@ -1196,6 +1196,13 @@ async function handleManusWebhook(request, env) {
       // Persist the first quality decision before any early return into the
       // same-task correction loop. This is separate from final delivery quality.
       await stateRequest(env, "/jobs/" + job.id + "/preverification", "POST", preDeliveryQuality);
+      // A stopped follow-up from the same Manus task closes the correction
+      // cycle only when the new pre-delivery quality gate passes.
+      if (preDeliveryQuality.status === "passed" && job.selfCorrection?.status === "requested") {
+        await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "resolved", quality: preDeliveryQuality
+        });
+      }
       const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
       const correction = await requestSelfCorrection({
         request: job.text,
