@@ -1839,6 +1839,37 @@ async function deleteBridgeRecord(env, issueNumber, key) {
   await bridgeRecordRequest(env, issueNumber, "bridge_record_delete", key);
 }
 
+
+const BRIDGE_LEDGER_TTL_SECONDS = 60 * 60 * 24 * 30;
+const BRIDGE_LEDGER_STAGES = ["analysis", "preparation", "execution", "output_verification", "delivery"];
+const BRIDGE_LEDGER_STATUSES = new Set(["pending", "in_progress", "completed", "failed", "needs_verification", "not_applicable"]);
+async function updateBridgeLedger(env, issueNumber, patch) {
+  const key = "bridge:ledger:v1:" + issueNumber;
+  const raw = await getBridgeRecord(env, issueNumber, key);
+  let ledger = null;
+  if (raw) { try { ledger = JSON.parse(raw); } catch {} }
+  if (!ledger) {
+    ledger = {
+      schema_version: 1, issue_number: issueNumber, project_id: null, agent: "manus",
+      created_at: Date.now(), updated_at: Date.now(),
+      stages: Object.fromEntries(BRIDGE_LEDGER_STAGES.map(stage => [stage, { status: "pending", evidence: null, updated_at: Date.now() }])),
+      events: []
+    };
+  }
+  for (const [stage, update] of Object.entries(patch.stages || {})) {
+    if (!BRIDGE_LEDGER_STAGES.includes(stage) || !update || !BRIDGE_LEDGER_STATUSES.has(update.status)) continue;
+    const evidence = typeof update.evidence === "string" ? update.evidence.trim().slice(0, 500) : null;
+    ledger.stages[stage] = { status: update.status, evidence, updated_at: Date.now() };
+    ledger.events.push({ stage, status: update.status, at: Date.now(), ...(evidence ? { evidence } : {}) });
+  }
+  if (typeof patch.agent === "string" && /^[a-z0-9_-]{1,40}$/i.test(patch.agent)) ledger.agent = patch.agent;
+  if (typeof patch.project_id === "string" && /^[a-z0-9_-]{1,80}$/i.test(patch.project_id)) ledger.project_id = patch.project_id;
+  ledger.updated_at = Date.now();
+  ledger.events = ledger.events.slice(-40);
+  await putBridgeRecord(env, issueNumber, key, JSON.stringify(ledger), BRIDGE_LEDGER_TTL_SECONDS);
+  return ledger;
+}
+
 async function handleBridge(request, env, url) {
   if (!env.BRIDGE_API_SECRET || !authorized(request, env.BRIDGE_API_SECRET)) {
     return json({ ok: false, error: "Unauthorized" }, 401);
@@ -1851,6 +1882,27 @@ async function handleBridge(request, env, url) {
   if (bridgeRate) return bridgeRate;
   if (!env.SYNORA_IDEMPOTENCY || typeof env.SYNORA_IDEMPOTENCY.idFromName !== "function") {
     return json({ ok: false, error: "Bridge durable storage is not configured." }, 503);
+  }
+
+
+  const ledgerMatch = url.pathname.match(/^\/api\/bridge\/tasks\/(\d+)\/ledger$/);
+  if (ledgerMatch && request.method === "GET") {
+    const issueNumber = Number(ledgerMatch[1]);
+    if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);
+    const raw = await getBridgeRecord(env, issueNumber, "bridge:ledger:v1:" + issueNumber);
+    if (!raw) return json({ ok: false, error: "Task ledger was not found." }, 404);
+    try { return json({ ok: true, ledger: JSON.parse(raw) }); }
+    catch { return json({ ok: false, error: "Task ledger record is invalid." }, 500); }
+  }
+  if (ledgerMatch && request.method === "POST") {
+    const issueNumber = Number(ledgerMatch[1]);
+    if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) return json({ ok: false, error: "Invalid issue number." }, 400);
+    const parsed = await readJson(request);
+    if (parsed.error) return json({ ok: false, error: parsed.error }, parsed.status);
+    const input = parsed.value;
+    if (!input || !input.stages || typeof input.stages !== "object" || Array.isArray(input.stages) || Object.keys(input.stages).length > 5) return json({ ok: false, error: "A valid stage update is required." }, 400);
+    const ledger = await updateBridgeLedger(env, issueNumber, input);
+    return json({ ok: true, ledger });
   }
 
   const buildSourceMatch = url.pathname.match(/^\/api\/bridge\/builds\/([a-f0-9]{32})\/source$/);
@@ -2054,6 +2106,15 @@ async function handleBridge(request, env, url) {
         ...(bridgeAttachment ? { attachment: { filename: bridgeAttachment.filename } } : {}),
         created_at: Date.now()
       }), 60 * 60 * 24 * 7);
+
+      await updateBridgeLedger(env, issueNumber, {
+        agent: "manus",
+        stages: {
+          analysis: { status: "completed", evidence: "درخواست معتبر SYNORA از GitHub Issue دریافت شد." },
+          preparation: { status: "completed", evidence: "سیاست workspace و ورودی درخواست آماده شد." },
+          execution: { status: "in_progress", evidence: "وظیفه به Manus ارسال شد؛ شناسه وظیفه ثبت شد." }
+        }
+      });
       if (bridgeAttachment) await deleteBridgeRecord(env, issueNumber, attachmentKey);
       return json({ ok: true, task_id: created.task_id, duplicate: false, file_attached: Boolean(bridgeAttachment) }, 201);
     });
@@ -2112,6 +2173,14 @@ async function handleBridge(request, env, url) {
       saved.attachments = attachments;
       saved.answer_cached_at = Date.now();
       await putBridgeRecord(env, issueNumber, "bridge:issue:v1:" + issueNumber, JSON.stringify(saved), 60 * 60 * 24 * 7);
+
+      await updateBridgeLedger(env, issueNumber, {
+        stages: {
+          execution: { status: "completed", evidence: "پاسخ نهایی از Manus دریافت شد." },
+          output_verification: { status: "needs_verification", evidence: "پاسخ Manus دریافت شد؛ تست‌ها و فایل‌های ادعاشده هنوز مستقل بررسی نشده‌اند." }
+        }
+      });
+
     }
     return json({
       ok: true,
