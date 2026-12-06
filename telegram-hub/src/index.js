@@ -46,6 +46,7 @@ function buildCommandsHelp() {
     "",
     "پیگیری:",
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
+    "/ledger JOB_ID — گزارش یکپارچه مراحل اجرا، کنترل کیفیت و رسیدهای تحویل.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -1349,9 +1350,14 @@ async function handleTelegramCallback(query, env) {
   if (data === "menu:tracking") {
     await telegramEdit(env, chatId, message.message_id, "📊 پیگیری و دریافت خروجی\n\nاینجا می‌توانی درخواست‌های قبلی، وضعیت پروژه‌ها و فایل‌های خروجی را مدیریت کنی.", sectionKeyboard([
       [{ text: "🧾 درخواست‌های اخیر", callback_data: "jobs:list" }],
+      [{ text: "📚 گزارش یکپارچه درخواست (/ledger)", callback_data: "ledger:help" }],
       [{ text: "📊 وضعیت پروژه‌ها", callback_data: "project:status" }],
       [{ text: "📦 آرشیو و ساخت ZIP", callback_data: "archive:menu" }]
     ]));
+    return;
+  }
+  if (data === "ledger:help") {
+    await telegramSend(env, chatId, "📚 گزارش یکپارچه SYNORA\n\nشناسه پیگیری را از انتهای پیام نهایی پاسخ بردار و این فرمان را بفرست:\n/ledger JOB_ID\n\nگزارش شامل مراحل اجرا، عامل استفاده‌شده، کنترل کیفیت و رسیدهای تحویل متن و فایل‌هاست.");
     return;
   }
   if (data === "archive:menu") {
