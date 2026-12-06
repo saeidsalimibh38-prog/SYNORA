@@ -740,7 +740,7 @@ export class HubState {
           }
           const transitions = {
             planned: ["running", "waiting", "blocked", "skipped"],
-            running: ["waiting", "completed", "blocked"],
+            running: ["waiting", "completed", "blocked", "skipped"],
             waiting: ["running", "blocked"]
           };
           if (!(transitions[task.status] || []).includes(nextStatus)) return { error: "invalid_coordinator_transition", status: 409 };
