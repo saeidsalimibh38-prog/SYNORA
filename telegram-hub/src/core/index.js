@@ -1,9 +1,14 @@
-// Stable application-core entry point.
-// Keep Telegram transport code outside this boundary. The planner remains
-// deterministic and provider-independent; this facade preserves its existing
-// implementation while callers migrate incrementally.
-export {
-  planRequest,
-  resolveProjectForRequest,
-  buildExecutionWorkflow
-} from "../orchestrator.js";
+import { planRequest } from "../orchestrator.js";
+import { createCoreInput, validateCoreOutput } from "./contracts.js";
+
+export { createCoreInput, validateCoreOutput } from "./contracts.js";
+export { resolveProjectForRequest, buildExecutionWorkflow } from "../orchestrator.js";
+
+/**
+ * Stable, transport-neutral Core entry point.
+ * The current planner remains the source of routing behavior during migration.
+ */
+export function planCoreRequest(value = {}) {
+  const input = createCoreInput(value);
+  return validateCoreOutput(planRequest(input));
+}
