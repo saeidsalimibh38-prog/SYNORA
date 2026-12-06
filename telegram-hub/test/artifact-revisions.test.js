@@ -42,3 +42,17 @@ test("self-correction proof ZIP is the only deliverable; JSON evidence remains a
     ["SYNORA_SELF_CORRECTION_PROOF_2026.zip"]
   );
 });
+
+test("generic project artifacts select only the newest version and suppress the unversioned base", () => {
+  const files = [
+    { file_name: "smart-calculator-source.zip" },
+    { file_name: "smart-calculator-source-v1.zip" },
+    { file_name: "smart-calculator-source-v2.zip" },
+    { file_name: "smart-calculator-source.zip.sha256" },
+    { file_name: "README.md" }
+  ];
+  assert.deepEqual(
+    selectFinalManusAttachments(files).map(item => item.file_name),
+    ["smart-calculator-source-v2.zip", "README.md"]
+  );
+});
