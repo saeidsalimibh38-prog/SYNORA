@@ -734,7 +734,7 @@ test("Task Ledger view derives workflow, verification, lifecycle, and delivery r
     body: JSON.stringify({ taskId: "ledger-task-123", taskUrl: "https://manus.im/task/ledger-task-123" })
   }));
   const current = await storage.get("job:" + job.id);
-  current.verification = { status: "passed", validatedArtifacts: 1 };
+  current.quality = { status: "passed", validatedArtifacts: 1, receivedArtifacts: 1, archiveVerified: true };
   await storage.put("job:" + job.id, current);
   storage.data.set("delivery:manus:ledger-task-123:run-1:file:0", {
     state: "done", completedAt: 100, receipt: {
@@ -763,6 +763,8 @@ test("Task Ledger view derives workflow, verification, lifecycle, and delivery r
   assert.equal(body.ledger.taskId, "ledger-task-123");
   assert.equal(body.ledger.workflow.steps.length, 2);
   assert.equal(body.ledger.verification.status, "passed");
+  assert.equal(body.ledger.verification.archiveVerified, true);
+  assert.equal(body.ledger.quality.status, "passed");
   assert.equal(body.ledger.lifecycle.some(item => item.type === "submitted"), true);
   assert.equal(body.ledger.deliveries.length, 2);
   assert.deepEqual(body.ledger.deliveries.map(item => item.receipt.messageId), [901, 902]);
@@ -877,4 +879,39 @@ test("self-correction claims are atomic, bounded, and persisted in the canonical
   const ledgerResponse = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42"));
   const ledger = await ledgerResponse.json();
   assert.equal(ledger.ledger.selfCorrection.attempts, 2);
+  assert.equal(ledger.ledger.selfCorrection.status, "requested");
+  assert.equal(ledger.ledger.selfCorrection.detail, "");
+});
+
+test("execution workflow advances after each completed step and closes when all steps finish", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      updateId: 99202, chatId: "-1001", ownerId: "42", text: "Build and deliver a test file",
+      plan: { execution: { workflow: {
+        version: 1, status: "running", currentStepId: "execute",
+        steps: [
+          { id: "execute", order: 1, status: "running" },
+          { id: "verify", order: 2, status: "planned" },
+          { id: "deliver", order: 3, status: "planned" }
+        ]
+      } } }
+    })
+  }));
+  const job = (await intake.json()).job;
+  const update = (id, status) => hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/progress", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ executionStep: { id, status, detail: id + " " + status } })
+  }));
+  let response = await update("execute", "completed");
+  let saved = (await response.json()).job;
+  assert.equal(saved.plan.execution.workflow.steps[0].status, "completed");
+  assert.equal(saved.plan.execution.workflow.currentStepId, "verify");
+  assert.equal(saved.plan.execution.workflow.status, "running");
+  await update("verify", "completed");
+  response = await update("deliver", "completed");
+  saved = (await response.json()).job;
+  assert.equal(saved.plan.execution.workflow.currentStepId, null);
+  assert.equal(saved.plan.execution.workflow.status, "completed");
 });
