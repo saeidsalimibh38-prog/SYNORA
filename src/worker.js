@@ -1865,6 +1865,20 @@ async function updateBridgeLedger(env, issueNumber, patch) {
   if (typeof patch.agent === "string" && /^[a-z0-9_-]{1,40}$/i.test(patch.agent)) ledger.agent = patch.agent;
   if (typeof patch.project_id === "string" && /^[a-z0-9_-]{1,80}$/i.test(patch.project_id)) ledger.project_id = patch.project_id;
   if (Number.isSafeInteger(patch.result_comment_id) && patch.result_comment_id > 0) ledger.result_comment_id = patch.result_comment_id;
+  if (patch.delivery_receipt && typeof patch.delivery_receipt === "object" && !Array.isArray(patch.delivery_receipt)) {
+    const current = ledger.delivery_receipt && typeof ledger.delivery_receipt === "object" ? ledger.delivery_receipt : { files: [] };
+    const next = { ...current };
+    if (Number.isSafeInteger(patch.delivery_receipt.text_message_id) && patch.delivery_receipt.text_message_id > 0) next.text_message_id = patch.delivery_receipt.text_message_id;
+    const incomingFiles = Array.isArray(patch.delivery_receipt.files) ? patch.delivery_receipt.files.slice(0, 4) : [];
+    const mergedFiles = Array.isArray(current.files) ? current.files.slice(0, 4) : [];
+    for (const file of incomingFiles) {
+      if (!file || typeof file.filename !== "string" || !Number.isSafeInteger(file.message_id) || file.message_id < 1) continue;
+      const filename = file.filename.slice(0, 180);
+      if (!mergedFiles.some(item => item && item.filename === filename)) mergedFiles.push({ filename, message_id: file.message_id });
+    }
+    next.files = mergedFiles.slice(0, 4);
+    ledger.delivery_receipt = next;
+  }
   ledger.updated_at = Date.now();
   ledger.events = ledger.events.slice(-40);
   await putBridgeRecord(env, issueNumber, key, JSON.stringify(ledger), BRIDGE_LEDGER_TTL_SECONDS);
