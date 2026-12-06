@@ -566,6 +566,35 @@ test("completed text-provider jobs retain their project link and update project 
   assert.equal(savedProject.model, "test-model");
 });
 
+test("Telegram delivery completion stores a sanitized message and artifact receipt", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const claim = await hub.fetch(new Request("https://hub-state/deliveries/job-1:file:0/claim", { method: "POST" }));
+  assert.equal((await claim.json()).acquired, true);
+  const done = await hub.fetch(new Request("https://hub-state/deliveries/job-1:file:0/done", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ receipt: {
+      messageId: 321, chatId: "-1001", kind: "document",
+      fileName: "release.apk", sizeBytes: 2048,
+      sha256: "a".repeat(64), mimeType: "application/vnd.android.package-archive",
+      messageText: "must not be persisted", botToken: "secret"
+    } })
+  }));
+  const result = await done.json();
+  assert.equal(result.state, "done");
+  assert.deepEqual(result.receipt, {
+    messageId: 321, chatId: "-1001", kind: "document",
+    fileName: "release.apk", sizeBytes: 2048,
+    sha256: "a".repeat(64), mimeType: "application/vnd.android.package-archive"
+  });
+  const stored = storage.data.get("delivery:job-1:file:0");
+  assert.equal(stored.state, "done");
+  assert.equal(stored.receipt.botToken, undefined);
+  assert.equal(stored.receipt.messageText, undefined);
+  const duplicate = await hub.fetch(new Request("https://hub-state/deliveries/job-1:file:0/claim", { method: "POST" }));
+  assert.equal((await duplicate.json()).state, "done");
+});
+
 test("expired in-flight Telegram delivery is moved to review, never resent", async () => {
   const storage = new MemoryStorage();
   storage.data.set("delivery:stale-message", { state: "sending", claimedAt: Date.now() - 3 * 60 * 1000 });
