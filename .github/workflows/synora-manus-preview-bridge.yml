@@ -36,6 +36,21 @@ jobs:
             exit 1
           fi
 
+      - name: Verify the exact SYNORA unified Preview Worker
+        env:
+          SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          http_code="$(curl --silent --show-error --max-time 20 -o "$response_file" -w "%{http_code}" "$SYNORA_WORKER_URL/health")"
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true and .service == "SYNORA" and .runtime == "cloudflare-workers"' "$response_file" >/dev/null; then
+            echo "::error::The configured SYNORA unified Preview Worker did not return the expected health identity; execution is blocked."
+            cat "$response_file"
+            exit 1
+          fi
+          echo "Verified SYNORA unified Preview Worker health identity."
+
       - name: Submit issue to isolated Preview Worker
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
