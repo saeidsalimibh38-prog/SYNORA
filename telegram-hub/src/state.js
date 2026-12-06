@@ -521,6 +521,7 @@ export class HubState {
           createdAt: job.createdAt, updatedAt: job.updatedAt, startedAt: job.startedAt, finishedAt: job.finishedAt,
           workflow: job.plan?.execution?.workflow || null,
           coordinator: job.plan?.execution?.coordinator || null,
+           selfCorrection: job.selfCorrection || null,
           lifecycle: Array.isArray(job.lifecycle) ? job.lifecycle : [],
           verification: job.verification || null,
           deliveries: deliveries.slice(-50)
