@@ -901,6 +901,7 @@ async function handleManusWebhook(request, env) {
     const job = lookup.job;
     const taskUrl = safeHttpsUrl(detail.task_url) || safeHttpsUrl(job.taskUrl);
     const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
+    const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
     if (detail.stop_reason === "ask") {
       await setJobStatus(env, job.id, job.chatId, "❔ Manus برای ادامه کار به پاسخ شما نیاز دارد.");
       const options = Array.isArray(detail.question_expectation?.options) ? detail.question_expectation.options : [];
@@ -937,7 +938,6 @@ async function handleManusWebhook(request, env) {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
       // The final text replaces the existing progress message after all quality checks.
 
       const deliveredIndices = new Set();
@@ -1005,9 +1005,10 @@ async function handleManusWebhook(request, env) {
         const headline = qualityStatus === "failed" ? "❌ کنترل کیفیت خروجی ناموفق بود." : "⚠️ کار انجام شد، اما کنترل کیفیت کامل نشد.";
         await setJobStatus(env, job.id, job.chatId, headline + "\n" + warnings.join("\n"));
       }
-    }
-    if (job?.id && message) {
-      await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message", message + "\n\n" + formatProviderAttribution("manus"));
+      if (message) {
+        await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
+          message + "\n\n" + formatProviderAttribution("manus"));
+      }
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
