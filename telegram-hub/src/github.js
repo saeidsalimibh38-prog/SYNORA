@@ -254,6 +254,7 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
   if (!safeTaskId) throw bridgeError("INVALID_MANUS_TASK_ID");
   const items = Array.isArray(attachments) ? attachments.slice(0, 10) : [];
   const saved = [];
+  const downloadedByName = new Map();
   let totalBytes = 0;
 
   for (let index = 0; index < items.length; index++) {
@@ -273,6 +274,7 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
       const contentLength = Number(download.headers.get("content-length") || declaredSize || 0);
       if (contentLength > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
       const bytes = new Uint8Array(await download.arrayBuffer());
+      downloadedByName.set(filename.toLowerCase(), bytes);
       if (!bytes.length) throw bridgeError("MANUS_ATTACHMENT_EMPTY");
       if (bytes.length > 15 * 1024 * 1024) throw bridgeError("MANUS_ATTACHMENT_TOO_LARGE");
       totalBytes += bytes.length;
@@ -343,6 +345,36 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
           warnings: [String(error?.code || error?.message || "archive_failed").slice(0, 180)]
         }
       });
+    }
+  }
+
+  // A .sha256 sidecar is meaningful only when its digest matches the paired
+  // archive bytes. Validate the pair, not just the sidecar's text syntax.
+  for (const item of saved.filter(file => /\\.sha256$/i.test(String(file.file_name || "")))) {
+    const targetName = String(item.file_name).replace(/\\.sha256$/i, "").toLowerCase();
+    const targetBytes = downloadedByName.get(targetName);
+    const sidecarBytes = downloadedByName.get(String(item.file_name).toLowerCase());
+    let expectedDigest = "";
+    if (sidecarBytes) {
+      try {
+        expectedDigest = new TextDecoder("utf-8", { fatal: true }).decode(sidecarBytes).trim().split(/\\s+/)[0] || "";
+      } catch {}
+    }
+    const digestMatches = Boolean(targetBytes)
+      && /^[a-f0-9]{64}$/i.test(expectedDigest)
+      && await sha256Hex(targetBytes) === expectedDigest.toLowerCase();
+    item.verification.checks = {
+      ...(item.verification.checks || {}),
+      sha256TargetPresent: Boolean(targetBytes),
+      sha256Matches: digestMatches
+    };
+    item.verification.ok = item.verification.ok === true && digestMatches;
+    if (!digestMatches) {
+      item.verification.error = item.verification.error || "MANUS_SHA256_SIDECAR_MISMATCH";
+      item.verification.warnings = [
+        ...(Array.isArray(item.verification.warnings) ? item.verification.warnings : []),
+        "فایل SHA-256 با آرشیو متناظر تطبیق داده نشد."
+      ];
     }
   }
   return saved;
