@@ -175,10 +175,19 @@ async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
   return result.result;
 }
 
+function withWorkflowStatus(job, text) {
+  const steps = job?.plan?.execution?.workflow?.steps;
+  if (!Array.isArray(steps) || !steps.length) return String(text || "");
+  const icons = { planned: "⚪", running: "🔵", waiting: "🟡", completed: "🟢", blocked: "🔴", skipped: "⏭️" };
+  const lines = steps.map(step => (icons[step.status] || "⚪") + " " + String(step.title || step.id));
+  return String(text || "") + "\n\n🧠 مراحل اجرای SYNORA\n" + lines.join("\n");
+}
+
 async function startJobStatus(env, job, text) {
   if (!job) return null;
+  const displayText = withWorkflowStatus(job, text);
   try {
-    const message = await telegramSend(env, job.chatId, text, null);
+    const message = await telegramSend(env, job.chatId, displayText, null);
     await stateRequest(env, "/jobs/" + job.id + "/progress", "POST", { statusMessageId: message.message_id, statusText: text });
     return message;
   } catch {
@@ -192,9 +201,10 @@ async function setJobStatus(env, jobId, chatId, text) {
   const found = await stateRequest(env, "/jobs/" + jobId).catch(() => null);
   const job = found?.job;
   if (!job) return null;
+  const displayText = withWorkflowStatus(job, text);
   if (job.statusMessageId) {
     try {
-      await telegramEdit(env, chatId || job.chatId, job.statusMessageId, text);
+      await telegramEdit(env, chatId || job.chatId, job.statusMessageId, displayText);
       await stateRequest(env, "/jobs/" + jobId + "/progress", "POST", { statusText: text }).catch(() => {});
       return true;
     } catch {
@@ -207,9 +217,12 @@ async function setJobStatus(env, jobId, chatId, text) {
 }
 
 async function setExecutionStep(env, jobId, id, status, detail = "") {
-  return stateRequest(env, "/jobs/" + jobId + "/progress", "POST", {
+  const updated = await stateRequest(env, "/jobs/" + jobId + "/progress", "POST", {
     executionStep: { id, status, detail }
   });
+  const job = updated?.job;
+  if (job) await setJobStatus(env, jobId, job.chatId, job.statusText || "🧠 SYNORA در حال مدیریت اجرای درخواست است...");
+  return updated;
 }
 
 async function deliverTelegramTextOnce(env, chatId, deliveryKey, value) {
