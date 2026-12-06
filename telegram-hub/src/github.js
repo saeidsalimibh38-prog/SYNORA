@@ -298,7 +298,7 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
     if (!validation.ok) throw bridgeError("MANUS_ARTIFACT_VALIDATION_FAILED_" + validation.error.toUpperCase());
     const expectedBlobSha = await gitBlobSha(bytes);
     const expectedSha256 = await sha256Hex(bytes);
-    const path = "artifacts/manus/" + safeTaskId + "/" + String(index + 1).padStart(2, "0") + "-" + filename;
+    const path = "artifacts/manus/" + safeTaskId + "/" + expectedSha256.slice(0, 12) + "-" + String(index + 1).padStart(2, "0") + "-" + filename;
     const encodedPath = path.split("/").map(encodeURIComponent).join("/");
     const apiPath = "https://api.github.com/repos/" + REPOSITORY + "/contents/" + encodedPath;
     const branchQuery = branch ? "?ref=" + encodeURIComponent(String(branch)) : "";
