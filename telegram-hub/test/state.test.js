@@ -84,6 +84,31 @@ test("owner-scoped job listing scans beyond the newest 20 jobs", async () => {
   assert.equal(body.jobs.some(job => job.id === "foreign-owner"), false);
 });
 
+test("owner-scoped source search filters by exact artifact filename across all pages", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  for (let index = 0; index < 27; index++) {
+    storage.data.set("job:job-" + String(index).padStart(3, "0"), {
+      id: "job-" + String(index).padStart(3, "0"),
+      chatId: "-1001", ownerId: "42",
+      text: index === 0 ? "Create SYNORA_SELF_CORRECTION_LIVE_TEST.zip" : "Unrelated task " + index,
+      createdAt: index
+    });
+  }
+  storage.data.set("job:foreign", {
+    id: "foreign", chatId: "-1001", ownerId: "other",
+    text: "Create SYNORA_SELF_CORRECTION_LIVE_TEST.zip", createdAt: 999
+  });
+  const response = await hub.fetch(new Request(
+    "https://hub-state/jobs?chatId=-1001&ownerId=42&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"
+  ));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].id, "job-000");
+  assert.equal(body.jobs[0].text.includes("SYNORA_SELF_CORRECTION_LIVE_TEST.zip"), true);
+});
+
 test("job can be retrieved by its ID", async () => {
   const hub = new HubState({ storage: new MemoryStorage() });
   const created = await hub.fetch(new Request("https://hub-state/intake", {
