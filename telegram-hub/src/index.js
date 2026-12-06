@@ -611,6 +611,16 @@ async function reportLedger(message, env, expectedFilename = "") {
     };
     lines.push("وضعیت: " + (correctionLabels[correction.status] || correction.status || "نامشخص"));
     if (correction.detail) lines.push("جزئیات: " + String(correction.detail).slice(0, 350));
+    if (Array.isArray(correction.history) && correction.history.length) {
+      lines.push("تاریخچه قابل‌ردیابی تلاش‌ها:");
+      for (const item of correction.history.slice(-6)) {
+        const at = Number(item.at || item.sentAt || item.reviewedAt || item.resolvedAt || 0);
+        const when = at ? new Date(at).toISOString() : "زمان ثبت نشده";
+        lines.push("• تلاش " + Number(item.attempt || 0) + ": " + String(item.status || "نامشخص") + " — " + when);
+        if (item.detail) lines.push("  " + String(item.detail).slice(0, 240));
+        if (item.quality?.warnings?.length) lines.push("  ایرادهای مبنا: " + item.quality.warnings.slice(0, 3).join(" | "));
+      }
+    }
   } else {
     lines.push("هیچ سابقهٔ درخواست اصلاحی در این Task ثبت نشده است.");
   }
@@ -1310,6 +1320,7 @@ async function handleManusWebhook(request, env) {
       });
       const qualityStatus = qualityReport.status;
       const warnings = qualityReport.warnings;
+      if (correctionSendError) warnings.push("ارسال اصلاح خودکار به Manus ناموفق بود: " + correctionSendError);
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
       const coordinatorTasks = job.plan?.execution?.coordinator?.tasks || [];
       const coordinatorUpdate = async (taskId, status, detailText) => {
