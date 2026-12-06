@@ -113,7 +113,7 @@ test("artifact lookup matches exact delivered filename when intake text omits it
   const storage = new MemoryStorage();
   const hub = new HubState({ storage });
   const job = {
-    id: "receipt-match-job", chatId: "-1001", ownerId: "42",
+    id: "22222222-2222-4222-8222-222222222222", chatId: "-1001", ownerId: "42",
     text: "Run the live Self-Correction Engine test",
     state: "completed", provider: "manus", taskId: "manus-task-receipt-match",
     createdAt: Date.now()
@@ -142,7 +142,7 @@ test("artifact lookup rejects a different delivered filename when intake text om
   const storage = new MemoryStorage();
   const hub = new HubState({ storage });
   const job = {
-    id: "wrong-receipt-job", chatId: "-1001", ownerId: "42",
+    id: "33333333-3333-4333-8333-333333333333", chatId: "-1001", ownerId: "42",
     text: "Run the live Self-Correction Engine test",
     state: "completed", provider: "manus", taskId: "manus-task-wrong-receipt",
     createdAt: Date.now()
