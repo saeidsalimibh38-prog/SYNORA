@@ -155,6 +155,7 @@ jobs:
               echo "SYNORA unified Preview is healthy."
               exit 0
             fi
+            echo "Preview health check attempt $attempt/12 did not pass."
             sleep 5
           done
           echo "::error::Preview Worker did not pass the /health smoke test."
