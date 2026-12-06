@@ -1,0 +1,103 @@
+name: SYNORA GitHub Approval Executor
+
+on:
+  push:
+    branches: [feature/synora-approval-gate-20261206]
+    paths:
+      - .github/workflows/synora-github-approval-executor.yml
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: synora-approval-${{ github.event.issue.number || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  approve-and-dispatch-preview:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_INBOX -->')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate explicit owner approval and prepare the execution request
+        env:
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          APPROVER: ${{ github.event.comment.user.login }}
+          APPROVED_LABEL: SYNORA-APPROVED
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::SYNORA_GITHUB_ACTIONS_TOKEN is missing; execution is safely blocked."
+            exit 1
+          fi
+
+          command_text="$(printf '%s' "$COMMENT_BODY" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ "$command_text" != "/approve" ]]; then
+            echo "Comment is not the exact owner approval command; no execution was started."
+            exit 0
+          fi
+
+          if ! printf '%s' "$ISSUE_BODY" | grep -Fq '<!-- SYNORA_JOB_ID:'; then
+            echo "::error::SYNORA job marker is missing."
+            exit 1
+          fi
+          if ! printf '%s' "$ISSUE_BODY" | grep -Fq '<!-- SYNORA_TELEGRAM_CHAT_ID:'; then
+            echo "::error::Telegram chat marker is missing."
+            exit 1
+          fi
+
+          JOB_ID="$(printf '%s' "$ISSUE_BODY" | sed -nE 's/.*<!-- SYNORA_JOB_ID:([A-Za-z0-9_-]+) -->.*/\1/p' | head -n 1)"
+          CHAT_ID="$(printf '%s' "$ISSUE_BODY" | sed -nE 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:(-?[0-9]+) -->.*/\1/p' | head -n 1)"
+          if [[ ! "$JOB_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ || ! "$CHAT_ID" =~ ^-?[0-9]{1,15}$ ]]; then
+            echo "::error::SYNORA job or Telegram chat marker is invalid."
+            exit 1
+          fi
+
+          current_labels="$(gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --jq '.labels[].name')"
+          if printf '%s\n' "$current_labels" | grep -Fxq "$APPROVED_LABEL"; then
+            echo "This SYNORA request already carries the approval label; duplicate execution is blocked."
+            exit 0
+          fi
+
+          if ! gh api --paginate "repos/$REPOSITORY/labels?per_page=100" --jq '.[].name' | grep -Fxq "$APPROVED_LABEL"; then
+            gh api -X POST "repos/$REPOSITORY/labels" \
+              -f "name=$APPROVED_LABEL" -f color="1f6feb" \
+              -f "description=Explicit owner approval for SYNORA Preview execution" >/dev/null
+          fi
+
+          clean_title="${ISSUE_TITLE#"[SYNORA-INBOX] [GITHUB-BRIDGE] "}"
+          new_title="[SYNORA] $clean_title"
+          if [[ "$ISSUE_BODY" == *"<!-- SYNORA_MANUS_REQUEST -->"* ]]; then
+            echo "Execution marker already exists; refusing to rewrite the request."
+            exit 1
+          fi
+
+          approval_note=$'\n\n---\n## SYNORA approved execution\n'
+          approval_note+="Explicit owner approval: @$APPROVER"$'\n'
+          approval_note+="SYNORA Job ID: $JOB_ID"$'\n'
+          approval_note+="Telegram chat ID: $CHAT_ID"$'\n'
+          approval_note+="This request is routed only to the isolated Preview bridge."
+
+          # The unified Worker requires this marker at byte zero of the issue body.
+          new_body='<!-- SYNORA_MANUS_REQUEST -->'$'\n'"$ISSUE_BODY"$'\n\n'"$approval_note"
+
+          payload="$(jq -n --arg title "$new_title" --arg body "$new_body" '{title:$title,body:$body}')"
+          gh api -X PATCH "repos/$REPOSITORY/issues/$ISSUE_NUMBER" --input - <<<"$payload" >/dev/null
+
+          gh api -X POST "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="<!-- SYNORA_APPROVAL_HANDOFF -->"$'\n'"Owner approval recorded. Job $JOB_ID is being handed to the Preview execution workflow." >/dev/null
+
+          # Use the existing PAT so the label event can trigger the Preview bridge.
+          gh api -X POST "repos/$REPOSITORY/issues/$ISSUE_NUMBER/labels" \
+            -f "labels[]=$APPROVED_LABEL" >/dev/null
+
+          echo "Owner approval validated. Issue #$ISSUE_NUMBER is eligible for the isolated Preview Manus bridge."
