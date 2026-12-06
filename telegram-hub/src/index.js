@@ -53,7 +53,7 @@ function buildCommandsHelp() {
     "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
     "/workspace — فهرست پروژه‌های ذخیره‌شده در Workspace.",
     "/workspace SLUG — مشاهده مشخصات یک پروژه ذخیره‌شده.",
-    "/guardian — بررسی سلامت GitHub، Workspace و GitHub Actions.",
+    "/guardian — بررسی فوری سلامت؛ پایش خودکار هر ۱۵ دقیقه نیز فعال است.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -102,7 +102,7 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "ledger", description: "نمایش مراحل و رسیدهای تحویل درخواست" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" },
     { command: "workspace", description: "فهرست یا مشاهده پروژه‌های Workspace" },
-    { command: "guardian", description: "گزارش سلامت GitHub و Workspace" }
+    { command: "guardian", description: "بررسی فوری سلامت و گزارش Guardian" }
   ];
   const scopes = [
     { type: "all_group_chats" },
@@ -1923,9 +1923,33 @@ async function runSafeRecovery(env) {
   }
 }
 
+async function runScheduledGuardian(env) {
+  if (!env.HUB_STATE || !env.GITHUB_ACTIONS_TOKEN || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_CHAT_ID) return;
+  const previous = await stateRequest(env, "/guardian");
+  const checkedAt = Number(previous.report?.checkedAt || 0);
+  if (checkedAt && Date.now() - checkedAt < 15 * 60 * 1000) return;
+
+  let monitorResult = null;
+  const report = await runGuardianCheck(env, async value => {
+    monitorResult = await stateRequest(env, "/guardian/monitor", "POST", value);
+  });
+  const notification = monitorResult?.notification;
+  if (!notification) return;
+
+  const prefix = notification === "degraded"
+    ? "🚨 هشدار خودکار Guardian — SYNORA\nیک مشکل تازه شناسایی شد.\n\n"
+    : "✅ بازیابی Guardian — SYNORA\nوضعیت بررسی‌شده دوباره سالم است.\n\n";
+  const message = prefix + formatGuardianReport(report);
+  const deliveryKey = "guardian-alert:" + report.checkedAt + ":" + notification;
+  await deliverTelegramOnce(env, deliveryKey, () =>
+    telegramSend(env, env.TELEGRAM_ALLOWED_CHAT_ID, message, null)
+  );
+}
+
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runSafeRecovery(env).catch(() => {}));
+    ctx.waitUntil(runScheduledGuardian(env).catch(() => {}));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
