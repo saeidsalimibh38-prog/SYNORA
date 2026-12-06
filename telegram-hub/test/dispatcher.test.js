@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dispatchReviewGroup } from "../src/core/dispatcher.js";
+import { dispatchReviewGroup, dispatchIndependentResponseReview } from "../src/core/dispatcher.js";
 
 const coordinator = {
   parallelGroups: [["analyze"], ["architecture", "independent_review"]],
@@ -59,4 +59,56 @@ test("dispatcher skips internal fallback tasks without calling an external provi
   assert.equal(called, false);
   assert.equal(result.skipped, 1);
   assert.equal(updates[0][1], "skipped");
+});
+
+
+test("independent response review uses a provider different from the primary model", async () => {
+  const calls = [], updates = [];
+  const result = await dispatchIndependentResponseReview({
+    job: { id: "job-review", text: "Review this architecture independently" },
+    coordinator: { tasks: [{ id: "independent_review", executor: "openrouter" }] },
+    primaryProvider: "gemini",
+    response: "Primary answer",
+    gateway: { async generateText(provider, prompt) {
+      calls.push({ provider, prompt });
+      return { provider, model: "review-model", text: "Concerns found: add source evidence." };
+    }},
+    updateTask: async (...args) => updates.push(args)
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(result.provider, "openrouter");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].prompt, /RESPONSE TO REVIEW/);
+  assert.deepEqual(updates.map(item => item[1]), ["running", "completed"]);
+});
+
+test("independent response review is skipped when only the primary provider is available", async () => {
+  let called = false;
+  const updates = [];
+  const result = await dispatchIndependentResponseReview({
+    job: { id: "job-review-skip", text: "Review this" },
+    coordinator: { tasks: [{ id: "independent_review", executor: "synora" }] },
+    primaryProvider: "gemini",
+    response: "Primary answer",
+    gateway: { async generateText() { called = true; return { text: "should not run" }; } },
+    updateTask: async (...args) => updates.push(args)
+  });
+  assert.equal(called, false);
+  assert.equal(result.status, "skipped");
+  assert.equal(updates[0][1], "skipped");
+});
+
+test("independent response review records provider failures as skipped", async () => {
+  const updates = [];
+  const result = await dispatchIndependentResponseReview({
+    job: { id: "job-review-fail", text: "Review this" },
+    coordinator: { tasks: [{ id: "independent_review", executor: "openrouter" }] },
+    primaryProvider: "gemini",
+    response: "Primary answer",
+    gateway: { async generateText() { throw new Error("provider offline"); } },
+    updateTask: async (...args) => updates.push(args)
+  });
+  assert.equal(result.status, "skipped");
+  assert.equal(updates.at(-1)[1], "skipped");
+  assert.match(result.detail, /بازبینی مستقل انجام نشد/);
 });
