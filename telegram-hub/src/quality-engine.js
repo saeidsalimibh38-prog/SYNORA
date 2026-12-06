@@ -57,9 +57,12 @@ export function evaluateExecutionQuality(input = {}) {
     }
   }
 
-  const hardFailure = !resultTextPresent && received === 0
-    || artifacts.some(item => item.validation?.ok === false)
-    ;
+  // An expected artifact that was received but could not be validated (including
+  // a missing validation result after an archive-stage exception) is a hard
+  // failure. It must enter the same-task correction loop, never a soft success.
+  const hardFailure = (!resultTextPresent && received === 0)
+    || (expectsArtifact && received > 0 && artifacts.some(item => item.validation?.ok !== true))
+    || artifacts.some(item => item.validation?.ok === false);
   const status = hardFailure ? "failed" : warnings.length ? "warning" : "passed";
   return {
     status,
