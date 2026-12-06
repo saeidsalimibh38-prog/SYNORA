@@ -5,6 +5,7 @@ import { createExecutionPlan } from "../src/core/coordinator.js";
 const agents = [
   { id: "manus", available: true, capabilities: ["project.build", "media.generate"] },
   { id: "gemini", available: true, capabilities: ["text.generate"] },
+  { id: "groq", available: true, capabilities: ["text.generate"] },
   { id: "openrouter", available: true, capabilities: ["text.generate"] },
   { id: "deepseek", available: false, capabilities: ["text.generate"] }
 ];
@@ -111,4 +112,20 @@ test("technical request without a second available provider keeps reviewer expli
     agents: [{ id: "gemini", available: true, capabilities: ["text.generate"] }]
   });
   assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "synora");
+});
+
+
+test("Groq is accepted as a text execution route and uses a different available reviewer", () => {
+  const plan = createExecutionPlan({
+    request: "تفاوت هوش مصنوعی مولد و عامل‌محور را با بررسی فنی و داوری مستقل توضیح بده",
+    intent: "knowledge",
+    route: "groq",
+    agents
+  });
+  assert.equal(plan.route, "groq");
+  assert.equal(plan.tasks.find(item => item.id === "respond").executor, "groq");
+  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "gemini");
+  assert.deepEqual(plan.parallelGroups, [
+    ["analyze"], ["respond"], ["independent_review"], ["verify"], ["deliver"]
+  ]);
 });
