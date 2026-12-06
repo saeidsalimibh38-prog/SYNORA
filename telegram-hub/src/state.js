@@ -228,6 +228,12 @@ export class HubState {
       // Scan every page in Durable Object storage before filtering. The old
       // implementation silently searched only the newest 20 jobs, which could
       // hide an older exact-match Task and make Ledger lookups incomplete.
+      const requestedFilename = String(url.searchParams.get("filename") || "").trim();
+      if (requestedFilename && !/^[a-z0-9][a-z0-9_-]*\.zip$/i.test(requestedFilename)) {
+        return json({ ok: false, error: "invalid_filename_filter" }, 400);
+      }
+      const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
+      const normalizedFilename = requestedFilename ? normalize(requestedFilename) : "";
       const pageSize = 1000;
       const jobs = [];
       let startAfter;
@@ -236,7 +242,8 @@ export class HubState {
         if (startAfter) options.startAfter = startAfter;
         const page = await this.ctx.storage.list(options);
         for (const [key, job] of page) {
-          if (job && job.chatId === chatId && job.ownerId === ownerId) jobs.push(job);
+          if (job && job.chatId === chatId && job.ownerId === ownerId
+            && (!normalizedFilename || normalize(job.text).includes(normalizedFilename))) jobs.push(job);
           startAfter = key;
         }
         if (page.size < pageSize) break;
