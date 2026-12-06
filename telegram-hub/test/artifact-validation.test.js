@@ -228,3 +228,42 @@ test("common ZIP MIME aliases are compatible with ZIP signatures", async () => {
   assert.equal(result.ok, true);
   assert.equal(result.warnings.some(item => item.includes("MIME")), false);
 });
+
+
+test("plain text artifacts expose bounded readable content for semantic review", async () => {
+  const result = await validateArtifact({
+    fileName: "README.md",
+    mimeType: "text/markdown",
+    bytes: new TextEncoder().encode("# App\\n\\nThe requested calculator is ready.\\napi_key=sk-example-secret-value")
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.contentReviewable, true);
+  assert.match(result.contentPreview, /requested calculator/);
+  assert.doesNotMatch(result.contentPreview, /sk-example-secret-value/);
+});
+
+test("opaque binary artifacts are not exposed to semantic reviewers", async () => {
+  const result = await validateArtifact({
+    fileName: "photo.png",
+    mimeType: "image/png",
+    bytes: new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0])
+  });
+  assert.equal(result.contentReviewable, false);
+  assert.equal(result.contentPreview, "");
+});
+
+test("ZIP source bundles expose only bounded readable project files", async () => {
+  const bytes = makeZipWithFiles({
+    "README.md": "# Calculator\\nContains add and subtract.",
+    "src/app.js": "export function add(a,b){ return a+b; }",
+    ".env": "GROQ_API_KEY=secret-value",
+    "node_modules/pkg/index.js": "ignored"
+  });
+  const result = await validateArtifact({ fileName: "calculator.zip", bytes });
+  assert.equal(result.ok, true);
+  assert.equal(result.contentReviewable, true);
+  assert.match(result.contentPreview, /Calculator/);
+  assert.match(result.contentPreview, /function add/);
+  assert.doesNotMatch(result.contentPreview, /secret-value/);
+  assert.doesNotMatch(result.contentPreview, /ignored/);
+});
