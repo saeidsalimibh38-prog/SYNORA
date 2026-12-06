@@ -1105,8 +1105,9 @@ async function handleManusWebhook(request, env) {
         receivedArtifactCount: sourceAttachments.length
       });
       const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
+      let correctionClaim = null;
       if (shouldRequestSelfCorrection(preDeliveryQuality, correctionAttempts)) {
-        const correctionClaim = await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", { action: "claim" });
+        correctionClaim = await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", { action: "claim" });
         if (correctionClaim.acquired) {
           const correctionPrompt = buildSelfCorrectionPrompt({
             request: job.text, report: preDeliveryQuality,
@@ -1132,7 +1133,7 @@ async function handleManusWebhook(request, env) {
         }
       }
       const correctionExhausted = preDeliveryQuality.status !== "passed"
-        && correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS;
+        && (!correctionClaim?.acquired || correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS);
       if (correctionExhausted) {
         await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
           action: "review", detail: "حداکثر دفعات اصلاح انجام شد؛ خروجی همچنان از دروازه کیفیت عبور نکرد."
