@@ -100,15 +100,16 @@ test("Manus artifact relay rejects non-HTTPS download URLs before fetching", asy
     throw new Error("network must not be called");
   };
   try {
-    await assert.rejects(
-      () => saveManusAttachmentsToGitHub(
-        { GITHUB_ACTIONS_TOKEN: "test-token" },
-        "task_123",
-        [{ file_name: "bad.bin", url: "http://files.example/bad.bin" }]
-      ),
-      error => error.code === "MANUS_ATTACHMENT_URL_INVALID"
+    const results = await saveManusAttachmentsToGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      "task_123",
+      [{ file_name: "bad.bin", url: "http://files.example/bad.bin" }]
     );
     assert.equal(called, false);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].verification.ok, false);
+    assert.equal(results[0].verification.githubIntegrity, false);
+    assert.match(results[0].verification.error, /MANUS_ATTACHMENT_URL_INVALID/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -378,4 +379,41 @@ test("Manus corrections with the same filename are archived as separate immutabl
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("Manus artifact archive isolates per-file failures and continues archiving later outputs", async () => {
+  const originalFetch = globalThis.fetch;
+  const bytes = new TextEncoder().encode("valid output");
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url) === "https://files.example/bad.txt") return new Response("no", { status: 503 });
+    if (String(url) === "https://files.example/good.txt") return new Response(bytes, { status: 200 });
+    if (String(url).includes("/contents/") && options.method === "PUT") {
+      const body = JSON.parse(options.body);
+      const data = new Uint8Array(Buffer.from(body.content, "base64"));
+      const header = new TextEncoder().encode("blob " + data.length + "\0");
+      const payload = new Uint8Array(header.length + data.length);
+      payload.set(header); payload.set(data, header.length);
+      const digest = await crypto.subtle.digest("SHA-1", payload);
+      const sha = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+      const path = decodeURIComponent(String(url).split("/contents/")[1].split("?")[0]);
+      return new Response(JSON.stringify({ content: { html_url: "https://github.com/" + path, sha, size: data.length } }), { status: 201 });
+    }
+    throw new Error("Unexpected fetch: " + url);
+  };
+  try {
+    const results = await saveManusAttachmentsToGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" }, "task_123",
+      [
+        { file_name: "broken.txt", url: "https://files.example/bad.txt" },
+        { file_name: "good.txt", url: "https://files.example/good.txt" }
+      ], "rebuild/telegram-hub-v1"
+    );
+    assert.equal(results.length, 2);
+    assert.equal(results[0].verification.githubIntegrity, false);
+    assert.equal(results[1].verification.githubIntegrity, true);
+    assert.equal(results[1].verification.ok, true);
+    assert.ok(calls.some(item => item.options.method === "PUT" && item.url.includes("good.txt")));
+  } finally { globalThis.fetch = originalFetch; }
 });
