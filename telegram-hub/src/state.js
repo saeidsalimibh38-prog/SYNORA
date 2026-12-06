@@ -472,7 +472,7 @@ export class HubState {
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
         const provider = String(input.provider || "");
         const mode = String(input.mode || (provider === "auto" ? "auto" : "manual"));
-        if (!["auto", "manus", "gemini", "openrouter"].includes(provider) || !["auto", "manual"].includes(mode)) {
+        if (!["auto", "manus", "gemini", "groq", "openrouter"].includes(provider) || !["auto", "manual"].includes(mode)) {
           return json({ ok: false, error: "invalid_provider_setting" }, 400);
         }
         await this.ctx.storage.put("setting:provider", provider);
