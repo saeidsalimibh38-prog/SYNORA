@@ -5,6 +5,7 @@ import { createAgentGateway } from "./core/agents.js";
 import { dispatchReviewGroup, dispatchIndependentResponseReview } from "./core/dispatcher.js";
 import { parseBridgePrefix, parseProviderPrefix, parseUseCommand } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
+import { writeManusProjectArtifacts } from "./core/workspace-writeback.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
@@ -494,6 +495,17 @@ async function stateRequest(env, path, method = "GET", body) {
   return data;
 }
 
+
+async function persistManusWorkspaceArtifacts(env, job, taskId, attachments) {
+  if (!job?.projectId || !Array.isArray(attachments) || !attachments.length) return null;
+  const query = "?chatId=" + encodeURIComponent(job.chatId) + "&ownerId=" + encodeURIComponent(job.ownerId);
+  const result = await stateRequest(env, "/projects/" + encodeURIComponent(job.projectId) + query);
+  const project = result.project;
+  if (!project || String(project.chatId) !== String(job.chatId) || String(project.ownerId) !== String(job.ownerId)) {
+    throw new Error("WORKSPACE_PROJECT_SCOPE_MISMATCH");
+  }
+  return writeManusProjectArtifacts(env, { project, taskId, attachments });
+}
 
 async function uploadTelegramDocumentToManus(env, document) {
   const token = env.TELEGRAM_BOT_TOKEN;
@@ -1577,8 +1589,19 @@ async function handleManusWebhook(request, env) {
         deliveryFailures,
         receivedArtifactCount: finalAttachments.length
       });
-      const qualityStatus = qualityReport.status;
+      let qualityStatus = qualityReport.status;
       const warnings = qualityReport.warnings;
+      if (qualityStatus === "passed" && !correctionExhausted && finalAttachments.length && job.projectId) {
+        try {
+          await persistManusWorkspaceArtifacts(env, job, taskId, finalAttachments);
+        } catch (error) {
+          const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_FAILED").slice(0, 180);
+          warnings.push("ثبت خروجی در synora-workspace انجام نشد: " + detail);
+          qualityStatus = "warning";
+          qualityReport.status = "warning";
+          qualityReport.warnings = warnings;
+        }
+      }
       if (correctionSendError) warnings.push("ارسال اصلاح خودکار به Manus ناموفق بود: " + correctionSendError);
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
       const coordinatorTasks = job.plan?.execution?.coordinator?.tasks || [];
