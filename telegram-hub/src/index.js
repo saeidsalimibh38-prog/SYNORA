@@ -1,3 +1,4 @@
+/* Preview publish trigger: deploy the validated Ledger lookup fix. */
 import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders } from "./providers.js";
