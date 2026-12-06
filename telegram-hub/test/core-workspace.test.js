@@ -79,7 +79,7 @@ test("project prompt includes read-only Workspace context and forbids false writ
   assert.ok(prompt.includes("experiments/calculator/"));
   assert.match(prompt, /synora-workspace/);
   assert.match(prompt, /read-only/i);
-  assert.match(prompt, /do not claim that you edited, committed, pushed/i);
+  assert.match(prompt, /do not claim that you personally committed or pushed/i);
   assert.match(prompt, /# Synora Calculator/);
 });
 
