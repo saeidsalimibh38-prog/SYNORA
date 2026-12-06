@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseBridgePrefix, parseProviderPrefix, resolveRoute } from "../src/router.js";
+import { parseBridgePrefix, parseProviderPrefix, parseUseCommand, resolveRoute } from "../src/router.js";
 
 test("GitHub bridge prefixes are recognized and removed", () => {
   for (const prompt of [
@@ -73,4 +73,15 @@ test("explicit GitHub bridge marker overrides the selected provider", () => {
   assert.equal(resolveRoute(true, "manus"), "github");
   assert.equal(resolveRoute(true, "gemini"), "github");
   assert.equal(resolveRoute(true, "openrouter"), "github");
+});
+
+
+test("combined /use provider command preserves the following request body", () => {
+  const result = parseUseCommand("/use groq\\n\\nExplain generative AI and agentic AI.");
+  assert.deepEqual(result, { provider: "groq", text: "Explain generative AI and agentic AI." });
+});
+
+test("standalone /use commands remain selectable without a request body", () => {
+  assert.deepEqual(parseUseCommand("/use groq"), { provider: "groq", text: "" });
+  assert.deepEqual(parseUseCommand("/use"), { provider: "", text: "" });
 });
