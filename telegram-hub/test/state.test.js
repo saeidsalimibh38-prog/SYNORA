@@ -1130,3 +1130,43 @@ test("execution workflow advances after each completed step and closes when all 
   assert.equal(saved.plan.execution.workflow.currentStepId, null);
   assert.equal(saved.plan.execution.workflow.status, "completed");
 });
+
+
+test("self-correction records each handoff, review and resolution in the durable ledger", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const jobId = "44444444-4444-4444-8444-444444444444";
+  storage.data.set("job:" + jobId, {
+    id: jobId, chatId: "-1001", ownerId: "42", text: "Create a proof archive",
+    state: "running", taskId: "manus-task-audit", createdAt: Date.now()
+  });
+  const endpoint = "https://hub-state/jobs/" + jobId + "/correction";
+  const post = async body => hub.fetch(new Request(endpoint, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+  }));
+  const claim = await (await post({
+    action: "claim",
+    quality: { status: "failed", warnings: ["ARTIFACT_JSON_SCHEMA_INVALID"], checks: { allArtifactsValidated: false } }
+  })).json();
+  assert.equal(claim.acquired, true);
+  assert.equal(claim.correction.history.length, 1);
+  assert.equal(claim.correction.history[0].status, "sending");
+
+  const requested = await (await post({ action: "requested", detail: "same-task message accepted" })).json();
+  assert.equal(requested.correction.history[0].status, "requested");
+  assert.ok(requested.correction.history[0].sentAt);
+
+  const resolved = await (await post({
+    action: "resolved",
+    quality: { status: "passed", checks: { allArtifactsValidated: true }, expectedArtifacts: true, receivedArtifacts: 1, validatedArtifacts: 1, archiveVerified: true }
+  })).json();
+  assert.equal(resolved.correction.status, "resolved");
+  assert.equal(resolved.correction.history[0].status, "resolved");
+  assert.equal(resolved.correction.history[0].finalQuality.status, "passed");
+
+  const ledger = await hub.fetch(new Request(
+    "https://hub-state/jobs/" + jobId + "/ledger?chatId=-1001&ownerId=42"
+  ));
+  const body = await ledger.json();
+  assert.equal(body.ledger.selfCorrection.history[0].status, "resolved");
+});
