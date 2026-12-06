@@ -1,5 +1,6 @@
 import { planRequest } from "../orchestrator.js";
 import { createCoreInput, validateCoreOutput } from "./contracts.js";
+import { createExecutionPlan } from "./coordinator.js";
 
 export { createCoreInput, validateCoreOutput } from "./contracts.js";
 export { createWorkspaceGateway } from "./workspace.js";
@@ -9,7 +10,7 @@ import { buildExecutionWorkflow } from "../orchestrator.js";
 const EXECUTABLE_ROUTES = new Set(["github", "manus", "gemini", "openrouter"]);
 
 /** Prepare the canonical execution envelope without changing provider dispatch. */
-export function prepareCoreExecution(plan) {
+export function prepareCoreExecution(plan, { request = "", agents = [] } = {}) {
   const validated = validateCoreOutput(plan);
   if (!EXECUTABLE_ROUTES.has(validated.route)) {
     throw new TypeError("Core plan contains an unsupported execution route.");
@@ -20,9 +21,17 @@ export function prepareCoreExecution(plan) {
     route: validated.route,
     expectedOutputs
   });
+  const coordinatorIntent = validated.intent === "project.continue" ? "project.build" : validated.intent;
+  const coordinator = createExecutionPlan({
+    request: request || validated.intent,
+    intent: coordinatorIntent,
+    route: validated.route,
+    expectedOutputs,
+    agents
+  });
   return {
     ...validated,
-    execution: { ...validated.execution, workflow }
+    execution: { ...validated.execution, workflow, coordinator }
   };
 }
 
