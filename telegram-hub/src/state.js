@@ -605,6 +605,7 @@ export class HubState {
           const now = Date.now();
           task.status = nextStatus;
           task.detail = String(input.detail || "").slice(0, 500) || null;
+          if (input.output !== undefined) task.output = String(input.output || "").slice(0, 8000);
           if (nextStatus === "running") task.startedAt = task.startedAt || now;
           if (terminal.includes(nextStatus)) task.completedAt = now;
           coordinator.updatedAt = now;
