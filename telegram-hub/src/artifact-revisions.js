@@ -27,7 +27,7 @@ export function selectFinalManusAttachments(attachments) {
 
   // Generic project artifacts: if no versioned siblings exist, preserve the
   // original attachment set. Otherwise select the newest version per stem.
-  const hasVersionedSibling = named.some(({name}) => /^(.*?)-v\\d+(\\.[^.]+)$/i.test(name));
+  const hasVersionedSibling = named.some(({name}) => /^(.*?)-v\d+(\.[^.]+)$/i.test(name));
   if (!hasVersionedSibling) return items;
   const latestByStem = new Map();
   for (const {name} of named) {
