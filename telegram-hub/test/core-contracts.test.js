@@ -26,6 +26,12 @@ test("Core input contract normalizes and freezes transport-neutral input", () =>
   assert.equal(Object.isFrozen(input.providers[0].capabilities), true);
 });
 
+test("Core input accepts planned but currently unavailable provider descriptors", () => {
+  const input = createCoreInput({ text: "hello", providers: [{ id: "deepseek", available: false }] });
+  assert.equal(input.providers[0].id, "deepseek");
+  assert.equal(input.providers[0].available, false);
+});
+
 test("Core input contract rejects missing text and malformed provider descriptors", () => {
   assert.throws(() => createCoreInput({ text: " " }), /non-empty text/);
   assert.throws(() => createCoreInput({ text: "hello", providers: {} }), /must be an array/);
