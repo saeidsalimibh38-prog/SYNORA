@@ -149,8 +149,19 @@ async function deliverTelegramOnce(env, deliveryKey, send) {
   }
   try {
     const result = await send();
-    await stateRequest(env, "/deliveries/" + encoded + "/done", "POST", {});
-    return { duplicate: false, result };
+    const message = result?.message || result;
+    const document = message?.document || null;
+    const receipt = {
+      messageId: message?.message_id,
+      chatId: message?.chat?.id,
+      kind: document ? "document" : message?.text ? "text" : "other",
+      fileName: document?.file_name || "",
+      sizeBytes: Number(document?.file_size || result?.deliveredSizeBytes || 0),
+      sha256: result?.validation?.sha256 || "",
+      mimeType: result?.validation?.mimeType || ""
+    };
+    await stateRequest(env, "/deliveries/" + encoded + "/done", "POST", { receipt });
+    return { duplicate: false, result, receipt };
   } catch (error) {
     // Telegram may have accepted a request before the network timed out.
     // Keep this delivery blocked and require review instead of risking a duplicate.
@@ -647,8 +658,8 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
   const attribution = formatProviderAttribution(job.provider || provider, job.model);
   await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل پاسخ به تلگرام.");
-  await setExecutionStep(env, job.id, "deliver", "completed", "پاسخ به تلگرام تحویل شد.");
   await deliverJobTextOnce(env, job.id, message.chat.id, "provider:" + job.id + ":result", String(job.resultMessage || "درخواستت انجام شد.") + "\n\n" + attribution);
+  await setExecutionStep(env, job.id, "deliver", "completed", "پاسخ با موفقیت به تلگرام تحویل شد.");
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
 
@@ -996,6 +1007,9 @@ async function handleManusWebhook(request, env) {
         warnings
       };
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
+      await setExecutionStep(env, job.id, "verify", qualityStatus === "failed" ? "blocked" : "completed",
+        qualityStatus === "passed" ? "کنترل کیفیت خروجی موفق بود." : "نتیجه با هشدارهای کنترل کیفیت ثبت شد.");
+      await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل متن و فایل‌های تأییدشده به تلگرام.");
 
       if (qualityStatus === "passed" && sourceAttachments.length) {
         await setJobStatus(env, job.id, job.chatId, "✅ کنترل کیفیت موفق: " + sourceAttachments.length + " فایل بررسی شد؛ صحت آرشیو و تحویل تلگرام تأیید شد.");
@@ -1009,6 +1023,7 @@ async function handleManusWebhook(request, env) {
         await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
           message + "\n\n" + formatProviderAttribution("manus"));
       }
+      await setExecutionStep(env, job.id, "deliver", "completed", "ارسال‌های نتیجه پردازش شدند؛ وضعیت هر پیام و فایل در رسید تحویل ثبت شد.");
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
