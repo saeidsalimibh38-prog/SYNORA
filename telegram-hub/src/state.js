@@ -479,7 +479,7 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery|ledger|coordinator|correction))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|preverification|recovery|ledger|coordinator|correction))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
@@ -525,6 +525,7 @@ export class HubState {
           lifecycle: Array.isArray(job.lifecycle) ? job.lifecycle : [],
           // Quality Engine persists to the canonical job.quality field; expose
           // the legacy verification alias so existing Ledger clients keep working.
+          preDeliveryQuality: job.preDeliveryQuality || null,
           verification: job.quality || job.verification || null,
           quality: job.quality || job.verification || null,
           deliveries: deliveries.slice(-50)
@@ -789,6 +790,23 @@ export class HubState {
               }].slice(-30);
             }
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "completed", at: now, eventId: job.completionEventId || null }].slice(-30);
+          } else if (action === "preverification") {
+            const status = ["passed", "warning", "failed"].includes(input.status) ? input.status : "warning";
+            job.preDeliveryQuality = {
+              ...input,
+              status,
+              checkedAt: Number(input.checkedAt) || now,
+              warnings: Array.isArray(input.warnings) ? input.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : [],
+              checks: input.checks && typeof input.checks === "object"
+                ? Object.fromEntries(Object.entries(input.checks).slice(0, 30).map(([key, value]) => [
+                  String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 60), Boolean(value)
+                ]))
+                : {}
+            };
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
+              type: "pre_delivery_quality", at: now, quality: status,
+              warnings: job.preDeliveryQuality.warnings
+            }].slice(-30);
           } else if (action === "verification") {
             const status = ["passed", "warning", "failed"].includes(input.status) ? input.status : "warning";
             job.quality = {
