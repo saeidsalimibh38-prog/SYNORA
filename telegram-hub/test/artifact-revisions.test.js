@@ -27,3 +27,18 @@ test("revision selection chooses highest numeric version rather than last array 
   ];
   assert.deepEqual(selectFinalManusAttachments(files).map(item => item.file_name), ["self-correction-v10.zip"]);
 });
+
+
+test("self-correction proof ZIP is the only deliverable; JSON evidence remains archive-only", () => {
+  const files = [
+    { file_name: "SYNORA_SELF_CORRECTION_PROOF_2026.zip" },
+    { file_name: "SYNORA_EXECUTION_REPORT.json" },
+    { file_name: "final_validation.json" },
+    { file_name: "delivery_receipt.json" },
+    { file_name: "mime_evidence_attempt_2.json" }
+  ];
+  assert.deepEqual(
+    selectFinalManusAttachments(files).map(item => item.file_name),
+    ["SYNORA_SELF_CORRECTION_PROOF_2026.zip"]
+  );
+});
