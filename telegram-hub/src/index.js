@@ -657,7 +657,7 @@ async function reportLedger(message, env, expectedFilename = "", sourceChatId = 
   const ledger = result.ledger;
   const stateLabels = {
     received: "دریافت‌شده", dispatching: "در حال ارجاع", running: "در حال اجرا",
-    waiting_review: "در انتظار بررسی", completed: "تکمیل‌شده",
+    verifying: "در حال کنترل کیفیت و تحویل", waiting_review: "در انتظار بررسی", completed: "تکمیل‌شده",
     completed_with_warnings: "تکمیل‌شده با هشدار", completed_with_errors: "تکمیل‌شده با خطا",
     error: "ناموفق", cancelled: "لغوشده"
   };
@@ -1427,8 +1427,11 @@ async function handleManusWebhook(request, env) {
     taskStopLockId = "manus-task-stop:" + taskId;
     const taskStopClaim = await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/claim", "POST", {});
     if (!taskStopClaim.acquired) {
-      await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
-      return json({ ok: true, duplicate: true, taskAlreadyProcessing: true, jobId: job.id });
+      // Another callback for this Task is still processing. Keep this event
+      // retryable instead of permanently consuming it; the active callback may
+      // fail and release its Task lock.
+      await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/release", "POST", {});
+      return json({ ok: false, error: "task_already_processing", retryable: true, jobId: job.id }, 503);
     }
     const taskUrl = safeHttpsUrl(detail.task_url) || safeHttpsUrl(job.taskUrl);
     const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
@@ -1447,15 +1450,16 @@ async function handleManusWebhook(request, env) {
       ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, prompt + "\n\n" + formatProviderAttribution("manus"));
     } else {
+      // Always read the latest assistant message. Task-level attachments may
+      // contain an older revision even when the task detail already has files.
+      // During self-correction this is essential: QA must inspect the corrected
+      // revision, not the pre-correction archive.
       let historyMessages = [];
-      if (!Array.isArray(detail.attachments) || detail.attachments.length === 0
-        || !detail.attachments.some(file => normalizeManusAttachment(file))) {
-        try {
-          const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 100 });
-          historyMessages = history.messages || [];
-        } catch {
-          historyMessages = [];
-        }
+      try {
+        const history = await getManusTaskMessages(env, taskId, { order: "desc", limit: 100 });
+        historyMessages = history.messages || [];
+      } catch {
+        historyMessages = [];
       }
       const sourceAttachments = collectManusAttachments(detail.attachments, historyMessages);
       // Keep every revision in the archive, but gate and deliver only the
@@ -1637,7 +1641,6 @@ async function handleManusWebhook(request, env) {
         }
       }
       if (correctionSendError) warnings.push("ارسال اصلاح خودکار به Manus ناموفق بود: " + correctionSendError);
-      await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
       const coordinatorTasks = job.plan?.execution?.coordinator?.tasks || [];
       const coordinatorUpdate = async (taskId, status, detailText) => {
         const current = coordinatorTasks.find(item => item.id === taskId);
@@ -1675,6 +1678,9 @@ async function handleManusWebhook(request, env) {
           : deliveryFailures.length
             ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
             : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
+      // This is the terminal transition. Persist final quality only after all
+      // Telegram sends/receipts and Workspace write-back have finished.
+      await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
     }
     await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/done", "POST", {});
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
@@ -1682,23 +1688,18 @@ async function handleManusWebhook(request, env) {
   } catch (error) {
     const errorCode = String(error?.code || error?.message || "MANUS_CALLBACK_PROCESSING_FAILED").slice(0, 120);
     const errorMessage = String(error?.message || errorCode).replace(/[\r\n]+/g, " ").slice(0, 500);
-    // Do not release a claimed callback after side effects have started. A
-    // 500 response would make Manus replay it and can leave the status text
-    // stuck while the already-completed job suppresses later callbacks.
+    // A callback is not complete until quality, Workspace persistence and all
+    // Telegram receipts are committed. Keep the job non-terminal and release
+    // both leases so webhook retry or scheduled recovery can resume safely.
     if (activeJob?.id) {
-      await stateRequest(env, "/jobs/" + activeJob.id + "/failure", "POST", {
-        errorCode: "MANUS_CALLBACK_" + errorCode.replace(/[^A-Z0-9_]+/gi, "_").slice(0, 80),
-        errorMessage
-      }).catch(() => {});
-      await setExecutionStep(env, activeJob.id, "verify", "blocked", "کنترل کیفیت به علت خطای پردازش نتیجه کامل نشد: " + errorCode).catch(() => {});
-      await setExecutionStep(env, activeJob.id, "deliver", "blocked", "تحویل به تلگرام انجام نشد: " + errorCode).catch(() => {});
       await setJobStatus(env, activeJob.id, activeJob.chatId,
-        "❌ پردازش نتیجه Manus متوقف شد.\nعلت: " + errorMessage + "\nشناسه پیگیری: " + activeJob.id).catch(() => {});
+        "⚠️ نتیجه Manus دریافت شده، اما پردازش نهایی کامل نشد. SYNORA آن را برای بازیابی نگه داشت.\n"
+        + "علت: " + errorMessage + "\nشناسه پیگیری: " + activeJob.id).catch(() => {});
     }
-    await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {}).catch(() => {});
-    if (taskStopLockId) await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/done", "POST", {}).catch(() => {});
+    await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/release", "POST", {}).catch(() => {});
+    if (taskStopLockId) await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/release", "POST", {}).catch(() => {});
     if (error?.message === "hub_state_request_failed") return json({ ok: false, error: "job_not_found" }, 404);
-    return json({ ok: true, error: "callback_processing_failed", recorded: Boolean(activeJob?.id) });
+    return json({ ok: false, error: "callback_processing_failed", retryable: true, recorded: Boolean(activeJob?.id) }, 503);
   }
 }
 
