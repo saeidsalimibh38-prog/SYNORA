@@ -1,0 +1,9 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "task_id": "96eZju4R3Uf8sg2xfRC484",
+  "stage": "correction_request",
+  "attempt": 1,
+  "result": "DELIVERED_TO_SAME_TASK",
+  "same_task_verified": true,
+  "request": "status pending -> completed; preserve filename; distinguish version; retain both versions"
+}
