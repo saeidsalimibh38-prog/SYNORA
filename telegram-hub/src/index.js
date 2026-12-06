@@ -966,13 +966,38 @@ function normalizeManusAttachment(file) {
 }
 
 function collectManusAttachments(detailAttachments, messages) {
-  const fromDetail = (Array.isArray(detailAttachments) ? detailAttachments : []).map(normalizeManusAttachment).filter(Boolean);
-  if (fromDetail.length) return fromDetail;
-  const latestOutput = (Array.isArray(messages) ? messages : []).find(item => {
-    if (item?.type !== "assistant_message") return false;
-    return (item.assistant_message?.attachments || []).some(file => normalizeManusAttachment(file));
+  // Task-level attachments can contain historical revisions. Prefer the
+  // newest assistant message, which represents the latest Manus response.
+  const latestOutput = (Array.isArray(messages) ? messages : []).find(item =>
+    item?.type === "assistant_message"
+    && (item.assistant_message?.attachments || []).some(file => normalizeManusAttachment(file))
+  );
+  const latest = (latestOutput?.assistant_message?.attachments || [])
+    .map(normalizeManusAttachment).filter(Boolean);
+  if (latest.length) return latest;
+  return (Array.isArray(detailAttachments) ? detailAttachments : [])
+    .map(normalizeManusAttachment).filter(Boolean);
+}
+
+function selectFinalManusAttachments(attachments) {
+  const items = Array.isArray(attachments) ? attachments : [];
+  if (!items.some(item => /self.?correction/i.test(String(item?.file_name || item?.filename || "")))) return items;
+  const latestByStem = new Map();
+  for (const item of items) {
+    const name = String(item?.file_name || item?.filename || "");
+    const match = name.match(/^(.*?)-v(\d+)(\.[^.]+)$/i);
+    if (!match) continue;
+    const key = (match[1] + match[3]).toLowerCase();
+    const version = Number(match[2]);
+    if (!latestByStem.has(key) || version > latestByStem.get(key)) latestByStem.set(key, version);
+  }
+  return items.filter(item => {
+    const name = String(item?.file_name || item?.filename || "");
+    const match = name.match(/^(.*?)-v(\d+)(\.[^.]+)$/i);
+    if (!match) return true;
+    const key = (match[1] + match[3]).toLowerCase();
+    return Number(match[2]) === latestByStem.get(key);
   });
-  return (latestOutput?.assistant_message?.attachments || []).map(normalizeManusAttachment).filter(Boolean);
 }
 
 const MANUS_ARCHIVE_PREVIEW_BRANCH = "rebuild/telegram-hub-v1";
@@ -1174,6 +1199,9 @@ async function handleManusWebhook(request, env) {
         }
       }
       const sourceAttachments = collectManusAttachments(detail.attachments, historyMessages);
+      // Keep every revision in the archive, but gate and deliver only the
+      // newest version of each versioned self-correction artifact.
+      const finalAttachments = selectFinalManusAttachments(sourceAttachments);
 
       await setJobStatus(env, job.id, job.chatId, "🔍 نتیجه آماده شد؛ در حال کنترل کیفیت متن و فایل‌های خروجی...");
       let committedAttachments = [];
@@ -1185,23 +1213,25 @@ async function handleManusWebhook(request, env) {
           artifactError = error.code || "GITHUB_ARTIFACT_DELIVERY_FAILED";
         }
       }
+      const committedByUrl = new Map(committedAttachments.map(item => [String(item.sourceUrl || ""), item]));
+      const finalCommitted = finalAttachments.map(file => committedByUrl.get(String(file.url || "")) || null);
       const expectsArtifact = requestExpectsArtifact(job.text);
       const preDeliveryQuality = evaluateExecutionQuality({
         request: job.text,
         resultText: message,
         expectsArtifact,
         deliveryRequired: false,
-        artifacts: sourceAttachments.map((file, index) => ({
+        artifacts: finalAttachments.map((file, index) => ({
           fileName: file.file_name || file.filename || "output",
-          validation: committedAttachments[index]?.verification || null,
-          archived: committedAttachments[index]?.verification?.githubIntegrity === true
-            && Boolean(committedAttachments[index]?.verification?.sha256),
+          validation: finalCommitted[index]?.verification || null,
+          archived: finalCommitted[index]?.verification?.githubIntegrity === true
+            && Boolean(finalCommitted[index]?.verification?.sha256),
           delivered: true
         })),
         archiveError: artifactError,
         archiveVerified: sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
           && committedAttachments.every(item => item.verification?.githubIntegrity === true),
-        receivedArtifactCount: sourceAttachments.length
+        receivedArtifactCount: finalAttachments.length
       });
       // Persist the first quality decision before any early return into the
       // same-task correction loop. This is separate from final delivery quality.
@@ -1272,8 +1302,8 @@ async function handleManusWebhook(request, env) {
 
       const deliveredIndices = new Set();
       const deliveryFailures = [];
-      for (let index = 0; !correctionExhausted && index < sourceAttachments.slice(0, 10).length; index++) {
-        const attachment = sourceAttachments[index];
+      for (let index = 0; !correctionExhausted && index < finalAttachments.slice(0, 10).length; index++) {
+        const attachment = finalAttachments[index];
         try {
           const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + index, () =>
             telegramSendManusDocument(env, job.chatId, attachment));
@@ -1288,7 +1318,7 @@ async function handleManusWebhook(request, env) {
         }
       }
 
-      const undelivered = correctionExhausted ? [] : sourceAttachments.filter((file, index) => !deliveredIndices.has(index));
+      const undelivered = correctionExhausted ? [] : finalAttachments.filter((file, index) => !deliveredIndices.has(index));
       const fallbackLinks = undelivered.map(file => {
         const link = safeHttpsUrl(file.url);
         return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\n" + link : "";
@@ -1301,17 +1331,17 @@ async function handleManusWebhook(request, env) {
 
       const archiveVerified = sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
         && committedAttachments.every(item => item.verification?.githubIntegrity === true);
-      const deliveryVerified = sourceAttachments.length > 0 && deliveredIndices.size === sourceAttachments.length;
+      const deliveryVerified = finalAttachments.length > 0 && deliveredIndices.size === finalAttachments.length;
       const qualityReport = evaluateExecutionQuality({
         request: job.text,
         resultText: message,
         expectsArtifact: expectsArtifact,
-        artifacts: sourceAttachments.map((file, index) => ({
+        artifacts: finalAttachments.map((file, index) => ({
           fileName: file.file_name || file.filename || "output",
           received: true,
-          validation: committedAttachments[index]?.verification || null,
-          archived: committedAttachments[index]?.verification?.githubIntegrity === true
-            && Boolean(committedAttachments[index]?.verification?.sha256),
+          validation: finalCommitted[index]?.verification || null,
+          archived: finalCommitted[index]?.verification?.githubIntegrity === true
+            && Boolean(finalCommitted[index]?.verification?.sha256),
           delivered: deliveredIndices.has(index),
           deliveryFailure: deliveryFailures.find(item =>
             item.fileName === String(file.file_name || file.filename || "output"))?.reason || null
@@ -1319,7 +1349,7 @@ async function handleManusWebhook(request, env) {
         archiveError: artifactError,
         archiveVerified,
         deliveryFailures,
-        receivedArtifactCount: sourceAttachments.length
+        receivedArtifactCount: finalAttachments.length
       });
       const qualityStatus = qualityReport.status;
       const warnings = qualityReport.warnings;
