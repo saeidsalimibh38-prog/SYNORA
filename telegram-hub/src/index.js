@@ -2691,7 +2691,7 @@ export default {
         await reportLedger(message, env);
         return json({ ok: true, ledger: true });
       }
-      if (/^\/status(?:@\w+)?\s+/i.test(raw)) {
+      if (/^\/status(?:@\w+)?(?:\s+|$)/i.test(raw)) {
         await reportStatus(message, env);
         return json({ ok: true, status: true });
       }
