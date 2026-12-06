@@ -739,6 +739,11 @@ export class HubState {
                 fileName: String(item?.fileName || "output").slice(0, 120),
                 reason: String(item?.reason || "unknown").slice(0, 180)
               })) : [],
+              checks: input.checks && typeof input.checks === "object"
+                ? Object.fromEntries(Object.entries(input.checks).slice(0, 20).map(([key, value]) => [
+                  String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 60), Boolean(value)
+                ]))
+                : {},
               warnings: Array.isArray(input.warnings) ? input.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : []
             };
             job.state = status === "passed" ? "completed" : status === "failed" ? "completed_with_errors" : "completed_with_warnings";
