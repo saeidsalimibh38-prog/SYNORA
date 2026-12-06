@@ -23,7 +23,7 @@
       "verified": true
     }
   ],
-  "latest_commit": "829e441d45f37b81d0a395ea0ef6fcf550a22120",
+  "latest_commit": "fbd241f23388563cba1b8b2c6c259c5b3f3b3b7c",
   "updated_at": "2026-12-06",
   "notes": [
     "Created as a separate project; existing experiments/calculator remains unchanged.",
