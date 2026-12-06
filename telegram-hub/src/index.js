@@ -890,7 +890,28 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     stateRequest(env, "/projects/active" + query),
     stateRequest(env, "/projects" + query)
   ]);
-  const projectResolution = resolveProjectForRequest({ text, projects: projectsBeforeRoute.projects || [], activeProject: activeBeforeRoute.project || null });
+  let projectResolution = resolveProjectForRequest({ text, projects: projectsBeforeRoute.projects || [], activeProject: activeBeforeRoute.project || null });
+  // A reply to SYNORA's tracked progress message is an explicit continuation signal.
+  // Resolve only within the same owner and chat; unrelated replies remain ordinary requests.
+  const repliedMessageId = Number(message.reply_to_message?.message_id || 0);
+  if (repliedMessageId > 0) {
+    const linked = await stateRequest(env, "/jobs/by-message?chatId=" + encodeURIComponent(message.chat.id)
+      + "&ownerId=" + encodeURIComponent(message.from.id) + "&messageId=" + encodeURIComponent(repliedMessageId)).catch(() => null);
+    const parentJob = linked?.job || null;
+    if (parentJob) {
+      let linkedProject = (projectsBeforeRoute.projects || []).find(item =>
+        (parentJob.projectId && item.id === parentJob.projectId)
+        || (parentJob.taskId && item.taskId === parentJob.taskId)) || null;
+      if (!linkedProject && parentJob.projectId) {
+        const fetched = await stateRequest(env, "/projects/" + encodeURIComponent(parentJob.projectId)
+          + "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id)).catch(() => null);
+        linkedProject = fetched?.project || null;
+      }
+      if (linkedProject) {
+        projectResolution = { project: { ...linkedProject, continuationArmed: true }, reason: "reply_to_tracked_project_message" };
+      }
+    }
+  }
   const routedProject = projectResolution.project || null;
   const armedContinuation = Boolean(routedProject?.continuationArmed === true);
   const basePlan = planCoreRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: configuredProviders, context: { channel: "telegram" } });
