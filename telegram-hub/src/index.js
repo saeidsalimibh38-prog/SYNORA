@@ -35,11 +35,15 @@ function constantTimeEqual(actual, expected) {
 }
 
 function isOwnerMessage(message, env) {
-  return message?.chat
-    && String(message.chat.id) === String(env.TELEGRAM_ALLOWED_CHAT_ID)
+  const isOwner = message?.chat
     && String(message.from?.id) === String(env.TELEGRAM_OWNER_USER_ID)
-    && !message.from?.is_bot
-    && ["group", "supergroup"].includes(message.chat.type);
+    && !message.from?.is_bot;
+  if (!isOwner) return false;
+  if (["group", "supergroup"].includes(message.chat.type)) {
+    return String(message.chat.id) === String(env.TELEGRAM_ALLOWED_CHAT_ID);
+  }
+  return message.chat.type === "private"
+    && /^\/start\s+ledger_[0-9a-f-]{36}$/i.test(String(message.text || "").trim());
 }
 
 function buildCommandsHelp() {
@@ -2789,6 +2793,28 @@ export default {
     await stateRequest(env, "/events/" + encodeURIComponent(telegramUpdateEventId) + "/done", "POST", {});
 
     const raw = String(message.text || message.caption || "").trim();
+
+    // Ledger links open the bot privately; verify the original owner and group.
+    if (message.chat.type === "private") {
+      const match = raw.match(/^\/start\s+ledger_([0-9a-f-]{36})$/i);
+      if (!match) return json({ ok: true, ignored: true, reason: "private_chat_not_enabled" });
+      const jobId = match[1];
+      try {
+        const found = await stateRequest(env, "/jobs/" + jobId);
+        const job = found?.job;
+        if (!job
+          || String(job.ownerId) !== String(message.from.id)
+          || String(job.chatId) !== String(env.TELEGRAM_ALLOWED_CHAT_ID)) {
+          await telegramSend(env, message.chat.id, "این گزارش پیدا نشد یا دسترسی به آن مجاز نیست.", null);
+          return json({ ok: true, ledger: false, reason: "not_found_or_forbidden" });
+        }
+        await reportLedger({ ...message, text: "/ledger " + jobId }, env, "", job.chatId);
+        return json({ ok: true, ledger: true, deepLink: true });
+      } catch (error) {
+        await telegramSend(env, message.chat.id, "دریافت گزارش از طریق لینک انجام نشد. لطفاً از فرمان /ledger در گروه استفاده کن.", null);
+        return json({ ok: false, ledger: false, error: String(error?.message || "LEDGER_DEEP_LINK_FAILED").slice(0, 120) }, 502);
+      }
+    }
 
     // Normalize invisible separators that can be introduced by Telegram clients,
     // then parse the command and task ID as independent tokens.
