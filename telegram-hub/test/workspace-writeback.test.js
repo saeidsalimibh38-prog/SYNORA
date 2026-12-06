@@ -59,9 +59,10 @@ function makeFetch() {
       return Response.json({ tree: { sha: treeSha } });
     }
     if (route === "trees/" + treeSha + "?recursive=1" || (route.startsWith("trees/") && url.searchParams.get("recursive") === "1" && init.method !== "POST")) {
-      return Response.json({ truncated: false, tree: [...files.entries()].map(([path, value]) => ({
-        path, type: "blob", mode: "100644", sha: value.sha, size: value.bytes.length
-      })) });
+      return Response.json({ truncated: false, tree: [...files.entries()].map(([path, value]) => {
+        const bytes = Buffer.isBuffer(value) ? value : value.bytes;
+        return { path, type: "blob", mode: "100644", sha: Buffer.isBuffer(value) ? gitSha(bytes) : value.sha, size: bytes.length };
+      }) });
     }
     if (route === "blobs" && init.method === "POST") {
       const body = JSON.parse(init.body);
