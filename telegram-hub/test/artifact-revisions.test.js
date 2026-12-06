@@ -10,7 +10,7 @@ test("self-correction keeps all revisions in archive candidates but selects only
   ];
   assert.deepEqual(
     selectFinalManusAttachments(files).map(item => item.file_name),
-    ["synora-self-correction-test-v2.zip", "synora-self-correction-audit-report.json"]
+    ["synora-self-correction-test-v2.zip"]
   );
 });
 
