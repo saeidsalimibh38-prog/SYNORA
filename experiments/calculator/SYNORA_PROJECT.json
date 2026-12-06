@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "project_id": "calculator",
+  "name": "Calculator experiment",
+  "status": "available",
+  "summary": "A dependency-free responsive web calculator with the four basic arithmetic operations, percentage, clear/backspace, decimal input, divide-by-zero handling, keyboard controls, and accessible UI.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/calculator/",
+  "entry_points": [
+    "experiments/calculator/index.html",
+    "experiments/calculator/calculator.js"
+  ],
+  "test_record": {
+    "status": "previously_passed",
+    "command": "npm test",
+    "result": "A previous project report recorded 9 passing tests. Tests were not rerun during registry setup."
+  },
+  "artifacts": [],
+  "latest_commit": null,
+  "updated_at": "2026-12-06",
+  "notes": [
+    "This manifest records only facts verified or previously reported; it does not claim a fresh test run.",
+    "Future changes must update this manifest and experiments/PROJECT_INDEX.md in the same commit."
+  ]
+}
