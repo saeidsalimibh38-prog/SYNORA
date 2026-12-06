@@ -261,10 +261,17 @@ async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMe
   return { deliveredParts: chunks.length, editedStatusMessage: Boolean(statusMessageId) };
 }
 
+function appendRequestReference(value, jobId) {
+  const text = String(value || "");
+  const id = String(jobId || "").trim();
+  if (!id || text.includes("شناسه پیگیری: " + id)) return text;
+  return text + "\n\n📌 شناسه پیگیری: " + id + "\nگزارش کامل: /ledger " + id;
+}
+
 async function deliverJobTextOnce(env, jobId, chatId, deliveryKey, value) {
   const found = await stateRequest(env, "/jobs/" + jobId).catch(() => null);
   const job = found?.job;
-  const finalText = withWorkflowStatus(job, value);
+  const finalText = appendRequestReference(withWorkflowStatus(job, value), job?.id || jobId);
   return deliverTelegramTextOnce(env, chatId || job?.chatId, deliveryKey, finalText, job?.statusMessageId || null);
 }
 
@@ -518,7 +525,7 @@ async function reportStatus(message, env) {
   }
   if (job.resultMessage && ["completed", "completed_with_warnings", "completed_with_errors"].includes(job.state)) {
     const attribution = formatProviderAttribution(job.provider || "unknown", job.model);
-    await telegramSendLongText(env, message.chat.id, String(job.resultMessage) + "\n\n" + attribution);
+    await telegramSendLongText(env, message.chat.id, appendRequestReference(String(job.resultMessage) + "\n\n" + attribution, job.id));
     return;
   }
   if (job.githubIssueUrl) {
@@ -541,7 +548,7 @@ async function reportStatus(message, env) {
   const statusText = ({ running: "در حال اجرا", waiting: "منتظر پاسخ یا تأیید", stopped: "متوقف‌شده / نتیجه آماده بررسی", error: "خطا" })[task.status] || task.status || job.state || "نامشخص";
   const output = latestText || job.resultMessage || (task.status === "running" ? "درخواستت هنوز در حال انجام است." : "هنوز پاسخ متنی جدیدی دریافت نشده است.");
   const attribution = formatProviderAttribution(job.provider || "manus", job.model);
-  await telegramSend(env, message.chat.id, String(output).slice(0, 3300) + "\n\n" + attribution);
+  await telegramSend(env, message.chat.id, appendRequestReference(String(output).slice(0, 3200) + "\n\n" + attribution, job.id));
 }
 
 async function getSelectedProvider(env) {
