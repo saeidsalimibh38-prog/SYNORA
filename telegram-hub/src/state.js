@@ -342,13 +342,51 @@ export class HubState {
       return json({ ok: true });
     }
 
-    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery))?$/i);
+    const match = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})(?:\/(claim|progress|dispatch|bridge|failure|completion|waiting|verification|recovery|ledger))?$/i);
     if (match) {
       const jobId = match[1];
       const action = match[2] || "read";
       if (request.method === "GET" && action === "read") {
         const job = await this.ctx.storage.get("job:" + jobId);
         return job ? json({ ok: true, job }) : json({ ok: false, error: "not_found" }, 404);
+      }
+      if (request.method === "GET" && action === "ledger") {
+        const chatId = String(url.searchParams.get("chatId") || "");
+        const ownerId = String(url.searchParams.get("ownerId") || "");
+        if (!chatId || !ownerId) return json({ ok: false, error: "invalid_job_owner" }, 400);
+        const job = await this.ctx.storage.get("job:" + jobId);
+        if (!job) return json({ ok: false, error: "not_found" }, 404);
+        if (job.chatId !== chatId || job.ownerId !== ownerId) return json({ ok: false, error: "forbidden" }, 403);
+
+        // Derive the task view from the canonical job and existing durable delivery claims.
+        // No second ledger, receipt store, or index is created.
+        const prefixes = ["delivery:provider:" + job.id + ":"];
+        if (job.taskId) prefixes.push("delivery:manus:" + job.taskId + ":");
+        const deliveries = [];
+        for (const prefix of prefixes) {
+          const stored = await this.ctx.storage.list({ prefix });
+          for (const [key, record] of stored) {
+            if (!record || typeof record !== "object") continue;
+            deliveries.push({
+              id: String(key).slice("delivery:".length),
+              state: String(record.state || "unknown"),
+              completedAt: Number(record.completedAt) || null,
+              reviewedAt: Number(record.reviewedAt) || null,
+              detail: record.detail ? String(record.detail).slice(0, 180) : null,
+              receipt: record.receipt || null
+            });
+          }
+        }
+        deliveries.sort((a, b) => Number(a.completedAt || a.reviewedAt || 0) - Number(b.completedAt || b.reviewedAt || 0));
+        return json({ ok: true, ledger: {
+          jobId: job.id, state: job.state, dispatchState: job.dispatchState,
+          provider: job.provider, taskId: job.taskId, taskUrl: job.taskUrl,
+          createdAt: job.createdAt, updatedAt: job.updatedAt, startedAt: job.startedAt, finishedAt: job.finishedAt,
+          workflow: job.plan?.execution?.workflow || null,
+          lifecycle: Array.isArray(job.lifecycle) ? job.lifecycle : [],
+          verification: job.verification || null,
+          deliveries: deliveries.slice(-50)
+        } });
       }
       if (request.method === "POST" && action === "claim") {
         const result = await this.ctx.storage.transaction(async txn => {
