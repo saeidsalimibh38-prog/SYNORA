@@ -157,40 +157,107 @@ jobs:
           echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
           trap - ERR
 
-      - name: Mark ZIP complete in Telegram
+      - name: Send ZIP file to Telegram with link fallback
         if: success() && steps.request.outputs.chat_id != ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.SYNORA_MAIN_TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ steps.request.outputs.chat_id }}
           TELEGRAM_MESSAGE_ID: ${{ steps.request.outputs.message_id }}
           TASK_ID: ${{ steps.request.outputs.task_id }}
+          ZIP_PATH: ${{ steps.package.outputs.zip_path }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request
+          import json, mimetypes, os, pathlib, urllib.error, urllib.request, uuid
+
           token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          message_id = int(os.environ["TELEGRAM_MESSAGE_ID"])
           task_id = os.environ["TASK_ID"]
-          url = (
-              "https://raw.githubusercontent.com/saeidsalimibh38-prog/SYNORA/"
-              "rebuild/telegram-hub-v1/artifacts/manus/" + task_id + "/" + task_id + ".zip"
-          )
-          payload = {
-              "chat_id": os.environ["TELEGRAM_CHAT_ID"],
-              "message_id": int(os.environ["TELEGRAM_MESSAGE_ID"]),
-              "text": "📦 وضعیت ساخت ZIP\\n\\n🟢 فایل ZIP با موفقیت ساخته شد.\\nTask: "
-                  + task_id + "\\n\\nلینک مستقیم دریافت فایل:\\n" + url,
-              "disable_web_page_preview": True,
-              "reply_markup": {
-                  "inline_keyboard": [[{"text": "📥 دریافت فایل ZIP", "url": url}]]
+          zip_path = pathlib.Path(os.environ["ZIP_PATH"])
+          if not zip_path.is_file():
+              raise SystemExit("ZIP output file is missing; cannot deliver it to Telegram.")
+
+          api = "https://api.telegram.org/bot" + token + "/"
+          filename = zip_path.name
+          boundary = "----SYNORA" + uuid.uuid4().hex
+          mime = mimetypes.guess_type(filename)[0] or "application/zip"
+
+          def field(name, value):
+              return (
+                  f"--{boundary}\\r\\n"
+                  f'Content-Disposition: form-data; name="{name}"\\r\\n\\r\\n'
+                  f"{value}\\r\\n"
+              ).encode()
+
+          body = b"".join([
+              field("chat_id", chat_id),
+              field("caption", "📦 فایل ZIP آماده است\\nTask: " + task_id),
+              (
+                  f"--{boundary}\\r\\n"
+                  f'Content-Disposition: form-data; name="document"; filename="{filename}"\\r\\n'
+                  f"Content-Type: {mime}\\r\\n\\r\\n"
+              ).encode(),
+              zip_path.read_bytes(),
+              f"\\r\\n--{boundary}--\\r\\n".encode(),
+          ])
+
+          sent = False
+          send_error = ""
+          try:
+              req = urllib.request.Request(
+                  api + "sendDocument",
+                  data=body,
+                  headers={"Content-Type": "multipart/form-data; boundary=" + boundary},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=90) as response:
+                  result = json.load(response)
+              sent = bool(result.get("ok"))
+              if not sent:
+                  send_error = str(result.get("description", "Telegram rejected the document."))
+          except Exception as exc:
+              send_error = str(exc)
+
+          if sent:
+              text = (
+                  "📦 وضعیت ساخت ZIP\\n\\n"
+                  "🟢 فایل ZIP با موفقیت ساخته و مستقیماً به همین گفتگو ارسال شد.\\n"
+                  "Task: " + task_id
+              )
+              payload = {
+                  "chat_id": chat_id,
+                  "message_id": message_id,
+                  "text": text,
+                  "disable_web_page_preview": True,
               }
-          }
-          request = urllib.request.Request(
-              "https://api.telegram.org/bot" + token + "/editMessageText",
-              data=json.dumps(payload).encode(),
+          else:
+              url = (
+                  "https://raw.githubusercontent.com/saeidsalimibh38-prog/SYNORA/"
+                  "rebuild/telegram-hub-v1/artifacts/manus/" + task_id + "/" + filename
+              )
+              payload = {
+                  "chat_id": chat_id,
+                  "message_id": message_id,
+                  "text": (
+                      "📦 وضعیت ساخت ZIP\\n\\n"
+                      "🟡 فایل ساخته شد، اما ارسال مستقیم به تلگرام ناموفق بود.\\n"
+                      "از لینک پشتیبان استفاده کن:\\n" + url
+                  ),
+                  "disable_web_page_preview": True,
+                  "reply_markup": {
+                      "inline_keyboard": [[{"text": "📥 دریافت فایل ZIP", "url": url}]]
+                  },
+              }
+              print("Direct Telegram document delivery failed; link fallback enabled: " + send_error)
+
+          req = urllib.request.Request(
+              api + "editMessageText",
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
               headers={"Content-Type": "application/json"},
-              method="POST"
+              method="POST",
           )
-          with urllib.request.urlopen(request, timeout=15) as response:
-              result = json.load(response)
-          if not result.get("ok"):
-              raise SystemExit("Telegram completion notification failed.")
+          with urllib.request.urlopen(req, timeout=20) as response:
+              edited = json.load(response)
+          if not edited.get("ok"):
+              raise SystemExit("Could not update the original Telegram status message.")
           PY
