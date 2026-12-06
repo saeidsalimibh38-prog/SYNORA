@@ -3,7 +3,7 @@
  * This module is deliberately transport-neutral: Telegram-specific objects,
  * credentials and runtime bindings must never cross this boundary.
  */
-const PROVIDER_IDS = new Set(["manus", "gemini", "openrouter", "github-bridge"]);
+const PROVIDER_IDS = new Set(["manus", "gemini", "openrouter", "github-bridge", "deepseek", "grok", "chatgpt", "claude"]);
 
 export function createCoreInput(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
