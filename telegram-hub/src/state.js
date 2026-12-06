@@ -493,6 +493,7 @@ export class HubState {
         } else if (operation === "pause" || operation === "resume") {
           project.lifecycleStatus = operation === "pause" ? "paused" : "active";
           project.pausedAt = operation === "pause" ? now : null;
+          if (operation === "pause") project.continuationArmed = false;
           event = { type: operation, at: now, detail: operation === "pause" ? "Project paused in SYNORA; external Task was not stopped." : "Project resumed in SYNORA." };
         } else if (operation === "github_bind") {
           const repository = String(input.repository || "").trim();
