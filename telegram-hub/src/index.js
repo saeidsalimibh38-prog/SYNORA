@@ -14,6 +14,7 @@ import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-corr
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
+import { extractLedgerJobId, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -601,6 +602,19 @@ async function reportLedger(message, env) {
   }
   if (!deliveries.length) lines.push("هنوز رسید تحویل ثبت نشده است.");
   await telegramSendLongText(env, message.chat.id, lines.filter(Boolean).join("\n"));
+}
+
+async function reportLatestLedger(message, env) {
+  const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
+    + "&ownerId=" + encodeURIComponent(String(message.from.id));
+  const result = await stateRequest(env, "/jobs" + query);
+  const explicitId = extractLedgerJobId(message.text);
+  const job = explicitId ? { id: explicitId } : selectLedgerJob(result.jobs || [], message.text);
+  if (!job) {
+    await telegramSend(env, message.chat.id, "درخواست ثبت‌شده‌ای برای این موضوع پیدا نکردم. اگر شناسه پیگیری را داری، /ledger شناسه را بفرست.");
+    return;
+  }
+  await reportLedger({ ...message, text: "/ledger " + job.id }, env);
 }
 
 async function reportStatus(message, env) {
@@ -2680,6 +2694,10 @@ export default {
       if (/^\/status(?:@\w+)?\s+/i.test(raw)) {
         await reportStatus(message, env);
         return json({ ok: true, status: true });
+      }
+      if (isLedgerLookupRequest(raw)) {
+        await reportLatestLedger(message, env);
+        return json({ ok: true, ledgerLookup: true });
       }
       const result = await acceptRequest(message, update, env, statusRef, repliedDocument, url.origin);
       return json({ ok: true, ...result });
