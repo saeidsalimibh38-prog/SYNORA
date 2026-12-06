@@ -168,6 +168,7 @@ export async function writeManusProjectArtifacts(env, {
     const validation = await validateArtifact({
       fileName: filename, mimeType: response.headers.get("content-type") || item.mime_type || "application/octet-stream", bytes
     });
+    if (!validation.ok) throw fail("WORKSPACE_ATTACHMENT_VALIDATION_FAILED");
     const digest = String(validation.sha256 || await gitBlobSha(bytes)).slice(0, 64);
     const rawPath = "artifacts/manus/" + safeTaskId + "/" + digest.slice(0, 12) + "-" + String(i + 1).padStart(2, "0") + "-" + filename;
     const rawSaved = await writeNew(rawPath, bytes, "Archive raw Manus output " + filename + " for task " + safeTaskId);
