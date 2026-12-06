@@ -2299,7 +2299,7 @@ export default {
       }
       return json({ ok: true, workspace: true, reference: reference || null });
     }
-    if (/^\\/guardian(?:@\\w+)?$/i.test(raw)) {
+    if (raw === "/guardian" || raw.startsWith("/guardian@")) {
       try {
         const report = await runGuardianCheck(env, value => stateRequest(env, "/guardian", "POST", value));
         await telegramSendLongText(env, message.chat.id, formatGuardianReport(report), mainKeyboard());
