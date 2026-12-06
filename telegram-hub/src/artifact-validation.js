@@ -86,6 +86,86 @@ function expectedMatches(expected, detected) {
   return expected === detected;
 }
 
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function readZipEntries(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 22) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = offset => view.getUint16(offset, true);
+  const u32 = offset => view.getUint32(offset, true);
+  const first = Math.max(0, bytes.length - 22 - 65535);
+  let end = -1;
+  for (let offset = bytes.length - 22; offset >= first; offset--) {
+    if (u32(offset) === 0x06054b50 && offset + 22 + u16(offset + 20) === bytes.length) { end = offset; break; }
+  }
+  if (end < 0 || u16(end + 4) !== 0 || u16(end + 6) !== 0 || u16(end + 8) !== u16(end + 10)) return null;
+  const count = u16(end + 10), size = u32(end + 12), offset = u32(end + 16);
+  if (count > 10000 || offset + size !== end) return null;
+  const entries = [];
+  let cursor = offset;
+  for (let i = 0; i < count; i++) {
+    if (cursor + 46 > end || u32(cursor) !== 0x02014b50) return null;
+    const flags = u16(cursor + 8), method = u16(cursor + 10), checksum = u32(cursor + 16);
+    const compressedSize = u32(cursor + 20), uncompressedSize = u32(cursor + 24);
+    const nameLength = u16(cursor + 28), extraLength = u16(cursor + 30), commentLength = u16(cursor + 32);
+    const localOffset = u32(cursor + 42), next = cursor + 46 + nameLength + extraLength + commentLength;
+    if (next > end || localOffset + 30 > bytes.length || u32(localOffset) !== 0x04034b50) return null;
+    const localNameLength = u16(localOffset + 26), localExtraLength = u16(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    if (dataStart + compressedSize > bytes.length) return null;
+    const name = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+    entries.push({ name, flags, method, checksum, compressedSize, uncompressedSize, data: bytes.subarray(dataStart, dataStart + compressedSize) });
+    cursor = next;
+  }
+  return cursor === offset + size ? entries : null;
+}
+
+async function unpackZipEntry(entry) {
+  if (entry.flags & 1) throw new Error("encrypted_zip_entry");
+  let data;
+  if (entry.method === 0) data = entry.data;
+  else if (entry.method === 8 && typeof DecompressionStream !== "undefined") {
+    const stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    data = new Uint8Array(await new Response(stream).arrayBuffer());
+  } else throw new Error("unsupported_zip_compression");
+  if (data.length !== entry.uncompressedSize || crc32(data) !== entry.checksum) throw new Error("zip_entry_integrity_failed");
+  return data;
+}
+
+function validateTestJson(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return ["ریشه test.json باید یک شیء JSON باشد."];
+  const issues = [];
+  for (const key of ["project", "test", "version", "status"]) {
+    if (!(key in value)) issues.push("فیلد الزامی " + key + " در test.json وجود ندارد.");
+  }
+  if ("status" in value && (typeof value.status !== "string" || !value.status.trim())) {
+    issues.push("فیلد status در test.json باید یک رشته غیرخالی باشد.");
+  }
+  if (String(value.test || "").toLowerCase().includes("self-correction") && value.status !== "completed") {
+    issues.push("برای آزمون Self-Correction مقدار status باید completed باشد.");
+  }
+  return issues;
+}
+
+async function inspectSemanticJson(fileName, bytes) {
+  const issues = [];
+  const name = String(fileName || "").replace(/\\\\/g, "/").split("/").pop().toLowerCase();
+  try {
+    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (name === "test.json") issues.push(...validateTestJson(value));
+  } catch {
+    issues.push("JSON از نظر نحوی معتبر نیست.");
+  }
+  return issues;
+}
+
 async function sha256(bytes) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -112,13 +192,23 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
     apkManifest: ext !== "apk" || Boolean(zipEntries?.includes("AndroidManifest.xml")),
     utf8OrKnownBinary: detected !== "unknown" || !expected
   };
+  let semanticIssues = [];
   if (expected === "json" && detected === "text") {
-    try { JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data)); }
-    catch { checks.signature = false; }
+    semanticIssues = await inspectSemanticJson(name, data);
+    if (semanticIssues.some(item => item.includes("JSON از نظر نحوی"))) checks.signature = false;
   }
+  if (expected === "zip" && zipEntries !== null) {
+    const semanticEntry = readZipEntries(data)?.find(entry => entry.name.replace(/\\\\/g, "/").split("/").pop().toLowerCase() === "test.json");
+    if (semanticEntry) {
+      try { semanticIssues = await inspectSemanticJson(semanticEntry.name, await unpackZipEntry(semanticEntry)); }
+      catch { semanticIssues = ["محتوای test.json داخل ZIP قابل استخراج یا اعتبارسنجی نیست."]; }
+    }
+  }
+  checks.semanticJson = semanticIssues.length === 0;
   const ok = Object.values(checks).every(Boolean);
   const warnings = [];
   if (!expected) warnings.push("ساختار داخلی این پسوند به‌صورت تخصصی بررسی نشد؛ اندازه و دریافت فایل کنترل شد.");
+  warnings.push(...semanticIssues);
   if (mime !== "application/octet-stream" && detected !== "unknown" && expected &&
       !mime.includes(detected === "jpeg" ? "jpeg" : detected)) {
     warnings.push("نوع MIME اعلام‌شده با امضای فایل کاملاً هم‌خوان نیست.");
@@ -139,6 +229,7 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
           : !checks.archiveStructure ? "artifact_archive_invalid"
             : !checks.apkManifest ? "artifact_apk_manifest_missing"
               : !checks.utf8OrKnownBinary ? "artifact_format_unrecognized"
-                : null
+                : !checks.semanticJson ? "artifact_json_schema_invalid"
+                  : null
   };
 }
