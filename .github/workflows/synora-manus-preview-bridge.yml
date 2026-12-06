@@ -1,7 +1,7 @@
 name: SYNORA Manus Preview Bridge
 on:
   issues:
-    types: [opened]
+    types: [labeled]
 permissions:
   issues: write
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send-to-manus-preview:
-    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:')
+    if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.issue.labels.*.name, 'SYNORA-APPROVED')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
