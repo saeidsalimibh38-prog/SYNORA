@@ -152,3 +152,57 @@ test("test archives must include the test.json manifest", async () => {
   assert.equal(result.error, "artifact_json_schema_invalid");
   assert.ok(result.warnings.some(item => item.includes("test.json")));
 });
+
+
+test("self-correction proof ZIP rejects pending even when test field omits self-correction", async () => {
+  const bytes = makeZipWithFiles({
+    "test.json": JSON.stringify({
+      project: "SYNORA",
+      test: "proof artifact",
+      version: "1.0",
+      status: "pending"
+    })
+  });
+  const result = await validateArtifact({
+    fileName: "SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+    bytes
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "artifact_json_schema_invalid");
+  assert.ok(result.warnings.some(item => item.includes("دقیقاً completed")));
+});
+
+test("self-correction proof ZIP accepts completed manifest with ordinary test label", async () => {
+  const bytes = makeZipWithFiles({
+    "test.json": JSON.stringify({
+      project: "SYNORA",
+      test: "proof artifact",
+      version: "1.0",
+      status: "completed"
+    })
+  });
+  const result = await validateArtifact({
+    fileName: "SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+    bytes
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.checks.semanticJson, true);
+});
+
+test("test ZIP requires exactly one root-level test.json", async () => {
+  const nested = makeZipWithFiles({
+    "docs/test.json": JSON.stringify({
+      project: "SYNORA",
+      test: "proof artifact",
+      version: "1.0",
+      status: "completed"
+    })
+  });
+  const result = await validateArtifact({
+    fileName: "SYNORA_SELF_CORRECTION_PROOF_2026.zip",
+    bytes: nested
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "artifact_json_schema_invalid");
+  assert.ok(result.warnings.some(item => item.includes("ریشه ZIP")));
+});
