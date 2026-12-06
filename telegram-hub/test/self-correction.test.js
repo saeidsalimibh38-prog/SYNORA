@@ -24,6 +24,13 @@ test("correction prompt returns concrete quality findings and preserves original
   assert.match(prompt, /Broken archive/);
   assert.match(prompt, /archiveIntegrity/);
   assert.match(prompt, /same task/i);
+  const schemaPrompt = buildSelfCorrectionPrompt({
+    request: "Create a Self-Correction proof ZIP",
+    report: { status: "failed", warnings: ["MANUS_ARTIFACT_VALIDATION_FAILED_ARTIFACT_JSON_SCHEMA_INVALID"] },
+    attempt: 1
+  });
+  assert.match(schemaPrompt, /Required non-empty keys: project, test, version, status/);
+  assert.match(schemaPrompt, /exact string completed/);
 });
 
 
