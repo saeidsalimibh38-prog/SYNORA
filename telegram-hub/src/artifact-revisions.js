@@ -4,7 +4,8 @@
  */
 export function selectFinalManusAttachments(attachments) {
   const items = Array.isArray(attachments) ? attachments : [];
-  if (!items.some(item => /self.?correction/i.test(String(item?.file_name || item?.filename || "")))) return items;
+  const selfCorrectionSet = items.some(item => /self.?correction/i.test(String(item?.file_name || item?.filename || "")));
+  if (!selfCorrectionSet) return items;
   const latestByStem = new Map();
   for (const item of items) {
     const name = String(item?.file_name || item?.filename || "");
@@ -16,6 +17,9 @@ export function selectFinalManusAttachments(attachments) {
   }
   return items.filter(item => {
     const name = String(item?.file_name || item?.filename || "");
+    // Audit reports are auxiliary evidence: archive them, but do not let an
+    // optional report file block acceptance or delivery of the requested ZIP.
+    if (/audit[-_ ]?report/i.test(name)) return false;
     const match = name.match(/^(.*?)-v(\d+)(\.[^.]+)$/i);
     if (!match) return true;
     const key = (match[1] + match[3]).toLowerCase();
