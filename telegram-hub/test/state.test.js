@@ -551,3 +551,35 @@ test("expired in-flight Telegram delivery is moved to review, never resent", asy
   assert.equal(result.stale, true);
   assert.equal(storage.data.get("delivery:stale-message").state, "review");
 });
+
+test("execution step transitions are persisted and reject unknown steps", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      updateId: 12346, chatId: -1001, ownerId: 42, text: "Build an Android app",
+      plan: { execution: { workflow: {
+        version: 1, status: "planned", currentStepId: "analyze",
+        steps: [
+          { id: "analyze", order: 1, status: "planned" },
+          { id: "execute", order: 2, status: "planned" }
+        ]
+      } } }
+    })
+  }));
+  const job = (await intake.json()).job;
+  const updated = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/progress", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ executionStep: { id: "analyze", status: "completed", detail: "Intent classified." } })
+  }));
+  const result = (await updated.json()).job;
+  assert.equal(result.plan.execution.workflow.steps[0].status, "completed");
+  assert.equal(result.plan.execution.workflow.currentStepId, "execute");
+  assert.equal(result.plan.execution.workflow.status, "running");
+  assert.equal(result.lifecycle.some(item => item.type === "execution_step" && item.stepId === "analyze"), true);
+  const invalid = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/progress", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ executionStep: { id: "missing", status: "completed" } })
+  }));
+  assert.equal(invalid.status, 404);
+});

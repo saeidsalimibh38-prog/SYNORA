@@ -2,7 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix } from "./router.js";
-import { planRequest, resolveProjectForRequest } from "./orchestrator.js";
+import { planRequest, resolveProjectForRequest, buildExecutionWorkflow } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
@@ -204,6 +204,12 @@ async function setJobStatus(env, jobId, chatId, text) {
     }
   }
   return await startJobStatus(env, job, text);
+}
+
+async function setExecutionStep(env, jobId, id, status, detail = "") {
+  return stateRequest(env, "/jobs/" + jobId + "/progress", "POST", {
+    executionStep: { id, status, detail }
+  });
 }
 
 async function deliverTelegramTextOnce(env, chatId, deliveryKey, value) {
@@ -511,6 +517,13 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     else if (routedProject.githubIssueNumber && listProviders(env).some(item => item.id === "manus" && item.available)) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.start", reason: "github_project_selected" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
   }
+  plan = {
+    ...plan,
+    execution: {
+      ...(plan.execution || {}),
+      workflow: buildExecutionWorkflow({ intent: plan.intent, route: plan.route, expectedOutputs: plan.expectedOutputs || [] })
+    }
+  };
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
     inputAttachments: attachmentDocument ? [{ fileName: safeTelegramFilename(attachmentDocument.file_name || "telegram-attachment.bin"), mimeType: String(attachmentDocument.mime_type || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Number(attachmentDocument.file_size) || 0) }] : []
@@ -523,10 +536,14 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const route = plan.route;
   statusRef.jobId = saved.job.id;
   await startJobStatus(env, saved.job, "📨 درخواست دریافت شد؛ SYNORA در حال تحلیل و انتخاب مسیر مناسب است...");
+  await setExecutionStep(env, saved.job.id, "analyze", "completed", "درخواست تحلیل و مسیر اولیه مشخص شد.");
   if (route === "github") {
+    await setExecutionStep(env, saved.job.id, "review", "running", "در حال ساخت بسته بررسی GitHub.");
     await setJobStatus(env, saved.job.id, message.chat.id, "🐙 در حال ارسال درخواست به پل GitHub...");
     const job = await submitToGitHubInbox(saved.job, message, env);
-    await setJobStatus(env, job.id, message.chat.id, "✅ درخواست به GitHub ارسال شد و در صف بررسی قرار گرفت.");
+    await setExecutionStep(env, job.id, "review", "completed", "درخواست در GitHub ثبت شد.");
+    await setExecutionStep(env, job.id, "approval", "waiting", "اجرای تغییرات تا تأیید انسانی متوقف می‌ماند.");
+    await setJobStatus(env, job.id, message.chat.id, "✅ درخواست به GitHub ارسال شد و در انتظار بررسی و تأیید انسانی است.");
     return {
       accepted: true, jobId: job.id, provider: "github-bridge",
       githubIssue: job.githubIssueNumber, githubIssueUrl: job.githubIssueUrl, routeReason: plan.reason, intent: plan.intent, plan
@@ -534,7 +551,8 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
 
   if (route === "manus") {
-    await setJobStatus(env, saved.job.id, message.chat.id, attachmentDocument ? "📎 فایل دریافت شد؛ در حال اعتبارسنجی و انتقال امن به Manus..." : "🟠 در حال ارسال درخواست به Manus...");
+    await setExecutionStep(env, saved.job.id, "prepare", "running", "در حال آماده‌سازی پروژه و زمینه اجرا.");
+    await setJobStatus(env, saved.job.id, message.chat.id, attachmentDocument ? "📎 فایل دریافت شد؛ در حال اعتبارسنجی و انتقال امن به Manus..." : "🟠 در حال آماده‌سازی و ارسال درخواست به Manus...");
     const active = activeBeforeRoute;
     const resolution = projectResolution;
     let project = resolution.project;
@@ -552,8 +570,10 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     if (!workerOrigin) throw new Error("MANUS_WEBHOOK_ORIGIN_MISSING");
     await registerManusWebhook(env, workerOrigin.replace(/\/$/, "") + "/manus/webhook");
     const job = await submitToManus(saved.job, env, project, attachmentDocument);
+    await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
+    await setExecutionStep(env, job.id, "execute", "running", "Manus اجرای Task را پذیرفته است.");
     if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
-    await setJobStatus(env, job.id, message.chat.id, "⏳ Manus درخواست را پذیرفت و در حال انجام آن است. به‌محض دریافت نتیجه همین پیام به‌روزرسانی می‌شود.");
+    await setJobStatus(env, job.id, message.chat.id, "⏳ Manus درخواست را پذیرفت؛ مرحله اجرا آغاز شد و نتیجه پس از بررسی به تلگرام تحویل می‌شود.");
     return {
       accepted: true, jobId: job.id, provider: "manus", taskId: job.taskId,
       projectId: project.id, continued: continuing, projectResolution: resolution.reason, intent: plan.intent, plan
@@ -574,7 +594,11 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const history = textProject.provider === provider && Array.isArray(textProject.conversation) ? textProject.conversation : [];
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
   await setJobStatus(env, saved.job.id, message.chat.id, "📤 در حال ارسال درخواست به " + providerLabel + "...");
+  await setExecutionStep(env, saved.job.id, "prepare", "completed", "زمینه و تاریخچه پروژه آماده شد.");
+  await setExecutionStep(env, saved.job.id, "execute", "running", "مدل متنی در حال پاسخ‌گویی است.");
   const job = await submitToTextProvider(saved.job, provider, env, null, text => setJobStatus(env, saved.job.id, message.chat.id, text.replace(provider, providerLabel)), history, modelOverride, textProject.id);
+  await setExecutionStep(env, job.id, "execute", "completed", "پاسخ از مدل دریافت شد.");
+  await setExecutionStep(env, job.id, "verify", "completed", "پاسخ غیرخالی دریافت و ثبت شد.");
   if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   await setJobStatus(env, job.id, message.chat.id, "✅ پاسخ از " + providerLabel + " دریافت شد.");
   if (textProject) {
@@ -585,7 +609,9 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     });
   }
   const attribution = formatProviderAttribution(job.provider || provider, job.model);
+  await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل پاسخ به تلگرام.");
   await deliverTelegramTextOnce(env, message.chat.id, "provider:" + job.id + ":result", String(job.resultMessage || "درخواستت انجام شد.") + "\n\n" + attribution);
+  await setExecutionStep(env, job.id, "deliver", "completed", "پاسخ به تلگرام تحویل شد.");
   return { accepted: true, jobId: job.id, provider, completed: true, routeReason: plan.reason, intent: plan.intent, plan };
 }
 
@@ -1510,6 +1536,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   if (status === "waiting" || status === "pending_user_input" || task.stop_reason === "ask") {
     const question = message || "Manus برای ادامهٔ کار به پاسخ شما نیاز دارد.";
     const options = Array.isArray(task.question_expectation?.options) ? task.question_expectation.options : [];
+    await setExecutionStep(env, job.id, "execute", "waiting", "Manus برای ادامه به پاسخ کاربر نیاز دارد.");
     await stateRequest(env, "/jobs/" + job.id + "/waiting", "POST", { message: question, options, provider: "manus" });
     await telegramSend(env, job.chatId, [question, options.length ? "گزینه‌ها:\n" + options.map((item, i) => (i + 1) + ". " + String(item)).join("\n") : "", formatProviderAttribution("manus")].filter(Boolean).join("\n\n"));
     return { state: "waiting", eventId };
@@ -1520,6 +1547,8 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     return { state: "running", eventId };
   }
 
+  await setExecutionStep(env, job.id, "execute", "completed", "Manus اجرای Task را متوقف و نتیجه را آماده کرده است.");
+  await setExecutionStep(env, job.id, "verify", "running", "در حال بررسی متن و فایل‌های خروجی.");
   const committedAttachments = sourceAttachments.length
     ? await saveManusAttachmentsToGitHub(env, taskId, sourceAttachments).catch(() => [])
     : [];
@@ -1552,6 +1581,11 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   if (sourceAttachments.length && !archiveVerified) warnings.push("یکپارچگی آرشیو GitHub تأیید نشد.");
   if (!message && !sourceAttachments.length) warnings.push("متن یا فایل خروجی قابل بازیابی نبود.");
   const qualityStatus = !message && !sourceAttachments.length ? "failed" : warnings.length ? "warning" : "passed";
+  await setExecutionStep(env, job.id, "verify",
+    qualityStatus === "failed" ? "blocked" : "completed",
+    qualityStatus === "passed" ? "خروجی بررسی شد و کنترل‌های موجود موفق بودند."
+      : warnings.join(" ") || "نتیجه متنی دریافت شد؛ فایل مورد انتظار تأیید نشد.");
+  await setExecutionStep(env, job.id, "deliver", "running", "در حال ارسال نتیجه و فایل‌های تأییدشده به تلگرام.");
   await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
     status: qualityStatus, checkedAt: Date.now(), expectedArtifacts: requestExpectsArtifact(job.text),
     receivedArtifacts: sourceAttachments.length,
@@ -1562,6 +1596,9 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   if (warnings.length) {
     await telegramSend(env, job.chatId, "⚠️ بازیابی نتیجه انجام شد، اما نیازمند توجه است:\n" + warnings.join("\n"));
   }
+  await setExecutionStep(env, job.id, "deliver",
+    telegramDelivered === sourceAttachments.length || sourceAttachments.length === 0 ? "completed" : "blocked",
+    warnings.length ? warnings.join(" ") : "نتیجه و فایل‌های قابل تأیید به تلگرام تحویل شدند.");
   return { state: qualityStatus, eventId };
 }
 

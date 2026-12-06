@@ -174,6 +174,39 @@ export function planRequest({ text, explicitBridge = false, selectedProvider = "
   });
 }
 
+
+const WORKFLOW_STEP = Object.freeze({
+  analyze: { title: "تحلیل درخواست", goal: "تبدیل خواسته به خروجی‌ها و معیارهای پذیرش" },
+  prepare: { title: "آماده‌سازی اجرا", goal: "انتخاب پروژه، ابزار و زمینه لازم برای اجرا" },
+  execute: { title: "اجرای کار", goal: "سپردن کار واقعی به عامل منتخب و پیگیری Task" },
+  verify: { title: "بررسی خروجی", goal: "اعتبارسنجی نتیجه و فایل‌های مورد انتظار" },
+  deliver: { title: "تحویل نتیجه", goal: "ارسال پاسخ و فایل‌های تأییدشده به تلگرام" },
+  review: { title: "بررسی GitHub", goal: "ثبت درخواست برای بررسی و آماده‌سازی طرح اجرا" },
+  approval: { title: "تأیید انسانی", goal: "انتظار برای اجازه صریح پیش از اجرای تغییرات GitHub" }
+});
+
+/** Durable workflow metadata; v1 coordinates one executor per task. */
+export function buildExecutionWorkflow({ intent = "conversation", route = "manus", expectedOutputs = [] } = {}) {
+  const ids = route === "github"
+    ? ["analyze", "review", "approval", "execute", "verify", "deliver"]
+    : ["analyze", "prepare", "execute", "verify", "deliver"];
+  const steps = ids.map((id, index) => ({
+    id, title: WORKFLOW_STEP[id].title, goal: WORKFLOW_STEP[id].goal,
+    executor: ["analyze", "verify", "deliver"].includes(id) ? "synora"
+      : ["review", "approval"].includes(id) ? "human_github_review"
+      : route === "manus" ? "manus" : route,
+    status: id === "approval" ? "waiting" : "planned",
+    order: index + 1, startedAt: null, completedAt: null, detail: null
+  }));
+  return {
+    version: 1, intent, route,
+    status: route === "github" ? "waiting" : "planned",
+    currentStepId: "analyze",
+    expectedOutputs: [...expectedOutputs],
+    steps
+  };
+}
+
 function normalizeProjectText(value) {
   return String(value || "").toLocaleLowerCase("fa")
     .replace(/[\u064a]/g, "ی").replace(/[\u0643]/g, "ک")

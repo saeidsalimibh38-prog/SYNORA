@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planRequest, resolveProjectForRequest } from "../src/orchestrator.js";
+import { planRequest, resolveProjectForRequest, buildExecutionWorkflow } from "../src/orchestrator.js";
 
 const providers = [
   { id: "manus", available: true, capabilities: ["project.build", "code.execute", "files.create", "media.generate", "task.track"] },
@@ -198,4 +198,23 @@ test("an explicitly selected GitHub-linked project can receive its first Manus r
   assert.equal(result.project.id, project.id);
   assert.equal(result.mode, "start");
   assert.equal(result.reason, "explicitly_opened_empty_project");
+});
+
+test("execution workflow decomposes project builds into durable manager stages", () => {
+  const workflow = buildExecutionWorkflow({
+    intent: "project.build", route: "manus",
+    expectedOutputs: ["android_apk", "source_project"]
+  });
+  assert.equal(workflow.version, 1);
+  assert.equal(workflow.status, "planned");
+  assert.deepEqual(workflow.steps.map(step => step.id), ["analyze", "prepare", "execute", "verify", "deliver"]);
+  assert.equal(workflow.steps[2].executor, "manus");
+  assert.deepEqual(workflow.expectedOutputs, ["android_apk", "source_project"]);
+});
+
+test("GitHub workflow includes a human approval gate before execution", () => {
+  const workflow = buildExecutionWorkflow({ intent: "project.build", route: "github" });
+  assert.deepEqual(workflow.steps.map(step => step.id), ["analyze", "review", "approval", "execute", "verify", "deliver"]);
+  assert.equal(workflow.steps[2].status, "waiting");
+  assert.equal(workflow.steps[3].executor, "github");
 });

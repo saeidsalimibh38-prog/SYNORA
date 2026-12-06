@@ -392,6 +392,34 @@ export class HubState {
         if (input.statusMessageId !== undefined) job.statusMessageId = Number(input.statusMessageId);
         if (input.statusText !== undefined) job.statusText = String(input.statusText).slice(0, 3900);
         const now = Date.now();
+        if (input.executionStep && typeof input.executionStep === "object") {
+          const stepId = String(input.executionStep.id || "");
+          const stepStatus = String(input.executionStep.status || "");
+          const allowedStatuses = ["planned", "running", "waiting", "completed", "blocked", "skipped"];
+          const steps = job.plan?.execution?.workflow?.steps;
+          if (!stepId || !allowedStatuses.includes(stepStatus) || !Array.isArray(steps)) {
+            return json({ ok: false, error: "invalid_execution_step" }, 400);
+          }
+          const step = steps.find(item => item.id === stepId);
+          if (!step) return json({ ok: false, error: "execution_step_not_found" }, 404);
+          step.status = stepStatus;
+          if (stepStatus === "running") step.startedAt = step.startedAt || now;
+          if (["completed", "blocked", "skipped"].includes(stepStatus)) step.completedAt = now;
+          if (input.executionStep.detail !== undefined) step.detail = String(input.executionStep.detail).slice(0, 500);
+          const workflow = job.plan.execution.workflow;
+          workflow.updatedAt = now;
+          workflow.currentStepId = stepStatus === "completed"
+            ? (steps.find(item => item.order > step.order && !["completed", "skipped"].includes(item.status))?.id || null)
+            : stepId;
+          workflow.status = steps.some(item => item.status === "blocked") ? "blocked"
+            : steps.some(item => item.status === "waiting") ? "waiting"
+            : steps.every(item => ["completed", "skipped"].includes(item.status)) ? "completed"
+            : "running";
+          job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
+            type: "execution_step", at: now, stepId, status: stepStatus,
+            detail: String(input.executionStep.detail || "").slice(0, 180)
+          }].slice(-30);
+        }
         job.updatedAt = now;
         job.lastProgressAt = now;
         job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "progress", at: now, statusText: String(input.statusText || "").slice(0, 240) }].slice(-30);
