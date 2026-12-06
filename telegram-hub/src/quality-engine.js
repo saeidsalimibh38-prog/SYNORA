@@ -89,9 +89,25 @@ export function evaluateExecutionQuality(input = {}) {
       status: clean(artifactReview.status, 40), decision: clean(artifactReview.decision, 40),
       provider: clean(artifactReview.provider, 80), model: clean(artifactReview.model, 120),
       summary: clean(artifactReview.summary, 800),
-      findings: Array.isArray(artifactReview.findings) ? artifactReview.findings.slice(0, MAX_ARTIFACTS) : [],
+      findings: Array.isArray(artifactReview.findings) ? artifactReview.findings.slice(0, MAX_ARTIFACTS).map(item => ({
+        file: clean(item?.file || "output", 120),
+        severity: clean(item?.severity || "unknown", 20),
+        issue: clean(item?.issue || "", 300),
+        requiredChange: clean(item?.requiredChange || "", 300)
+      })) : [],
       output: clean(artifactReview.output, 5000)
     } : null,
+    artifactEvidence: artifacts.map(item => ({
+      fileName: clean(item.fileName || "output", 120),
+      sha256: clean(item.validation?.sha256 || "", 64),
+      sizeBytes: Math.max(0, Number(item.validation?.sizeBytes) || 0),
+      verificationLevel: clean(item.validation?.verificationLevel || "unknown", 60),
+      contentReviewable: Boolean(item.validation?.contentReviewable),
+      contentReviewReason: clean(item.validation?.contentReviewReason || "", 100),
+      checks: item.validation?.checks && typeof item.validation.checks === "object"
+        ? Object.fromEntries(Object.entries(item.validation.checks).slice(0, 20).map(([key, value]) => [clean(key, 60), Boolean(value)]))
+        : {}
+    })).slice(0, MAX_ARTIFACTS),
     deliveryFailures: Array.isArray(input.deliveryFailures) ? input.deliveryFailures.slice(0, MAX_ARTIFACTS).map(item => ({
       fileName: clean(item?.fileName || "output", 120),
       reason: clean(item?.reason || "unknown")
