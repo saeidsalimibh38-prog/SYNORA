@@ -72,6 +72,9 @@ export async function writeManusProjectArtifacts(env, {
   const items = Array.isArray(attachments) ? attachments.slice(0, 10) : [];
   if (!items.length) return { written: false, reason: "NO_ATTACHMENTS" };
 
+  if (project?.githubRepo && (project.githubRepo !== REPOSITORY || project.githubBranch !== BRANCH)) {
+    throw fail("WORKSPACE_TARGET_MISMATCH");
+  }
   const auth = token.trim();
   const request = async (path) => {
     const response = await fetchImpl(API + encodePath(path) + "?ref=" + encodeURIComponent(BRANCH), {
@@ -200,7 +203,7 @@ export async function writeManusProjectArtifacts(env, {
     await writeTextNew(manifestPath, manifestText, "Register SYNORA project " + slug);
   }
 
-  if (isNew) {
+  if (!existingRows.some(match => match[2] === slug)) {
     const row = "| " + manifest.name.replace(/[|\\r\\n]/g, " ").slice(0, 120)
       + " | `" + root + "/` | `needs_verification` | Manus task " + safeTaskId + " deliverables archived. |";
     const updatedIndex = indexText.replace(/\s*$/, "\\n") + row + "\\n";
