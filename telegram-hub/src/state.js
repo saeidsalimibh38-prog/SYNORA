@@ -379,6 +379,7 @@ export class HubState {
       const project = {
         id: crypto.randomUUID(), chatId, ownerId,
         name: String(input.name || "پروژه جدید").trim().slice(0, 100) || "پروژه جدید",
+        description: "", lifecycleStatus: "active", lifecycleHistory: [], githubRepo: null, githubBranch: null, activityAt: now,
         taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null, provider: null, model: null, conversation: [], lastAgent: null, state: "new", lastJobId: null,
         createdAt: now, updatedAt: now
       };
@@ -413,7 +414,7 @@ export class HubState {
       return json({ ok: true, projects });
     }
 
-    const projectMatch = url.pathname.match(/^\/projects\/([0-9a-f-]{36})(?:\/(select|bind|touch|delete))?$/i);
+    const projectMatch = url.pathname.match(/^\/projects\/([0-9a-f-]{36})(?:\/(select|bind|touch|delete|lifecycle|history))?$/i);
     if (projectMatch) {
       const projectId = projectMatch[1];
       const action = projectMatch[2] || "read";
@@ -435,6 +436,91 @@ export class HubState {
       }
       if (String(url.searchParams.get("chatId") || "") && (url.searchParams.get("chatId") !== project.chatId || url.searchParams.get("ownerId") !== project.ownerId)) return json({ ok: false, error: "forbidden" }, 403);
       if (request.method === "GET" && action === "read") return json({ ok: true, project });
+      if (request.method === "GET" && action === "history") {
+        const chatId = String(url.searchParams.get("chatId") || "");
+        const ownerId = String(url.searchParams.get("ownerId") || "");
+        if (!chatId || !ownerId || chatId !== project.chatId || ownerId !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        const jobs = [];
+        const pageSize = 1000;
+        let startAfter;
+        while (true) {
+          const options = { prefix: "job:", limit: pageSize };
+          if (startAfter) options.startAfter = startAfter;
+          const page = await this.ctx.storage.list(options);
+          for (const [key, job] of page) {
+            if (job && job.chatId === chatId && job.ownerId === ownerId
+              && (job.projectId === project.id || job.id === project.lastJobId
+                || (project.taskId && job.taskId === project.taskId))) {
+              jobs.push({
+                id: job.id, text: String(job.text || "").slice(0, 500),
+                state: job.state || "unknown", provider: job.provider || null,
+                createdAt: job.createdAt || null, updatedAt: job.updatedAt || null,
+                finishedAt: job.finishedAt || null, resultMessage: String(job.resultMessage || "").slice(0, 3000),
+                attachments: Array.isArray(job.attachments) ? job.attachments.slice(0, 10).map(item => ({
+                  file_name: String(item.file_name || "").slice(0, 120),
+                  url: String(item.url || "").slice(0, 500)
+                })) : []
+              });
+            }
+            startAfter = key;
+          }
+          if (page.size < pageSize) break;
+        }
+        jobs.sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0));
+        return json({ ok: true, project: {
+          id: project.id, name: project.name, description: project.description || "",
+          lifecycleStatus: project.lifecycleStatus || "active", githubRepo: project.githubRepo || null,
+          githubBranch: project.githubBranch || null, activityAt: project.activityAt || project.updatedAt || project.createdAt,
+          lifecycleHistory: Array.isArray(project.lifecycleHistory) ? project.lifecycleHistory.slice(-30).reverse() : []
+        }, jobs: jobs.slice(0, 20), conversation: Array.isArray(project.conversation) ? project.conversation.slice(-40) : [] });
+      }
+      if (request.method === "POST" && action === "lifecycle") {
+        let input;
+        try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+        if (String(input.chatId || "") !== project.chatId || String(input.ownerId || "") !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        const operation = String(input.operation || "");
+        const now = Date.now();
+        let event = null;
+        if (operation === "rename") {
+          const name = String(input.name || "").trim().slice(0, 100);
+          if (!name) return json({ ok: false, error: "invalid_project_name" }, 400);
+          project.name = name;
+          event = { type: "renamed", at: now, detail: name };
+        } else if (operation === "description") {
+          if (typeof input.description !== "string" || input.description.trim().length > 1000) return json({ ok: false, error: "invalid_project_description" }, 400);
+          project.description = input.description.trim();
+          event = { type: "description_updated", at: now, detail: project.description.slice(0, 180) };
+        } else if (operation === "pause" || operation === "resume") {
+          project.lifecycleStatus = operation === "pause" ? "paused" : "active";
+          project.pausedAt = operation === "pause" ? now : null;
+          event = { type: operation, at: now, detail: operation === "pause" ? "Project paused in SYNORA; external Task was not stopped." : "Project resumed in SYNORA." };
+        } else if (operation === "github_bind") {
+          const repository = String(input.repository || "").trim();
+          const branch = String(input.branch || "").trim();
+          const invalidBranch = !branch || branch.length > 200 || /[\s~^:?*\[\]\\]/.test(branch)
+            || branch.includes("..") || branch.startsWith("/") || branch.endsWith("/") || branch.endsWith(".") || branch.endsWith(".lock");
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)
+            || repository.includes("..") || repository.startsWith(".") || invalidBranch) {
+            return json({ ok: false, error: "invalid_github_reference" }, 400);
+          }
+          project.githubRepo = repository;
+          project.githubBranch = branch;
+          project.githubUrl = "https://github.com/" + repository + "/tree/" + branch.split("/").map(encodeURIComponent).join("/");
+          event = { type: "github_bound", at: now, detail: repository + " · " + branch };
+        } else if (operation === "github_unbind") {
+          project.githubRepo = null;
+          project.githubBranch = null;
+          project.githubUrl = null;
+          event = { type: "github_unbound", at: now, detail: "GitHub repository reference removed from project." };
+        } else {
+          return json({ ok: false, error: "unsupported_project_operation" }, 400);
+        }
+        project.lifecycleHistory = [...(Array.isArray(project.lifecycleHistory) ? project.lifecycleHistory : []), event].slice(-50);
+        project.activityAt = now;
+        project.updatedAt = now;
+        await this.ctx.storage.put("project:" + project.id, project);
+        return json({ ok: true, project, event });
+      }
       if (request.method === "POST" && action === "select") {
         let input;
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
@@ -467,6 +553,7 @@ export class HubState {
         if (Number.isSafeInteger(Number(input.githubIssueNumber)) && Number(input.githubIssueNumber) > 0) project.githubIssueNumber = Number(input.githubIssueNumber);
         if (typeof input.githubIssueUrl === "string" && /^https:\/\/github\.com\//.test(input.githubIssueUrl)) project.githubIssueUrl = input.githubIssueUrl.slice(0, 500);
         project.updatedAt = Date.now();
+        project.activityAt = project.updatedAt;
         await this.ctx.storage.put("project:" + project.id, project);
         if (input.taskId) await this.ctx.storage.put("task:" + String(input.taskId), String(input.jobId || project.lastJobId || ""));
         return json({ ok: true, project });
