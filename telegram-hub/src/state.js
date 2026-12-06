@@ -765,6 +765,29 @@ export class HubState {
             job.completionEventId = String(input.eventId || "");
             job.finishedAt = now;
             job.lastProgressAt = now;
+            // Completion can arrive through several paths (Manus webhook,
+            // GitHub bridge delivery, or recovery). Close the execute step
+            // centrally so no delivery path can leave it stuck as "running".
+            const workflow = job.plan?.execution?.workflow;
+            const steps = workflow?.steps;
+            const executeStep = Array.isArray(steps) ? steps.find(item => item.id === "execute") : null;
+            if (executeStep && !["completed", "skipped"].includes(executeStep.status)) {
+              executeStep.status = "completed";
+              executeStep.completedAt = now;
+              executeStep.detail = "نتیجه اجرای عامل دریافت و در Task ثبت شد.";
+              workflow.updatedAt = now;
+              workflow.currentStepId = steps.find(item =>
+                Number(item.order) > Number(executeStep.order)
+                && !["completed", "skipped"].includes(item.status))?.id || null;
+              workflow.status = steps.some(item => item.status === "blocked") ? "blocked"
+                : steps.some(item => item.status === "waiting") ? "waiting"
+                : steps.every(item => ["completed", "skipped"].includes(item.status)) ? "completed"
+                : "running";
+              job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
+                type: "execution_step", at: now, stepId: "execute", status: "completed",
+                detail: executeStep.detail
+              }].slice(-30);
+            }
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "completed", at: now, eventId: job.completionEventId || null }].slice(-30);
           } else if (action === "verification") {
             const status = ["passed", "warning", "failed"].includes(input.status) ? input.status : "warning";
