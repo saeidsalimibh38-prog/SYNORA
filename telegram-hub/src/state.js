@@ -36,6 +36,18 @@ export class HubState {
       });
       return json({ ok: true, stored: true, report, ...result });
     }
+    if (url.pathname === "/guardian/auto-control" && request.method === "GET") {
+      const control = await this.ctx.storage.get("guardian:auto:control") || { enabled: true, updatedAt: null };
+      return json({ ok: true, control });
+    }
+    if (url.pathname === "/guardian/auto-control" && request.method === "POST") {
+      let input;
+      try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      if (typeof input?.enabled !== "boolean") return json({ ok: false, error: "invalid_guardian_auto_control" }, 400);
+      const control = { enabled: input.enabled, updatedAt: Date.now() };
+      await this.ctx.storage.put("guardian:auto:control", control);
+      return json({ ok: true, control });
+    }
     if (url.pathname === "/guardian/auto-run" && request.method === "GET") {
       return json({ ok: true, latest: (await this.ctx.storage.get("guardian:auto:last")) || null,
         history: (await this.ctx.storage.get("guardian:auto:history")) || [] });
