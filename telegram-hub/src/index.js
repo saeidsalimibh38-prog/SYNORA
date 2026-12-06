@@ -178,12 +178,13 @@ async function telegramGetCommands(env, scope) {
   return Array.isArray(result.result) ? result.result.map(item => item.command) : [];
 }
 
-async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
+async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard(), entities = []) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId, text: String(text).slice(0, 3900), disable_web_page_preview: true,
+      ...(Array.isArray(entities) && entities.length ? { entities } : {}),
       ...(replyMarkup ? { reply_markup: replyMarkup } : {})
     }),
     signal: AbortSignal.timeout(10000)
@@ -245,13 +246,15 @@ async function deliverTelegramOnce(env, deliveryKey, send) {
   }
 }
 
-async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
+async function telegramEdit(env, chatId, messageId, text, replyMarkup, entities = []) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/editMessageText", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId, message_id: messageId, text: String(text).slice(0, 3900),
-      disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+      disable_web_page_preview: true,
+      ...(Array.isArray(entities) && entities.length ? { entities } : {}),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {})
     }),
     signal: AbortSignal.timeout(10000)
   });
@@ -336,15 +339,6 @@ async function updateCoordinatorTask(env, jobId, taskId, status, detail = "", ou
   });
 }
 
-function ledgerKeyboard(jobId) {
-  const id = String(jobId || "").trim();
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  return { inline_keyboard: [[{
-    text: "📊 مشاهده گزارش /ledger " + id,
-    callback_data: "ledger:" + id
-  }]] };
-}
-
 async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMessageId = null, jobId = "") {
   const text = String(value || "");
   const max = 3400;
@@ -360,10 +354,18 @@ async function deliverTelegramTextOnce(env, chatId, deliveryKey, value, statusMe
   if (remaining || !chunks.length) chunks.push(remaining);
   for (let index = 0; index < chunks.length; index++) {
     const partText = (chunks.length > 1 ? "بخش " + (index + 1) + " از " + chunks.length + "\n" : "") + chunks[index];
-    const markup = index === chunks.length - 1 ? ledgerKeyboard(jobId) : null;
+    const id = String(jobId || "").trim();
+    const idOffset = index === chunks.length - 1 && /^[0-9a-f-]{36}$/i.test(id)
+      ? partText.lastIndexOf(id) : -1;
+    const entities = idOffset >= 0 ? [{
+      type: "text_link",
+      offset: idOffset,
+      length: id.length,
+      url: "https://t.me/SYNORA_Hub_AI_Bot?start=ledger_" + id
+    }] : [];
     await deliverTelegramOnce(env, deliveryKey + ":part:" + index, () => {
-      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, markup);
-      return telegramSend(env, chatId, partText, markup);
+      if (index === 0 && statusMessageId) return telegramEdit(env, chatId, statusMessageId, partText, null, entities);
+      return telegramSend(env, chatId, partText, null, entities);
     });
   }
   return { deliveredParts: chunks.length, editedStatusMessage: Boolean(statusMessageId) };
@@ -373,7 +375,7 @@ function appendRequestReference(value, jobId) {
   const text = String(value || "");
   const id = String(jobId || "").trim();
   if (!id || text.includes("شناسه پیگیری: " + id)) return text;
-  return text + "\n\n📌 شناسه پیگیری: " + id + "\nگزارش کامل: /ledger " + id;
+  return text + "\n\n📌 شناسه پیگیری: " + id;
 }
 
 async function deliverJobTextOnce(env, jobId, chatId, deliveryKey, value) {
@@ -591,13 +593,13 @@ async function submitToGitHubInbox(job, message, env) {
   }
 }
 
-async function reportLedger(message, env, expectedFilename = "") {
+async function reportLedger(message, env, expectedFilename = "", sourceChatId = message.chat.id) {
   const jobId = cleanRequestText(message.text);
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
     await telegramSend(env, message.chat.id, "برای نمایش گزارش یکپارچه، شناسه درخواست را بعد از دستور /ledger بفرست.");
     return;
   }
-  const query = "?chatId=" + encodeURIComponent(String(message.chat.id))
+  const query = "?chatId=" + encodeURIComponent(String(sourceChatId))
     + "&ownerId=" + encodeURIComponent(String(message.from.id))
     + (expectedFilename ? "&filename=" + encodeURIComponent(expectedFilename) : "");
   let result;
