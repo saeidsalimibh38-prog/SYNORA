@@ -168,17 +168,21 @@ export async function writeManusProjectArtifacts(env, {
     const validation = await validateArtifact({
       fileName: filename, mimeType: response.headers.get("content-type") || item.mime_type || "application/octet-stream", bytes
     });
+    const digest = String(validation.sha256 || await gitBlobSha(bytes)).slice(0, 64);
+    const rawPath = "artifacts/manus/" + safeTaskId + "/" + digest.slice(0, 12) + "-" + String(i + 1).padStart(2, "0") + "-" + filename;
+    const rawSaved = await writeNew(rawPath, bytes, "Archive raw Manus output " + filename + " for task " + safeTaskId);
     const path = taskFolder + "/" + String(i + 1).padStart(2, "0") + "-" + filename;
     const saved = await writeNew(path, bytes, "Archive Manus deliverable " + filename + " for task " + safeTaskId);
-    written.push({ ...saved, verified: true, sha256: validation.sha256 || null });
+    written.push({ ...saved, rawPath: rawSaved.path, verified: true, sha256: digest });
   }
 
   const priorArtifacts = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
   const priorPaths = new Set(priorArtifacts.map(item => item?.path).filter(Boolean));
   manifest.artifacts = [...priorArtifacts,
-    ...written.filter(item => !priorPaths.has(item.path)).map(item => ({
-      path: item.path, verified: true, task_id: safeTaskId, sha256: item.sha256
-    }))].slice(-100);
+    ...written.flatMap(item => [
+      ...(priorPaths.has(item.rawPath) ? [] : [{ path: item.rawPath, verified: true, task_id: safeTaskId, sha256: item.sha256, kind: "raw_manus_output" }]),
+      ...(priorPaths.has(item.path) ? [] : [{ path: item.path, verified: true, task_id: safeTaskId, sha256: item.sha256, kind: "project_deliverable" }])
+    ])].slice(-100);
   manifest.updated_at = now.toISOString().slice(0, 10);
   manifest.status = "needs_verification";
   if (isNew) {
