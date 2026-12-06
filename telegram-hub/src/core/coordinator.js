@@ -41,7 +41,7 @@ export function createExecutionPlan({
   if (!["conversation", "knowledge", "research", "project.build", "media.create"].includes(intent)) {
     throw new TypeError("Unsupported execution intent.");
   }
-  if (!["manus", "gemini", "openrouter", "github"].includes(route)) {
+  if (!["manus", "gemini", "groq", "openrouter", "github"].includes(route)) {
     throw new TypeError("Unsupported execution route.");
   }
   if (!Array.isArray(expectedOutputs) || !expectedOutputs.every(value => typeof value === "string")) {
