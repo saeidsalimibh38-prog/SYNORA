@@ -329,7 +329,7 @@ async function telegramSendManusDocument(env, chatId, attachment) {
 }
 
 function cleanRequestText(text) {
-  return String(text || "").replace(/^@\w+\s+/, "").replace(/^\/(?:ask|start|help|status)(?:@\w+)?\s*/i, "").trim();
+  return String(text || "").replace(/^@\w+\s+/, "").replace(/^\/(?:ask|start|help|status|ledger)(?:@\w+)?\s*/i, "").trim();
 }
 
 async function stateRequest(env, path, method = "GET", body) {
@@ -2159,7 +2159,7 @@ export default {
     }
     const statusRef = {};
     try {
-      if (/^\/ledger(?:@\w+)?\s+/i.test(raw)) {
+      if (/^\/ledger(?:@\w+)?(?:\s+|$)/i.test(raw)) {
         await reportLedger(message, env);
         return json({ ok: true, ledger: true });
       }
