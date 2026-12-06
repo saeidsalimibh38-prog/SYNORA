@@ -127,7 +127,7 @@ test("ledger exposes the original request and refuses a mismatched requested art
   assert.equal(validBody.ledger.originalRequest, job.text);
   assert.equal(validBody.ledger.requestedFilename, "SYNORA_LIVE_ENGINE_TEST.zip");
 
-  const mismatch = await hub.fetch(new Request(base + "&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"));
+  const mismatch = await hub.fetch(new Request(base + "&filename=SYNORA-LIVE_ENGINE_TEST.zip"));
   const mismatchBody = await mismatch.json();
   assert.equal(mismatch.status, 409);
   assert.equal(mismatchBody.error, "artifact_request_mismatch");
