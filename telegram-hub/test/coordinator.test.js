@@ -86,3 +86,29 @@ test("coordinator rejects empty requests, unsupported routes and invalid output 
   assert.throws(() => createExecutionPlan({ request: "Build", intent: "project.build", route: "unknown" }), /route/);
   assert.throws(() => createExecutionPlan({ request: "Build", expectedOutputs: "zip" }), /array/);
 });
+
+
+test("explicit technical knowledge requests schedule a different available reviewer", () => {
+  const plan = createExecutionPlan({
+    request: "یک بررسی فنی و مستقل درباره معماری SYNORA انجام بده",
+    intent: "knowledge",
+    route: "gemini",
+    agents
+  });
+  assert.deepEqual(plan.parallelGroups, [
+    ["analyze"], ["respond"], ["independent_review"], ["verify"], ["deliver"]
+  ]);
+  assert.equal(plan.tasks.find(item => item.id === "respond").executor, "gemini");
+  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "openrouter");
+  assert.deepEqual(plan.tasks.find(item => item.id === "verify").dependencies, ["independent_review"]);
+});
+
+test("technical request without a second available provider keeps reviewer explicitly unavailable", () => {
+  const plan = createExecutionPlan({
+    request: "یک بررسی فنی و مستقل انجام بده",
+    intent: "knowledge",
+    route: "gemini",
+    agents: [{ id: "gemini", available: true, capabilities: ["text.generate"] }]
+  });
+  assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "synora");
+});
