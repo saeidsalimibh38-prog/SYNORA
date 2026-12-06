@@ -223,6 +223,24 @@ export class HubState {
       return json({ ok: true, jobs: jobs.slice(0, 20), checkedAt: now });
     }
 
+    if (url.pathname === "/jobs/by-message" && request.method === "GET") {
+      const chatId = String(url.searchParams.get("chatId") || "");
+      const ownerId = String(url.searchParams.get("ownerId") || "");
+      const messageId = Number(url.searchParams.get("messageId"));
+      if (!chatId || !ownerId || !Number.isSafeInteger(messageId) || messageId <= 0) {
+        return json({ ok: false, error: "invalid_message_reference" }, 400);
+      }
+      const stored = await this.ctx.storage.list({ prefix: "job:", limit: 1000 });
+      const matches = [];
+      for (const [, job] of stored) {
+        if (job && job.chatId === chatId && job.ownerId === ownerId
+          && Number(job.statusMessageId) === messageId) matches.push(job);
+      }
+      matches.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+      const job = matches[0] || null;
+      return job ? json({ ok: true, job }) : json({ ok: false, error: "message_not_linked" }, 404);
+    }
+
     if (url.pathname === "/jobs" && request.method === "GET") {
       const chatId = String(url.searchParams.get("chatId") || "");
       const ownerId = String(url.searchParams.get("ownerId") || "");
