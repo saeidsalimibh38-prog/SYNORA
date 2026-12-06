@@ -1928,26 +1928,51 @@ async function runSafeRecovery(env) {
 }
 
 async function runScheduledGuardian(env) {
-  if (!env.HUB_STATE || !env.GITHUB_ACTIONS_TOKEN || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_CHAT_ID) return;
-  const previous = await stateRequest(env, "/guardian");
-  const checkedAt = Number(previous.report?.checkedAt || 0);
-  if (checkedAt && Date.now() - checkedAt < 15 * 60 * 1000) return;
-
-  let monitorResult = null;
-  const report = await runGuardianCheck(env, async value => {
-    monitorResult = await stateRequest(env, "/guardian/monitor", "POST", value);
-  });
-  const notification = monitorResult?.notification;
-  if (!notification) return;
-
-  const prefix = notification === "degraded"
-    ? "🚨 هشدار خودکار Guardian — SYNORA\nیک مشکل تازه شناسایی شد.\n\n"
-    : "✅ بازیابی Guardian — SYNORA\nوضعیت بررسی‌شده دوباره سالم است.\n\n";
-  const message = prefix + formatGuardianReport(report);
-  const deliveryKey = "guardian-alert:" + report.checkedAt + ":" + notification;
-  await deliverTelegramOnce(env, deliveryKey, () =>
-    telegramSend(env, env.TELEGRAM_ALLOWED_CHAT_ID, message, null)
-  );
+  const attemptedAt = Date.now();
+  const record = async value => {
+    if (env.HUB_STATE) await stateRequest(env, "/guardian/auto-run", "POST", { attemptedAt, ...value });
+  };
+  const missing = ["HUB_STATE", "GITHUB_ACTIONS_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_ID"]
+    .filter(key => !env[key]);
+  if (missing.length) {
+    await record({ status: "skipped", errorCode: "MISSING_ENV_" + missing.join("_"), deliveryStatus: "not_attempted" }).catch(() => {});
+    return;
+  }
+  try {
+    const previous = await stateRequest(env, "/guardian");
+    const checkedAt = Number(previous.report?.checkedAt || 0);
+    if (checkedAt && Date.now() - checkedAt < 15 * 60 * 1000) {
+      await record({ status: "skipped", errorCode: "CHECK_INTERVAL_NOT_REACHED", deliveryStatus: "not_attempted" });
+      return;
+    }
+    await record({ status: "running", deliveryStatus: "not_attempted" });
+    let monitorResult = null;
+    const report = await runGuardianCheck(env, async value => {
+      monitorResult = await stateRequest(env, "/guardian/monitor", "POST", value);
+    });
+    const notification = monitorResult?.notification || null;
+    let deliveryStatus = "not_required";
+    let deliveryError = null;
+    if (notification) {
+      const prefix = notification === "degraded"
+        ? "🚨 هشدار خودکار Guardian — SYNORA\nیک مشکل تازه شناسایی شد.\n\n"
+        : "✅ بازیابی Guardian — SYNORA\nوضعیت بررسی‌شده دوباره سالم است.\n\n";
+      const message = prefix + formatGuardianReport(report);
+      const deliveryKey = "guardian-alert:" + report.checkedAt + ":" + notification;
+      try {
+        const delivery = await deliverTelegramOnce(env, deliveryKey, () =>
+          telegramSend(env, env.TELEGRAM_ALLOWED_CHAT_ID, message, null)
+        );
+        deliveryStatus = delivery.duplicate ? "already_delivered" : "sent";
+      } catch (error) {
+        deliveryStatus = "failed";
+        deliveryError = String(error?.code || error?.message || "TELEGRAM_DELIVERY_FAILED").slice(0, 120);
+      }
+    }
+    await record({ status: "completed", reportStatus: report.status, checkedAt: report.checkedAt, notification, deliveryStatus, errorCode: deliveryError });
+  } catch (error) {
+    await record({ status: "failed", deliveryStatus: "not_attempted", errorCode: String(error?.code || error?.message || "GUARDIAN_SCHEDULED_RUN_FAILED").slice(0, 120) }).catch(() => {});
+  }
 }
 
 export default {
