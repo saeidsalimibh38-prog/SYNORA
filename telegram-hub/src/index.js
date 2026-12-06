@@ -3,7 +3,7 @@ import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTask
 import { listProviders } from "./providers.js";
 import { createAgentGateway } from "./core/agents.js";
 import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
-import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest } from "./core/index.js";
+import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
@@ -50,6 +50,8 @@ function buildCommandsHelp() {
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
     "/ledger JOB_ID — گزارش یکپارچه مراحل اجرا، کنترل کیفیت و رسیدهای تحویل.",
     "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
+    "/workspace — فهرست پروژه‌های ذخیره‌شده در Workspace.",
+    "/workspace SLUG — مشاهده مشخصات یک پروژه ذخیره‌شده.",
     "",
     "آرشیو خروجی Manus در Preview:",
     "/archive_latest — آرشیو آخرین Task متوقف‌شده.",
@@ -96,7 +98,8 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "archive_zip", description: "ساخت فایل ZIP از خروجی‌های یک Task" },
     { command: "status", description: "پیگیری درخواست با شناسه آن" },
     { command: "ledger", description: "نمایش مراحل و رسیدهای تحویل درخواست" },
-    { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" }
+    { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" },
+    { command: "workspace", description: "فهرست یا مشاهده پروژه‌های Workspace" }
   ];
   const scopes = [
     { type: "all_group_chats" },
@@ -2123,6 +2126,58 @@ export default {
     if (/^\/(?:commands|help)(?:@\w+)?$/i.test(raw)) {
       await telegramSendLongText(env, message.chat.id, buildCommandsHelp(), "");
       return json({ ok: true, commands: true });
+    }
+    if (/^\/workspace(?:@\w+)?(?:\s+|$)/i.test(raw)) {
+      const match = raw.match(/^\/workspace(?:@\w+)?(?:\s+(.+))?$/i);
+      const reference = String(match?.[1] || "").trim();
+      try {
+        const workspace = createWorkspaceGateway(env);
+        if (!reference) {
+          const projects = await workspace.listProjects();
+          if (!projects.length) {
+            await telegramSend(env, message.chat.id, "در Workspace پروژه ثبت‌شده‌ای پیدا نشد.");
+          } else {
+            const lines = projects.slice(0, 20).map((project, index) =>
+              (index + 1) + ". " + project.name + " — " + project.status + "\n   /workspace " + project.slug
+            );
+            await telegramSendLongText(env, message.chat.id,
+              "🗂 پروژه‌های ذخیره‌شده در Workspace (شاخه synora-workspace):\n\n" + lines.join("\n\n") +
+              "\n\nبرای مشاهده مشخصات هر پروژه، دستور /workspace SLUG را بفرست. این فرمان فقط‌خواندنی است.");
+          }
+        } else {
+          const project = await workspace.getProject(reference);
+          const lines = [
+            "📁 " + project.name,
+            "شناسه: " + project.project_id,
+            "وضعیت ثبت‌شده: " + project.status,
+            "مخزن: " + project.repository,
+            "شاخه: " + project.branch,
+            "مسیر: " + project.path,
+            "",
+            "خلاصه:", project.summary || "ثبت نشده",
+            "",
+            "نقاط ورود:", ...(project.entry_points.length ? project.entry_points.map(item => "• " + item) : ["ثبت نشده"]),
+            "",
+            "آخرین وضعیت تست:", project.test_record ? [project.test_record.status, project.test_record.command, project.test_record.result].filter(Boolean).join(" — ") : "ثبت نشده",
+            "",
+            "README:", project.readme || "وجود ندارد",
+            "",
+            "این اطلاعات از شاخه synora-workspace خوانده شده‌اند؛ هیچ فایلی تغییر نکرده است."
+          ];
+          await telegramSendLongText(env, message.chat.id, lines.join("\n").slice(0, 9000));
+        }
+      } catch (error) {
+        const code = String(error?.code || "WORKSPACE_READ_FAILED");
+        const messageText = code === "WORKSPACE_NOT_CONFIGURED"
+          ? "اتصال خواندن Workspace آماده نیست؛ تنظیمات دسترسی GitHub در این Worker در دسترس نیست."
+          : code === "WORKSPACE_PROJECT_NOT_FOUND" || code === "WORKSPACE_RESOURCE_NOT_FOUND"
+            ? "پروژه یا فایل موردنظر در شاخه synora-workspace پیدا نشد."
+            : code === "WORKSPACE_PERMISSION_DENIED"
+              ? "دسترسی GitHub برای خواندن Workspace کافی نیست."
+              : "خواندن Workspace ناموفق بود. کد خطا: " + code;
+        await telegramSend(env, message.chat.id, messageText);
+      }
+      return json({ ok: true, workspace: true, reference: reference || null });
     }
     if (raw === "/models" || raw.startsWith("/models@")) {
       const lines = listProviders(env).map(provider => {
