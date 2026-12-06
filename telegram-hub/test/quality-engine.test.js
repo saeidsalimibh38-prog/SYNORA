@@ -61,3 +61,17 @@ test("quality engine warns when Telegram delivery is not confirmed", () => {
   assert.equal(report.status, "warning");
   assert.equal(report.checks.allArtifactsDelivered, false);
 });
+
+
+test("pre-delivery quality gate ignores Telegram delivery until content is approved", () => {
+  const report = evaluateExecutionQuality({
+    resultText: "Ready",
+    expectsArtifact: true,
+    deliveryRequired: false,
+    receivedArtifactCount: 1,
+    artifacts: [{ fileName: "project.zip", validation: goodValidation, archived: true, delivered: false }],
+    archiveVerified: true
+  });
+  assert.equal(report.status, "passed");
+  assert.equal(report.checks.allArtifactsDelivered, true);
+});
