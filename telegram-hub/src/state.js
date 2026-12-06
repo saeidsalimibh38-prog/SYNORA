@@ -531,6 +531,7 @@ export class HubState {
         if (String(input.chatId) !== project.chatId || String(input.ownerId) !== project.ownerId) return json({ ok: false, error: "forbidden" }, 403);
         project.continuationArmed = input.continueNext === true;
         project.updatedAt = Date.now();
+        project.activityAt = project.updatedAt;
 
         await this.ctx.storage.put("project:" + project.id, project);
         await this.ctx.storage.put("activeProject:" + project.chatId + ":" + project.ownerId, project.id);
@@ -588,6 +589,7 @@ export class HubState {
         project.lastJobId = job.id;
         project.state = "running";
         project.updatedAt = Date.now();
+        project.activityAt = project.updatedAt;
 
         await txn.put("job:" + jobId, job);
         await txn.put("project:" + project.id, project);
@@ -991,6 +993,7 @@ export class HubState {
                 project.state = "running";
                 if (project.name === "پروژه جدید") project.name = String(input.projectName || job.text).replace(/\s+/g, " ").slice(0, 70);
                 project.updatedAt = Date.now();
+                project.activityAt = project.updatedAt;
 
                 await txn.put("project:" + project.id, project);
               }
@@ -1142,6 +1145,7 @@ export class HubState {
               }
               project.lastJobId = job.id;
               project.updatedAt = Date.now();
+              project.activityAt = project.updatedAt;
 
               await txn.put("project:" + project.id, project);
             }
