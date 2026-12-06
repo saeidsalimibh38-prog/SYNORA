@@ -2068,7 +2068,7 @@ export default {
           "اتصال Worker آزمایشی به تلگرام در حال بررسی است.",
           "زمان ارسال: " + new Date().toISOString(),
           "این پیام فقط تحویل تلگرام از Preview را می‌سنجد؛ اجرای Cron و سلامت Production را تأیید نمی‌کند."
-        ].join("\\n");
+        ].join("\n");
         try {
           const delivery = await deliverTelegramOnce(env, "guardian-preview-manual-test:" + testId, () =>
             telegramSend(env, env.TELEGRAM_ALLOWED_CHAT_ID, message, null)
