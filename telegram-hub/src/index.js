@@ -1825,7 +1825,7 @@ async function sendProjectStatus(env, chatId, project, isActive) {
     [{ text: "⚙️ مدیریت چرخه عمر", callback_data: "project:manage:" + project.id }],
     [{ text: project.lifecycleStatus === "paused" ? "▶️ ازسرگیری پروژه" : "⏸ توقف پروژه", callback_data: "project:" + (project.lifecycleStatus === "paused" ? "resume:" : "pause:") + project.id }],
     [{ text: "🕘 آخرین فعالیت و خروجی", callback_data: "project:latest:" + project.id }, { text: "📚 تاریخچه پروژه", callback_data: "project:history:" + project.id }],
-    ...((project.taskId || project.provider) ? [[{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }]] : []),
+    ...(project.lifecycleStatus !== "paused" && (project.taskId || project.provider) ? [[{ text: "▶️ ادامه همین پروژه", callback_data: "project:continue:" + project.id }]] : []),
     ...(project.taskId ? [[{ text: "📨 پیام‌های همین Task", callback_data: "project:messages" }], [{ text: "🧪 گزارش تشخیصی خطا", callback_data: "project:diagnostics" }]] : [])
   ] };
   await telegramSend(env, chatId, (isActive ? "پروژه فعال: " : "وضعیت پروژه: ") + project.name
@@ -2464,13 +2464,16 @@ async function handleTelegramCallback(query, env) {
   }
   if (data.startsWith("project:continue:")) {
     const projectId = data.slice("project:continue:".length);
-    const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", {
-      chatId, ownerId, continueNext: true
-    });
-    if (selected.project?.lifecycleStatus === "paused") {
+    const listed = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    const candidate = (listed.projects || []).find(item => item.id === projectId);
+    if (!candidate) { await telegramSend(env, chatId, "پروژه پیدا نشد یا متعلق به این حساب نیست."); return; }
+    if (candidate.lifecycleStatus === "paused") {
       await telegramSend(env, chatId, "این پروژه متوقف است؛ ابتدا از بخش مدیریت پروژه آن را ازسرگیری کن.");
       return;
     }
+    const selected = await stateRequest(env, "/projects/" + encodeURIComponent(projectId) + "/select", "POST", {
+      chatId, ownerId, continueNext: true
+    });
     if (!selected.project?.taskId && !selected.project?.provider && !selected.project?.githubIssueNumber) {
       await telegramSend(env, chatId, "این پروژه هنوز عامل، نشست یا Issue متصل ندارد؛ ابتدا یک درخواست در همین پروژه اجرا کن.");
       return;
@@ -3143,12 +3146,14 @@ export default {
       else if (action === "link") {
         const parts = value.split(/\s+/);
         operation = "github_bind"; extra.repository = parts[0] || ""; extra.branch = parts.slice(1).join(" ");
-        const verified = await verifyGithubProjectReference(env, extra.repository, extra.branch);
-        extra.verifiedAt = Date.now();
-        extra.defaultBranch = verified.defaultBranch;
       } else if (action === "unlink") operation = "github_unbind";
       else operation = action;
       try {
+        if (operation === "github_bind") {
+          const verified = await verifyGithubProjectReference(env, extra.repository, extra.branch);
+          extra.verifiedAt = Date.now();
+          extra.defaultBranch = verified.defaultBranch;
+        }
         const saved = await stateRequest(env, "/projects/" + encodeURIComponent(active.project.id) + "/lifecycle", "POST", {
           chatId: message.chat.id, ownerId: message.from.id, operation, ...extra
         });
