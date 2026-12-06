@@ -865,8 +865,11 @@ export class HubState {
             job.dispatchState = "failed";
             job.state = "error";
             job.errorCode = String(input.errorCode || "MANUS_SUBMISSION_FAILED");
+            job.errorMessage = String(input.errorMessage || "").replace(/[\r\n]+/g, " ").slice(0, 500) || null;
             job.finishedAt = now;
-            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "failed", at: now, code: job.errorCode }].slice(-30);
+            job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
+              type: "failed", at: now, code: job.errorCode, detail: job.errorMessage
+            }].slice(-30);
           } else if (action === "completion") {
             job.state = "completed";
             job.resultMessage = String(input.message || "");

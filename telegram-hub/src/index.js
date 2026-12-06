@@ -184,7 +184,15 @@ async function telegramSend(env, chatId, text, replyMarkup = mainKeyboard()) {
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok !== true) throw new Error("telegram_delivery_failed");
+  if (!response.ok || result.ok !== true) {
+    const error = new Error("telegram_delivery_failed");
+    error.status = response.status;
+    // A known HTTP rejection means Telegram did not accept this request.
+    // Network/timeout failures remain non-retryable because the request may
+    // already have been accepted before the connection failed.
+    error.retryable = response.status === 429 || response.status >= 500;
+    throw error;
+  }
   return result.result;
 }
 
@@ -199,7 +207,16 @@ async function deliverTelegramOnce(env, deliveryKey, send) {
     throw error;
   }
   try {
-    const result = await send();
+    let result;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        result = await send();
+        break;
+      } catch (error) {
+        if (!error?.retryable || attempt === 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
     const message = result?.message || result;
     const document = message?.document || null;
     const receipt = {
@@ -243,6 +260,8 @@ async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
     }
     const error = new Error("telegram_edit_failed");
     error.code = classification === "not_found" ? "TELEGRAM_MESSAGE_NOT_FOUND" : "TELEGRAM_EDIT_FAILED";
+    error.status = response.status;
+    error.retryable = response.status === 429 || response.status >= 500;
     throw error;
   }
   return result.result;
@@ -403,7 +422,12 @@ async function telegramSendManusDocument(env, chatId, attachment) {
     method: "POST", body: form, signal: AbortSignal.timeout(30000)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok !== true) throw new Error("telegram_document_delivery_failed");
+  if (!response.ok || result.ok !== true) {
+    const error = new Error("telegram_document_delivery_failed");
+    error.status = response.status;
+    error.retryable = response.status === 429 || response.status >= 500;
+    throw error;
+  }
   const deliveredSize = Number(result.result?.document?.file_size || 0);
   if (deliveredSize && deliveredSize !== bytes.byteLength) throw new Error("TELEGRAM_ARTIFACT_SIZE_MISMATCH");
   return { message: result.result, validation, deliveredSizeBytes: deliveredSize || null };
@@ -1224,10 +1248,12 @@ async function handleManusWebhook(request, env) {
   if (!claim.acquired) return json({ ok: true, duplicate: true });
 
   let taskStopLockId = null;
+  let activeJob = null;
   try {
     const lookup = await stateRequest(env, "/tasks/" + encodeURIComponent(taskId));
     const job = lookup.job;
     if (!job) throw new Error("MANUS_TASK_JOB_NOT_FOUND");
+    activeJob = job;
     if (job.selfCorrection?.status === "requested"
       && !isFreshManusCompletionEvent(event, detail, job.selfCorrection.sentAt)) {
       // Ignore delayed callbacks for the pre-correction result. A new stop
@@ -1477,12 +1503,25 @@ async function handleManusWebhook(request, env) {
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
   } catch (error) {
-    await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/release", "POST", {}).catch(() => {});
-    if (taskStopLockId) {
-      await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/release", "POST", {}).catch(() => {});
+    const errorCode = String(error?.code || error?.message || "MANUS_CALLBACK_PROCESSING_FAILED").slice(0, 120);
+    const errorMessage = String(error?.message || errorCode).replace(/[\r\n]+/g, " ").slice(0, 500);
+    // Do not release a claimed callback after side effects have started. A
+    // 500 response would make Manus replay it and can leave the status text
+    // stuck while the already-completed job suppresses later callbacks.
+    if (activeJob?.id) {
+      await stateRequest(env, "/jobs/" + activeJob.id + "/failure", "POST", {
+        errorCode: "MANUS_CALLBACK_" + errorCode.replace(/[^A-Z0-9_]+/gi, "_").slice(0, 80),
+        errorMessage
+      }).catch(() => {});
+      await setExecutionStep(env, activeJob.id, "verify", "blocked", "کنترل کیفیت به علت خطای پردازش نتیجه کامل نشد: " + errorCode).catch(() => {});
+      await setExecutionStep(env, activeJob.id, "deliver", "blocked", "تحویل به تلگرام انجام نشد: " + errorCode).catch(() => {});
+      await setJobStatus(env, activeJob.id, activeJob.chatId,
+        "❌ پردازش نتیجه Manus متوقف شد.\nعلت: " + errorMessage + "\nشناسه پیگیری: " + activeJob.id).catch(() => {});
     }
+    await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {}).catch(() => {});
+    if (taskStopLockId) await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/done", "POST", {}).catch(() => {});
     if (error?.message === "hub_state_request_failed") return json({ ok: false, error: "job_not_found" }, 404);
-    return json({ ok: false, error: "delivery_failed" }, 500);
+    return json({ ok: true, error: "callback_processing_failed", recorded: Boolean(activeJob?.id) });
   }
 }
 
@@ -3005,4 +3044,3 @@ export default {
 };
 
 export { HubState };
-
