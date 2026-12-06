@@ -56,3 +56,50 @@ export async function dispatchReviewGroup({ job, coordinator, gateway, updateTas
   return { results, brief, completed: results.filter(item => item.status === "completed").length,
     skipped: results.filter(item => item.status === "skipped").length };
 }
+
+/**
+ * Reviews a completed text response with a different configured provider.
+ * If no genuinely different provider is available, the task is explicitly
+ * skipped; the primary model is never asked to review its own answer.
+ */
+export async function dispatchIndependentResponseReview({
+  job, coordinator, primaryProvider, response, gateway, updateTask
+} = {}) {
+  const task = coordinator?.tasks?.find(item => item.id === "independent_review");
+  if (!task) return { status: "not_required", provider: "", output: "" };
+  const executor = String(task.executor || "");
+  if (!executor || executor === "synora" || executor === primaryProvider) {
+    const detail = "عامل مستقلِ متفاوت و آماده‌ای وجود ندارد؛ بازبینی اجرا نشد.";
+    await updateTask(task.id, "skipped", detail);
+    return { status: "skipped", provider: "", output: "", detail };
+  }
+  await updateTask(task.id, "running", "عامل دوم در حال بررسی پاسخ تولیدشده است.");
+  const prompt = [
+    "SYNORA INDEPENDENT RESPONSE REVIEW",
+    "You are a reviewer, not the response author. Review the answer independently.",
+    "Do not assume the answer is correct. Identify omissions, contradictions, unsupported factual claims, and claims that need current sources.",
+    "Do not claim external fact-checking, browsing, or tool execution unless you actually performed it.",
+    "End with one clear assessment: no major issue found / concerns found / insufficient evidence.",
+    "",
+    "ORIGINAL USER REQUEST:",
+    String(job?.text || "").slice(0, 10000),
+    "",
+    "RESPONSE TO REVIEW:",
+    String(response || "").slice(0, 10000),
+    "",
+    "Return concise findings and specific corrections. Plain text only."
+  ].join("\n");
+  try {
+    const result = await gateway.generateText(executor, prompt, [], null);
+    const output = String(result?.text || "").trim().slice(0, MAX_OUTPUT);
+    if (!output) throw new Error("EMPTY_INDEPENDENT_REVIEW");
+    const provider = String(result.provider || executor);
+    const model = String(result.model || "");
+    await updateTask(task.id, "completed", "بازبینی مستقل دریافت و در Ledger ثبت شد.", output);
+    return { status: "completed", provider, model, output, detail: "A different configured provider reviewed the primary response." };
+  } catch (error) {
+    const detail = "بازبینی مستقل انجام نشد: " + String(error?.code || error?.message || "INDEPENDENT_REVIEW_FAILED").slice(0, 150);
+    await updateTask(task.id, "skipped", detail);
+    return { status: "skipped", provider: "", output: "", detail };
+  }
+}
