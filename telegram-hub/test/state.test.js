@@ -1359,3 +1359,85 @@ test("reply-to message lookup rejects invalid IDs and unrelated messages", async
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error, "message_not_linked");
 });
+
+
+test("project lifecycle supports rename, description, pause, resume, and GitHub binding", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const create = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", name: "Old name" })
+  }));
+  const project = (await create.json()).project;
+  const mutate = (operation, extra = {}) => hub.fetch(new Request(
+    "https://hub-state/projects/" + project.id + "/lifecycle", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chatId: "-1001", ownerId: "42", operation, ...extra })
+    }));
+  let response = await mutate("rename", { name: "New name" });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).project.name, "New name");
+  response = await mutate("description", { description: "A durable project description." });
+  assert.equal((await response.json()).project.description, "A durable project description.");
+  response = await mutate("pause");
+  assert.equal((await response.json()).project.lifecycleStatus, "paused");
+  response = await mutate("resume");
+  assert.equal((await response.json()).project.lifecycleStatus, "active");
+  response = await mutate("github_bind", { repository: "owner/repository", branch: "feature/lifecycle" });
+  const linked = (await response.json()).project;
+  assert.equal(linked.githubRepo, "owner/repository");
+  assert.equal(linked.githubBranch, "feature/lifecycle");
+  assert.equal(linked.githubUrl, "https://github.com/owner/repository/tree/feature/lifecycle");
+  assert.equal(linked.lifecycleHistory.length, 5);
+});
+
+test("project lifecycle rejects foreign owners and malformed GitHub refs", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const create = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", name: "Private project" })
+  }));
+  const project = (await create.json()).project;
+  const forbidden = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/lifecycle", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "other", operation: "pause" })
+  }));
+  assert.equal(forbidden.status, 403);
+  const invalid = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/lifecycle", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", operation: "github_bind", repository: "owner/repo", branch: "../main" })
+  }));
+  assert.equal(invalid.status, 400);
+});
+
+test("project history returns scoped lifecycle events and recent linked jobs", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const create = await hub.fetch(new Request("https://hub-state/projects/new", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", name: "History project" })
+  }));
+  const project = (await create.json()).project;
+  storage.data.set("job:linked", {
+    id: "linked", chatId: "-1001", ownerId: "42", projectId: project.id,
+    text: "Build the first version", state: "completed", provider: "groq",
+    createdAt: 100, updatedAt: 200, resultMessage: "Build completed."
+  });
+  storage.data.set("job:foreign", {
+    id: "foreign", chatId: "-1001", ownerId: "other", projectId: project.id,
+    text: "Private", state: "completed", createdAt: 300, updatedAt: 300
+  });
+  await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/lifecycle", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chatId: "-1001", ownerId: "42", operation: "rename", name: "History project renamed" })
+  }));
+  const history = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/history?chatId=-1001&ownerId=42"));
+  const body = await history.json();
+  assert.equal(history.status, 200);
+  assert.equal(body.project.name, "History project renamed");
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].id, "linked");
+  assert.equal(body.jobs[0].resultMessage, "Build completed.");
+  assert.equal(body.project.lifecycleHistory[0].type, "renamed");
+  const forbidden = await hub.fetch(new Request("https://hub-state/projects/" + project.id + "/history?chatId=-1001&ownerId=other"));
+  assert.equal(forbidden.status, 403);
+});
