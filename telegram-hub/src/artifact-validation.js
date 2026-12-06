@@ -2,12 +2,12 @@ const EXTENSIONS = Object.freeze({
   png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp",
   pdf: "pdf", zip: "zip", docx: "zip", xlsx: "zip", pptx: "zip", apk: "zip",
   mp4: "mp4", m4v: "mp4", mov: "mp4", mp3: "mp3", wav: "wav", ogg: "ogg",
-  txt: "text", md: "text", csv: "text", json: "text", xml: "text",
+  txt: "text", md: "text", csv: "text", json: "json", xml: "text",
   html: "text", css: "text", js: "text", ts: "text", log: "text"
 });
 
 function extensionOf(name) {
-  const match = String(name || "").toLowerCase().match(/\\.([a-z0-9]{1,12})$/);
+  const match = String(name || "").toLowerCase().match(/\.([a-z0-9]{1,12})$/);
   return match ? match[1] : "";
 }
 
