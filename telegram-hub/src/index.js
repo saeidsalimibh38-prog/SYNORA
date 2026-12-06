@@ -560,6 +560,36 @@ async function reportLedger(message, env) {
     if (Number.isFinite(Number(verification.validatedArtifacts))) {
       lines.push("فایل‌های تأییدشده: " + Number(verification.validatedArtifacts));
     }
+    if (Number.isFinite(Number(verification.receivedArtifacts))) {
+      lines.push("فایل‌های دریافت‌شده: " + Number(verification.receivedArtifacts));
+    }
+    if (verification.archiveVerified !== undefined) {
+      lines.push("صحت آرشیو: " + (verification.archiveVerified ? "تأییدشده" : "تأییدنشده"));
+    }
+    if (Array.isArray(verification.warnings) && verification.warnings.length) {
+      lines.push("هشدارها: " + verification.warnings.slice(0, 5).join(" | "));
+    }
+  } else {
+    lines.push("", "کنترل کیفیت: گزارشی در این Task ثبت نشده است.");
+  }
+  const correction = ledger.selfCorrection;
+  lines.push("", "اصلاح خودکار:");
+  if (correction) {
+    lines.push("تلاش‌ها: " + Number(correction.attempts || 0) + " از " + MAX_SELF_CORRECTION_ATTEMPTS);
+    const correctionLabels = {
+      idle: "هنوز درخواست نشده", sending: "در حال ارسال به Manus",
+      requested: "درخواست اصلاح به Manus ارسال شد", review: "نیازمند بررسی دستی"
+    };
+    lines.push("وضعیت: " + (correctionLabels[correction.status] || correction.status || "نامشخص"));
+    if (correction.detail) lines.push("جزئیات: " + String(correction.detail).slice(0, 350));
+  } else {
+    lines.push("هیچ سابقهٔ درخواست اصلاحی در این Task ثبت نشده است.");
+  }
+  if (ledger.coordinator?.tasks?.length) {
+    lines.push("", "وضعیت عامل‌های هماهنگ‌شده:");
+    for (const task of ledger.coordinator.tasks.slice(0, 8)) {
+      lines.push("• " + String(task.id || "مرحله") + ": " + String(task.status || "نامشخص"));
+    }
   }
   const deliveries = ledger.deliveries || [];
   lines.push("", "رسیدهای تحویل: " + deliveries.length);
@@ -1134,6 +1164,10 @@ async function handleManusWebhook(request, env) {
       }
       const correctionExhausted = preDeliveryQuality.status !== "passed"
         && (!correctionClaim?.acquired || correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS);
+      await setExecutionStep(env, job.id, "execute", "completed",
+        correctionExhausted
+          ? "Manus اجرا را متوقف کرد؛ سقف اصلاح خودکار بررسی شد."
+          : "Manus اجرای Task را متوقف کرد و نتیجه برای کنترل کیفیت آماده است.");
       if (correctionExhausted) {
         await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
           action: "review", detail: "حداکثر دفعات اصلاح انجام شد؛ خروجی همچنان از دروازه کیفیت عبور نکرد."
