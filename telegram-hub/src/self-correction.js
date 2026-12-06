@@ -16,7 +16,7 @@ export function buildSelfCorrectionPrompt({ request, report, attempt, maxAttempt
     .filter(([, passed]) => passed !== true)
     .slice(0, 12)
     .map(([name]) => name);
-  const schemaFailure = warnings.some(item => /ARTIFACT_JSON_SCHEMA_INVALID|فیلد الزامی|test\\.json/i.test(item));
+  const schemaFailure = warnings.some(item => /ARTIFACT_JSON_SCHEMA_INVALID|فیلد الزامی|test[.]json/i.test(item));
   const schemaGuidance = schemaFailure ? [
     "DETERMINISTIC JSON SCHEMA REPAIR:",
     "- Include a root-level file named exactly test.json inside the ZIP.",
@@ -72,13 +72,21 @@ export async function requestSelfCorrection({
 
   const attempt = Number(claim.correction?.attempts) || Number(attempts) + 1;
   const prompt = buildSelfCorrectionPrompt({ request, report, attempt });
+  let handoffAccepted = false;
   try {
     await sendCorrection(taskId, prompt);
+    handoffAccepted = true;
     await markRequested((Array.isArray(report?.warnings) ? report.warnings : []).join(" | "));
     return { requested: true, attempt, claim };
   } catch (error) {
-    const detail = String(error?.code || error?.message || "MANUS_CORRECTION_SEND_UNCERTAIN").slice(0, 180);
+    const code = handoffAccepted
+      ? "MANUS_CORRECTION_SENT_STATE_UPDATE_FAILED"
+      : "MANUS_CORRECTION_SEND_UNCERTAIN";
+    const detail = code + ": " + String(error?.code || error?.message || "unknown").slice(0, 140);
     await markReview(detail).catch(() => {});
-    throw error;
+    const wrapped = new Error(detail);
+    wrapped.code = code;
+    wrapped.correctionSent = handoffAccepted;
+    throw wrapped;
   }
 }
