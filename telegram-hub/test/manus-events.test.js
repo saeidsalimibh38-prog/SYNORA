@@ -5,6 +5,8 @@ import { isFreshManusCompletionEvent, parseManusEventTimestamp } from "../src/ma
 test("Manus event timestamps accept ISO strings and Unix seconds", () => {
   assert.equal(parseManusEventTimestamp("2026-12-06T12:00:00.000Z"), Date.parse("2026-12-06T12:00:00.000Z"));
   assert.equal(parseManusEventTimestamp(1796558400), 1796558400000);
+  assert.equal(parseManusEventTimestamp("1796558400"), 1796558400000);
+  assert.equal(parseManusEventTimestamp("1796558400000"), 1796558400000);
 });
 
 test("accepts a completion event newer than the correction handoff", () => {
