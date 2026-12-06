@@ -2775,7 +2775,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   let qualityStatus = !message && !sourceAttachments.length ? "failed" : warnings.length ? "warning" : "passed";
   if (qualityStatus !== "failed" && archiveVerified && sourceAttachments.length && job.projectId) {
     try {
-      await persistManusWorkspaceArtifacts(env, job, taskId, sourceAttachments);
+      await persistManusWorkspaceArtifacts(env, job, taskId, selectFinalManusAttachments(sourceAttachments));
     } catch (error) {
       warnings.push("ثبت خروجی بازیابی‌شده در synora-workspace انجام نشد: "
         + String(error?.code || error?.message || "WORKSPACE_WRITEBACK_FAILED").slice(0, 180));
