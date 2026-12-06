@@ -114,5 +114,3 @@ A project is stored in the existing `HUB_STATE` Durable Object and is scoped to 
 
 Telegram webhook updates include both `message` and `callback_query`. After deploying this version, re-register the Telegram webhook through `/setup/telegram` so Telegram starts forwarding button callbacks. This is a Preview-only change; it does not alter Production resources.
 
-
-<!-- PREVIEW-DEPLOY-ONCE: duplicate status and Manus webhook idempotency fix -->
