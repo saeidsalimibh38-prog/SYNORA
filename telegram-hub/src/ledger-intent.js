@@ -11,12 +11,19 @@ export function extractLedgerFilename(text = "") {
 }
 
 export function isLedgerLookupRequest(text = "") {
-  const value = String(text || "").trim();
-  if (!value || value.startsWith("/ledger") || value.startsWith("/status")) return false;
-  const action = /(گزارش|وضعیت|پیگیری|نتیجه|وضعیت‌یابی|status|ledger)/i.test(value);
-  const subject = /(تسک|task|درخواست|اجرا|آزمایش|کار قبلی)/i.test(value);
-  const reference = /(آخرین|قبلی|همین|مربوط|شناسه|شماره|آزمایش|recent|latest|previous)/i.test(value);
-  return action && subject && (reference || /گزارش وضعیت/i.test(value));
+  const value = String(text || "").replace(/[\u200c\s]+/g, " ").trim();
+  if (!value || /^\/(?:ledger|status)(?:@\w+)?(?:\s|$)/i.test(value)) return false;
+
+  // A Ledger lookup must read like a request to retrieve an existing job's
+  // status/report. Merely mentioning "report", "task", "request", or "test"
+  // inside a new work request must never divert it away from normal dispatch.
+  const asksForExistingJob = /(?:آخرین|قبلی|همین|مربوط به|با شناسه|شماره(?:‌|\s*)پیگیری|recent|latest|previous)/i.test(value);
+  const lookupLead = /^(?:(?:لطفاً|لطفا|خواهشاً|خواهشا)\s*)?(?:(?:گزارش|وضعیت|پیگیری|نتیجه)\s+(?:آخرین|قبلی|همین|مربوط|task|تسک)|(?:آخرین|قبلی)\s+(?:وضعیت|گزارش)\s+(?:درخواست|task|تسک)|(?:وضعیت|گزارش)\s+(?:درخواست|task|تسک)\s+(?:با\s+)?(?:شناسه|شماره))/i.test(value);
+  const explicitStatusQuestion = /^(?:(?:لطفاً|لطفا)\s*)?(?:وضعیت|گزارش وضعیت|پیگیری وضعیت)\s+(?:درخواست|task|تسک)\b/i.test(value)
+    && asksForExistingJob;
+  const imperativeNewWork = /(?:بساز|ایجاد\s+کن|تولید\s+کن|آماده\s+کن|اجرا\s+کن|انجام\s+بده|شروع\s+کن|بنویس|طراحی\s+کن|create|build|make|generate|run|start|prepare)/i.test(value);
+
+  return !imperativeNewWork && (lookupLead || explicitStatusQuestion);
 }
 
 
