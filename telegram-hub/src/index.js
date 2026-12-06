@@ -88,6 +88,7 @@ function mainKeyboard() {
   ] };
 }
 
+// Hierarchical reply-keyboard pages; leaf selections retain existing project/provider callbacks.
 function persistentKeyboard(page = "home", env = null) {
   const available = env ? listProviders(env).filter(item => item.available && ["manus", "gemini", "groq", "openrouter"].includes(item.id)) : [];
   const providerLabels = available.map(item => ({ manus: "🟣 Manus", gemini: "🔵 Gemini", groq: "🟢 Groq", openrouter: "🟠 OpenRouter" })[item.id]);
