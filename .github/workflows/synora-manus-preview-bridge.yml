@@ -1,13 +1,20 @@
 name: SYNORA Manus Preview Bridge
 on:
+  push:
+    branches: [rebuild/telegram-hub-v1]
+    paths:
+      - .github/workflows/synora-manus-preview-bridge.yml
   issues:
     types: [labeled]
+
 permissions:
   issues: write
   contents: read
+
 concurrency:
   group: synora-manus-preview-issue-${{ github.event.issue.number }}
   cancel-in-progress: false
+
 jobs:
   send-to-manus-preview:
     if: github.event.issue.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.issue.labels.*.name, 'SYNORA-APPROVED')
@@ -20,8 +27,15 @@ jobs:
           GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "$SYNORA_BRIDGE_SECRET" ]; then echo "::error::Repository secret SYNORA_BRIDGE_SECRET is missing."; exit 1; fi
-          if [ -z "$GH_TOKEN" ]; then echo "::error::Repository secret SYNORA_GITHUB_ACTIONS_TOKEN is missing; stopping before creating a Manus task."; exit 1; fi
+          if [ -z "$SYNORA_BRIDGE_SECRET" ]; then
+            echo "::error::Repository secret SYNORA_BRIDGE_SECRET is missing."
+            exit 1
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Repository secret SYNORA_GITHUB_ACTIONS_TOKEN is missing; stopping before creating a Manus task."
+            exit 1
+          fi
+
       - name: Submit issue to isolated Preview Worker
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
@@ -34,34 +48,22 @@ jobs:
           set -euo pipefail
           payload="$(jq -n --argjson issue_number "$ISSUE_NUMBER" --arg title "$ISSUE_TITLE" --arg body "$ISSUE_BODY" --arg repository "$REPOSITORY" '{issue_number:$issue_number,title:$title,body:$body,repository:$repository}')"
           response_file="$(mktemp)"
-          headers_file="$(mktemp)"
-          curl_error_file="$(mktemp)"
-          trap 'rm -f "$response_file" "$headers_file" "$curl_error_file"' EXIT
-          if ! http_code="$(curl --silent --show-error --max-time 60 -D "$headers_file" -o "$response_file" -w "%{http_code}" -X POST "$SYNORA_WORKER_URL/api/bridge/tasks" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data-binary "$payload" 2>"$curl_error_file")"; then
-            curl_message="$(tr '\n\r' ' ' < "$curl_error_file" | cut -c1-200)"
-            echo "::error::Preview bridge transport failure before response; curl: ${curl_message:-no details}. No automatic retry was attempted."
+          trap 'rm -f "$response_file"' EXIT
+          http_code="$(curl --silent --show-error --max-time 60 -o "$response_file" -w "%{http_code}" -X POST "$SYNORA_WORKER_URL/api/bridge/tasks" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data-binary "$payload")"
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true and (.task_id | type == "string")' "$response_file" >/dev/null; then
+            error_message="$(jq -r '.error.message // .error // .message // empty' "$response_file" 2>/dev/null || true)"
+            echo "::error::Preview bridge rejected request: ${error_message:-unexpected response}"
             exit 1
           fi
-          content_type="$(grep -i '^content-type:' "$headers_file" | tail -n 1 | tr -d '\r' | cut -d: -f2- | xargs || true)"
-          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '.ok == true and (.task_id | type == "string")' "$response_file" >/dev/null 2>&1; then
-            error_message="$(jq -r 'if (.error | type) == "object" then (.error.message // .error.code // empty) elif (.error | type) == "string" then .error else (.message // .code // empty) end' "$response_file" 2>/dev/null | tr '\n\r' ' ' | cut -c1-240 || true)"
-            if [ -z "$error_message" ]; then
-              if jq -e . "$response_file" >/dev/null 2>&1; then
-                error_message="valid JSON but missing expected ok/task_id fields"
-              else
-                body_bytes="$(wc -c < "$response_file" | tr -d ' ')"
-                error_message="non-JSON response; body_bytes=${body_bytes:-unknown}"
-              fi
-            fi
-            echo "::error::Preview bridge rejected request: HTTP ${http_code}; content-type=${content_type:-missing}; detail=${error_message}. No automatic retry was attempted."
-            exit 1
-          fi
-          echo "Manus task accepted by Preview Worker (HTTP $http_code; content-type=${content_type:-unknown})."
-      - name: Wait for Manus answer and comment on the issue
+          echo "Manus task accepted by Preview Worker."
+
+      - name: Wait for Manus result and return it to Telegram
         env:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
+          SYNORA_HUB_URL: https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
           GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: |
@@ -75,11 +77,43 @@ jobs:
               echo "::error::Preview result endpoint returned HTTP $http_code: ${error_message:-no details}"
               exit 1
             fi
+
             answer="$(jq -r '.answer // empty' "$response_file")"
+            attachments="$(jq -c '.attachments // []' "$response_file")"
             rm -f "$response_file"
-            if [ -n "$answer" ]; then
-              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
-              echo "Manus answer published on issue #$ISSUE_NUMBER."
+
+            if [ -n "$answer" ] || [ "$attachments" != "[]" ]; then
+              chat_marker="$(printf '%s' "$ISSUE_BODY" | grep -oE '<!-- SYNORA_TELEGRAM_CHAT_ID:-?[0-9]+ -->' | head -n 1 || true)"
+              job_marker="$(printf '%s' "$ISSUE_BODY" | grep -oE '<!-- SYNORA_JOB_ID:[0-9a-fA-F-]{36} -->' | head -n 1 || true)"
+              chat_id="${chat_marker#'<!-- SYNORA_TELEGRAM_CHAT_ID:'}"
+              chat_id="${chat_id%' -->'}"
+              job_id="${job_marker#'<!-- SYNORA_JOB_ID:'}"
+              job_id="${job_id%' -->'}"
+
+              if ! printf '%s' "$chat_id" | grep -Eq '^-?[0-9]{1,15}$'; then
+                echo "::error::Telegram chat ID marker is missing or invalid."
+                exit 1
+              fi
+              if ! printf '%s' "$job_id" | grep -Eiq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+                echo "::error::SYNORA job ID marker is missing or invalid."
+                exit 1
+              fi
+
+              delivery_payload="$(jq -n --arg chat_id "$chat_id" --arg job_id "$job_id" --arg text "$answer" --arg delivery_id "$ISSUE_NUMBER" --argjson attachments "$attachments" '{chat_id:$chat_id,job_id:$job_id,text:$text,delivery_id:$delivery_id,attachments:$attachments}')"
+              delivery_file="$(mktemp)"
+              delivery_code="$(curl --silent --show-error --max-time 90 -o "$delivery_file" -w "%{http_code}" -X POST "$SYNORA_HUB_URL/internal/telegram/send" -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" --data-binary "$delivery_payload")"
+              if [ "$delivery_code" -lt 200 ] || [ "$delivery_code" -ge 300 ] || ! jq -e '.ok == true and .delivered == true' "$delivery_file" >/dev/null; then
+                delivery_error="$(jq -r '.error // empty' "$delivery_file" 2>/dev/null || true)"
+                rm -f "$delivery_file"
+                echo "::error::Telegram callback failed (HTTP $delivery_code): ${delivery_error:-delivery not confirmed}"
+                exit 1
+              fi
+
+              delivered_files="$(jq -r '.delivered_files // 0' "$delivery_file")"
+              failed_files="$(jq -c '.failed_files // []' "$delivery_file")"
+              rm -f "$delivery_file"
+              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="Manus result delivered to the originating Telegram chat. Files delivered: $delivered_files. File delivery warnings: $failed_files" >/dev/null
+              echo "Manus answer and supported files delivered to Telegram."
               exit 0
             fi
             sleep 15
