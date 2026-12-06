@@ -646,14 +646,21 @@ test("job lifecycle timestamps progress and terminal completion are recorded onc
   const first = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(completionPayload)
   }));
-  assert.equal((await first.json()).job.state, "completed");
+  assert.equal((await first.json()).job.state, "verifying");
   const second = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/completion", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...completionPayload, message: "Duplicate" })
   }));
   const duplicate = (await second.json()).job;
   assert.equal(duplicate.duplicateCompletion, true);
   assert.equal(duplicate.resultMessage, "Done");
-  assert.ok(duplicate.finishedAt);
+  assert.equal(duplicate.finishedAt, null);
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/verification", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "passed", checkedAt: Date.now(), checks: {}, warnings: [] })
+  }));
+  const finalized = (await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json()).job;
+  assert.ok(finalized.finishedAt);
+  assert.equal(finalized.state, "completed");
 });
 
 test("stale jobs endpoint lists only active jobs owned by the requesting chat", async () => {
@@ -789,7 +796,15 @@ test("completed text-provider jobs retain their project link and update project 
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ eventId: "provider:" + job.id, message: "Answer", provider: "gemini", model: "test-model", projectId: project.id })
   }));
-  const completed = (await response.json()).job;
+  const inFlight = (await response.json()).job;
+  assert.equal(inFlight.state, "verifying");
+  const savedDuringVerification = (await (await hub.fetch(new Request("https://hub-state/projects/" + project.id))).json()).project;
+  assert.equal(savedDuringVerification.state, "verifying");
+  await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/verification", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "passed", checkedAt: Date.now(), checks: {}, warnings: [] })
+  }));
+  const completed = (await (await hub.fetch(new Request("https://hub-state/jobs/" + job.id))).json()).job;
   const savedProject = (await (await hub.fetch(new Request("https://hub-state/projects/" + project.id))).json()).project;
   assert.equal(completed.projectId, project.id);
   assert.equal(savedProject.lastJobId, job.id);
