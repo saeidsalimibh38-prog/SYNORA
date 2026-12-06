@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   MAX_SELF_CORRECTION_ATTEMPTS,
   shouldRequestSelfCorrection,
-  buildSelfCorrectionPrompt
+  buildSelfCorrectionPrompt,
+  requestSelfCorrection
 } from "../src/self-correction.js";
 
 test("self-correction is requested only for non-passing reports within the retry limit", () => {
@@ -23,4 +24,58 @@ test("correction prompt returns concrete quality findings and preserves original
   assert.match(prompt, /Broken archive/);
   assert.match(prompt, /archiveIntegrity/);
   assert.match(prompt, /same task/i);
+});
+
+
+test("self-correction sends a concrete correction to the same Manus task and accepts its passing follow-up", async () => {
+  const calls = [];
+  let attempts = 0;
+  const first = await requestSelfCorrection({
+    request: "Build a test archive",
+    taskId: "existing-manus-task",
+    report: { status: "warning", warnings: ["Archive integrity not confirmed"], checks: { archiveIntegrity: false } },
+    attempts: 0,
+    claimCorrection: async () => ({ acquired: true, correction: { attempts: 1 } }),
+    sendCorrection: async (taskId, prompt) => calls.push({ taskId, prompt }),
+    markRequested: async detail => { attempts++; calls.push({ marked: "requested", detail }); },
+    markReview: async detail => calls.push({ marked: "review", detail })
+  });
+  assert.equal(first.requested, true);
+  assert.equal(first.attempt, 1);
+  assert.equal(calls[0].taskId, "existing-manus-task");
+  assert.match(calls[0].prompt, /Archive integrity not confirmed/);
+  assert.equal(calls[1].marked, "requested");
+  assert.equal(attempts, 1);
+
+  let claimCalled = false;
+  const followUp = await requestSelfCorrection({
+    request: "Build a test archive",
+    taskId: "existing-manus-task",
+    report: { status: "passed", warnings: [] },
+    attempts: 1,
+    claimCorrection: async () => { claimCalled = true; return { acquired: true }; },
+    sendCorrection: async () => { throw new Error("must_not_send"); },
+    markRequested: async () => {},
+    markReview: async () => {}
+  });
+  assert.equal(followUp.requested, false);
+  assert.equal(claimCalled, false);
+});
+
+test("self-correction marks uncertain same-task handoff for review without retrying", async () => {
+  const review = [];
+  await assert.rejects(() => requestSelfCorrection({
+    request: "Build a test archive",
+    taskId: "existing-manus-task",
+    report: { status: "failed", warnings: ["Required file missing"] },
+    attempts: 0,
+    claimCorrection: async () => ({ acquired: true, correction: { attempts: 1 } }),
+    sendCorrection: async taskId => {
+      assert.equal(taskId, "existing-manus-task");
+      throw new Error("network outcome uncertain");
+    },
+    markRequested: async () => {},
+    markReview: async detail => review.push(detail)
+  }), /network outcome uncertain/);
+  assert.deepEqual(review, ["network outcome uncertain"]);
 });
