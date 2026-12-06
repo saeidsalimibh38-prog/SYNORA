@@ -19,9 +19,10 @@ function gitSha(bytes) {
   ])).digest("hex");
 }
 
-function makeFetch() {
+function makeFetch(extraFiles = []) {
   const files = new Map([
-    ["experiments/PROJECT_INDEX.md", Buffer.from(indexText)]
+    ["experiments/PROJECT_INDEX.md", Buffer.from(indexText)],
+    ...extraFiles.map(([path, bytes]) => [path, Buffer.from(bytes)])
   ]);
   const writes = [];
   const blobs = new Map();
@@ -144,4 +145,30 @@ test("write-back rejects missing credentials and malformed task IDs", async () =
   await assert.rejects(() => writeManusProjectArtifacts({ GITHUB_ACTIONS_TOKEN: "x" }, {
     project: {}, taskId: "../unsafe", attachments: [{ url: "https://manus.example/a.txt" }]
   }), error => error.code === "WORKSPACE_WRITE_TASK_ID_INVALID");
+});
+
+test("write-back reuses an already verified Manus archive blob without downloading it again", async () => {
+  const archivedBytes = Buffer.from("Verified archived calculator source.\\n");
+  const archivedPath = "artifacts/manus/Task_12345678/abc123-01-source.txt";
+  const archivedSha = gitSha(archivedBytes);
+  const mock = makeFetch([[archivedPath, archivedBytes]]);
+  const result = await writeManusProjectArtifacts({ GITHUB_ACTIONS_TOKEN: "test-token" }, {
+    project: { name: "Existing Calculator", workspaceProjectId: "calculator" },
+    taskId: "Task_12345678",
+    attachments: [{
+      file_name: "source.txt", path: archivedPath, size_bytes: archivedBytes.length,
+      url: "https://manus.example/should-not-be-downloaded",
+      verification: { githubIntegrity: true, githubBlobSha: archivedSha, githubSizeBytes: archivedBytes.length,
+        sha256: createHash("sha256").update(archivedBytes).digest("hex") }
+    }],
+    fetchImpl: async (input, init = {}) => {
+      if (new URL(input).hostname === "manus.example") throw new Error("archive should be reused");
+      return mock.fetchImpl(input, init);
+    }
+  });
+  assert.equal(result.written, true);
+  assert.equal(result.files[0].rawPath, archivedPath);
+  assert.equal(mock.commits, 1);
+  const deliverable = mock.files.get("experiments/calculator/deliverables/Task_12345678/01-source.txt");
+  assert.equal(deliverable.sha, archivedSha);
 });

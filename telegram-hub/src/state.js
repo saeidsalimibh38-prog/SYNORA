@@ -213,10 +213,17 @@ export class HubState {
       const jobs = [];
       for (const [, job] of stored) {
         if (!job || job.chatId !== chatId || job.ownerId !== ownerId) continue;
-        if (["dispatching", "running", "verifying"].includes(job.state)
-          && !["waiting", "review", "completed"].includes(job.recoveryStatus)
+        const inferredWritebackPending = job.quality?.status === "warning"
+          && Array.isArray(job.quality?.warnings)
+          && job.quality.warnings.some(item => String(item).includes("synora-workspace"))
+          && Array.isArray(job.attachments) && job.attachments.length > 0;
+        const writebackPending = job.recoveryStatus === "writeback_pending" || inferredWritebackPending;
+        if ((writebackPending || (["dispatching", "running", "verifying"].includes(job.state)
+          && !["waiting", "review", "completed", "writeback_pending"].includes(job.recoveryStatus)))
           && now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) >= 5 * 60 * 1000) {
-          jobs.push({ id: job.id, state: job.state, provider: job.provider, taskId: job.taskId, createdAt: job.createdAt, updatedAt: job.updatedAt, lastProgressAt: job.lastProgressAt || job.updatedAt });
+          jobs.push({ id: job.id, state: job.state, provider: job.provider, taskId: job.taskId,
+            recoveryStatus: writebackPending ? "writeback_pending" : job.recoveryStatus,
+            createdAt: job.createdAt, updatedAt: job.updatedAt, lastProgressAt: job.lastProgressAt || job.updatedAt });
         }
       }
       jobs.sort((a, b) => Number(a.lastProgressAt || 0) - Number(b.lastProgressAt || 0));
@@ -769,17 +776,25 @@ export class HubState {
           if (!job) return { found: false };
           const now = Date.now();
           if (input.action === "claim") {
-            if (!["dispatching", "running", "verifying"].includes(job.state) || job.recoveryStatus === "review" || now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000) return { found: true, acquired: false, job };
+            const inferredWritebackPending = job.quality?.status === "warning"
+              && Array.isArray(job.quality?.warnings)
+              && job.quality.warnings.some(item => String(item).includes("synora-workspace"))
+              && Array.isArray(job.attachments) && job.attachments.length > 0;
+            const writebackPending = job.recoveryStatus === "writeback_pending" || inferredWritebackPending;
+            if ((!writebackPending && !["dispatching", "running", "verifying"].includes(job.state))
+              || job.recoveryStatus === "review"
+              || now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000) return { found: true, acquired: false, job };
+            if (writebackPending) job.recoveryStatus = "writeback_pending";
             if (job.recoveryLeaseUntil && Number(job.recoveryLeaseUntil) > now) return { found: true, acquired: false, job };
             job.recoveryLeaseUntil = now + 4 * 60 * 1000;
             job.recoveryAttempts = Number(job.recoveryAttempts || 0) + 1;
             job.lastRecoveryAt = now;
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "recovery_claimed", at: now }].slice(-30);
-          } else if (["running", "waiting", "review", "completed"].includes(input.action)) {
+          } else if (["running", "waiting", "review", "completed", "writeback_pending"].includes(input.action)) {
             job.recoveryLeaseUntil = null;
             job.recoveryStatus = input.action;
             job.recoveryDetail = String(input.detail || "").slice(0, 300);
-            if (["running", "waiting", "completed"].includes(input.action)) { job.lastProgressAt = now; job.updatedAt = now; }
+            if (["running", "waiting", "completed", "writeback_pending"].includes(input.action)) { job.lastProgressAt = now; job.updatedAt = now; }
             job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), { type: "recovery_" + input.action, at: now }].slice(-30);
           } else if (input.action === "release") {
             job.recoveryLeaseUntil = null;

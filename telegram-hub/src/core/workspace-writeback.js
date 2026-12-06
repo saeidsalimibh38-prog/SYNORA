@@ -180,6 +180,26 @@ export async function writeManusProjectArtifacts(env, {
   let total = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i] || {};
+    const filename = safeName(item.file_name || item.filename);
+    const path = taskFolder + "/" + String(i + 1).padStart(2, "0") + "-" + filename;
+    const archivedPath = String(item.path || "");
+    const archivedSha = String(item.verification?.githubBlobSha || "");
+    const archivedSize = Number(item.size_bytes || item.verification?.githubSizeBytes || 0);
+    const archivedEntry = archivedPath ? existing.get(archivedPath) : null;
+    // Reuse an already verified Manus archive blob; do not download/upload it again.
+    if (item.verification?.githubIntegrity === true && archivedEntry
+      && /^[0-9a-f]{40}$/i.test(archivedSha) && archivedEntry.sha === archivedSha
+      && Number(archivedEntry.size) === archivedSize && archivedSize > 0) {
+      const digest = String(item.verification.sha256 || "").slice(0, 64);
+      if (!/^[a-f0-9]{64}$/i.test(digest)) throw fail("WORKSPACE_ARCHIVED_SHA256_MISSING");
+      const current = existing.get(path);
+      if (current && (current.sha !== archivedSha || Number(current.size) !== archivedSize)) throw fail("WORKSPACE_FILE_ALREADY_EXISTS");
+      if (!current) pendingTree.set(path, { path, mode: "100644", type: "blob", sha: archivedSha });
+      written.push({ path, sha: archivedSha, size_bytes: archivedSize,
+        url: "https://github.com/" + REPOSITORY + "/blob/" + BRANCH + "/" + path,
+        rawPath: archivedPath, verified: true, sha256: digest, reused: Boolean(current) });
+      continue;
+    }
     let url;
     try { url = new URL(String(item.url || "")); } catch { throw fail("WORKSPACE_ATTACHMENT_URL_INVALID"); }
     if (url.protocol !== "https:" || url.username || url.password) throw fail("WORKSPACE_ATTACHMENT_URL_INVALID");
@@ -192,15 +212,11 @@ export async function writeManusProjectArtifacts(env, {
     if (!bytes.length || bytes.length > 15 * 1024 * 1024) throw fail("WORKSPACE_ATTACHMENT_SIZE_INVALID");
     total += bytes.length;
     if (total > 40 * 1024 * 1024) throw fail("WORKSPACE_ATTACHMENTS_TOTAL_TOO_LARGE");
-    const filename = safeName(item.file_name || item.filename);
-    const validation = await validateArtifact({
-      fileName: filename, mimeType: response.headers.get("content-type") || item.mime_type || "application/octet-stream", bytes
-    });
+    const validation = await validateArtifact({ fileName: filename, mimeType: response.headers.get("content-type") || item.mime_type || "application/octet-stream", bytes });
     if (!validation.ok) throw fail("WORKSPACE_ATTACHMENT_VALIDATION_FAILED");
     const digest = String(validation.sha256 || await gitBlobSha(bytes)).slice(0, 64);
     const rawPath = "artifacts/manus/" + safeTaskId + "/" + digest.slice(0, 12) + "-" + String(i + 1).padStart(2, "0") + "-" + filename;
     const rawSaved = await writeNew(rawPath, bytes, "Archive raw Manus output " + filename + " for task " + safeTaskId);
-    const path = taskFolder + "/" + String(i + 1).padStart(2, "0") + "-" + filename;
     const saved = await writeNew(path, bytes, "Archive Manus deliverable " + filename + " for task " + safeTaskId);
     written.push({ ...saved, rawPath: rawSaved.path, verified: true, sha256: digest });
   }

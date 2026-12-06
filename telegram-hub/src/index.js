@@ -1627,7 +1627,9 @@ async function handleManusWebhook(request, env) {
       const warnings = qualityReport.warnings;
       if (qualityStatus !== "failed" && archiveVerified && !correctionExhausted && finalAttachments.length && job.projectId) {
         try {
-          await persistManusWorkspaceArtifacts(env, job, taskId, finalAttachments);
+          const committedBySource = new Map(committedAttachments.map(item => [String(item.sourceUrl || ""), item]));
+          const finalCommittedForWorkspace = finalAttachments.map(item => committedBySource.get(String(item.url || ""))).filter(Boolean);
+          await persistManusWorkspaceArtifacts(env, job, taskId, finalCommittedForWorkspace);
         } catch (error) {
           const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_FAILED").slice(0, 180);
           warnings.push("ثبت خروجی در synora-workspace انجام نشد: " + detail);
@@ -1677,6 +1679,11 @@ async function handleManusWebhook(request, env) {
       // This is the terminal transition. Persist final quality only after all
       // Telegram sends/receipts and Workspace write-back have finished.
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
+      if (warnings.some(item => String(item).includes("synora-workspace")) && committedAttachments.length) {
+        await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+          action: "writeback_pending", detail: "Verified archive is retained; retry workspace persistence without rerunning Manus."
+        });
+      }
     }
     await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/done", "POST", {});
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
@@ -2799,7 +2806,10 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   let qualityStatus = !message && !sourceAttachments.length ? "failed" : warnings.length ? "warning" : "passed";
   if (qualityStatus !== "failed" && archiveVerified && sourceAttachments.length && job.projectId) {
     try {
-      await persistManusWorkspaceArtifacts(env, job, taskId, selectFinalManusAttachments(sourceAttachments));
+      const selectedSources = selectFinalManusAttachments(sourceAttachments);
+      const committedBySource = new Map(committedAttachments.map(item => [String(item.sourceUrl || ""), item]));
+      const selectedCommitted = selectedSources.map(item => committedBySource.get(String(item.url || ""))).filter(Boolean);
+      await persistManusWorkspaceArtifacts(env, job, taskId, selectedCommitted);
     } catch (error) {
       warnings.push("ثبت خروجی بازیابی‌شده در synora-workspace انجام نشد: "
         + String(error?.code || error?.message || "WORKSPACE_WRITEBACK_FAILED").slice(0, 180));
@@ -2832,7 +2842,8 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     archiveVerified, telegramDelivered, artifactError: null,
     deliveryFailures: failures.slice(0, 10), warnings
   });
-  return { state: qualityStatus, eventId };
+  const workspaceWritebackPending = warnings.some(item => item.includes("synora-workspace"));
+  return { state: workspaceWritebackPending ? "writeback_pending" : qualityStatus, eventId };
 }
 
 async function runSafeRecovery(env) {
@@ -2844,6 +2855,25 @@ async function runSafeRecovery(env) {
     if (!claim.acquired) continue;
     const job = claim.job;
     try {
+      const workspacePending = job.recoveryStatus === "writeback_pending"
+        || (job.quality?.status === "warning"
+          && Array.isArray(job.quality?.warnings)
+          && job.quality.warnings.some(item => String(item).includes("synora-workspace"))
+          && Array.isArray(job.attachments) && job.attachments.length > 0);
+      if (workspacePending) {
+        try {
+          const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, job.attachments || []);
+          if (!saved?.written) throw new Error("WORKSPACE_WRITEBACK_NO_FILES");
+          await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+            action: "completed", detail: "Workspace write-back recovered from verified GitHub blobs; Manus was not rerun."
+          });
+          await telegramSend(env, job.chatId, "✅ ذخیره‌سازی بازیابی شد. خروجی همان Task در شاخه synora-workspace ثبت شد. Commit: " + saved.commit);
+        } catch (error) {
+          const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_RECOVERY_FAILED").replace(/[\r\n]+/g, " ").slice(0, 220);
+          await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "writeback_pending", detail });
+        }
+        continue;
+      }
       if (!job.taskId) {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: "No stored Task ID; dispatch outcome is ambiguous and automatic resubmission is unsafe." });
         await telegramSend(env, job.chatId, "⚠️ یک درخواست نیمه‌تمام پیدا شد، اما شناسهٔ Task ثبت نشده است. برای جلوگیری از اجرای تکراری، آن را خودکار دوباره ارسال نکردم. لطفاً با /status و شناسهٔ درخواست پیگیری کن.");
@@ -2861,13 +2891,15 @@ async function runSafeRecovery(env) {
         const result = await deliverRecoveredManusTask(env, job, job.taskId, detail);
         const recoveryAction = result.state === "waiting" ? "waiting"
           : result.state === "correction_requested" ? "running"
-            : result.state === "review" ? "review" : "completed";
+            : result.state === "review" ? "review"
+              : result.state === "writeback_pending" ? "writeback_pending" : "completed";
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
           action: recoveryAction,
           detail: result.state === "waiting" ? "Existing Manus task is waiting for user input."
             : result.state === "correction_requested" ? "Same-task self-correction was requested; waiting for Manus to resume."
               : result.state === "review" ? "Recovered result failed quality checks and requires review."
-                : "Recovered final result from the existing Manus task."
+                : result.state === "writeback_pending" ? "Verified output retained; workspace write-back will retry without rerunning Manus."
+                  : "Recovered final result from the existing Manus task."
         });
       } else {
         await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", { action: "review", detail: status ? "Unrecognized Manus task status requires review: " + status : "Manus task status unavailable." });
