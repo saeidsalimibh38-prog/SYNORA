@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - integration/synora-unified
+      - rebuild/telegram-hub-v1
       - synora-web-worker
       - synora-image-integration-20261202
       - fix/video-template-newline-stage-1
