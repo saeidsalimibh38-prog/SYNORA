@@ -415,9 +415,19 @@ async function submitToManus(job, env, project, attachmentDocument = null) {
   if (!claim.acquired) return claim.job;
   try {
     const uploaded = attachmentDocument ? await uploadTelegramDocumentToManus(env, attachmentDocument) : null;
-    const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {});
+    let workspaceProject = null;
+    if (project?.workspaceProjectId) {
+      workspaceProject = await createWorkspaceGateway(env).getProject(project.workspaceProjectId);
+      if (workspaceProject.project_id !== project.workspaceProjectId
+        || workspaceProject.repository !== "saeidsalimibh38-prog/SYNORA"
+        || workspaceProject.branch !== "synora-workspace"
+        || workspaceProject.path !== "experiments/" + project.workspaceProjectId + "/") {
+        throw new Error("WORKSPACE_PROJECT_IDENTITY_MISMATCH");
+      }
+    }
+    const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {}, workspaceProject);
     const taskText = uploaded ? buildAttachmentTaskPrompt(projectPrompt, uploaded.filename) : projectPrompt;
-    if (project) {
+    if (project && !project.workspaceProjectId) {
       const thread = await appendTelegramProjectIssueUpdate(env, {
         project, job, chatId: job.chatId, ownerId: job.ownerId, text: job.text
       });
@@ -626,7 +636,9 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
   if (armedContinuation && !parsed.explicit && !requestedProvider && !attachmentDocument) {
     const pinnedProvider = routedProject.provider || (routedProject.taskId ? "manus" : null);
-    if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
+    if (routedProject.workspaceProjectId && !routedProject.taskId) {
+      plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.build", reason: "workspace_project_selected", expectedOutputs: ["source_project"] };
+    } else if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
     else if (["gemini", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
     else if (routedProject.githubIssueNumber && listProviders(env).some(item => item.id === "manus" && item.available)) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.start", reason: "github_project_selected" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
@@ -1377,6 +1389,34 @@ async function handleTelegramCallback(query, env) {
     }
     return;
   }
+  if (data.startsWith("workspace:select:")) {
+    const slug = data.slice("workspace:select:".length);
+    try {
+      const workspaceProject = await createWorkspaceGateway(env).getProject(slug);
+      const selected = await stateRequest(env, "/projects/workspace/select", "POST", {
+        chatId, ownerId, projectId: workspaceProject.project_id, name: workspaceProject.name
+      });
+      await telegramEdit(env, chatId, message.message_id,
+        "📌 پروژه Workspace به پروژه فعال SYNORA متصل شد.\n\n" +
+        "نام: " + selected.project.name + "\n" +
+        "شناسه: " + selected.project.workspaceProjectId + "\n" +
+        "مخزن: " + selected.project.workspaceRepo + "\n" +
+        "شاخه: " + selected.project.workspaceBranch + "\n" +
+        "مسیر: " + selected.project.workspacePath + "\n\n" +
+        (selected.reused ? "پروژه قبلی بازیابی و فعال شد." : "پیوند پروژه ایجاد شد.") +
+        "\n\nبرای شروع یا ادامه، درخواست بعدی‌ات را در همین گفتگو بنویس. SYNORA اطلاعات فعلی Workspace را می‌خواند و آن را به Manus می‌دهد. دسترسی نوشتن به Workspace هنوز فعال نیست.",
+        sectionKeyboard([
+          [{ text: "▶️ فعال‌سازی ادامه پروژه", callback_data: "project:continue:" + selected.project.id }],
+          [{ text: "📁 فهرست پروژه‌های من", callback_data: "project:list" }],
+          [{ text: "🗂 بازگشت به Workspace", callback_data: "workspace:list" }]
+        ]));
+    } catch (error) {
+      await telegramEdit(env, chatId, message.message_id,
+        "اتصال پروژه Workspace ناموفق بود. کد خطا: " + String(error?.code || error?.message || "WORKSPACE_LINK_FAILED"),
+        sectionKeyboard([[{ text: "↩️ بازگشت به Workspace", callback_data: "workspace:list" }]]));
+    }
+    return;
+  }
   if (data.startsWith("workspace:detail:")) {
     const slug = data.slice("workspace:detail:".length);
     try {
@@ -1404,6 +1444,7 @@ async function handleTelegramCallback(query, env) {
         "این اطلاعات فقط خوانده شده‌اند؛ هیچ فایلی تغییر نکرده است."
       ];
       await telegramEdit(env, chatId, message.message_id, lines.join("\n").slice(0, 9000), sectionKeyboard([
+        [{ text: "📌 استفاده به‌عنوان پروژه فعال SYNORA", callback_data: "workspace:select:" + project.project_id }],
         [{ text: "↩️ بازگشت به فهرست Workspace", callback_data: "workspace:list" }]
       ]));
     } catch (error) {
