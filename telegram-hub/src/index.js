@@ -898,6 +898,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     stateRequest(env, "/projects" + query)
   ]);
   let projectResolution = resolveProjectForRequest({ text, projects: projectsBeforeRoute.projects || [], activeProject: activeBeforeRoute.project || null });
+  let replyParentJob = null;
   // A reply to SYNORA's tracked progress message is an explicit continuation signal.
   // Resolve only within the same owner and chat; unrelated replies remain ordinary requests.
   const repliedMessageId = Number(message.reply_to_message?.message_id || 0);
@@ -906,6 +907,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
       + "&ownerId=" + encodeURIComponent(message.from.id) + "&messageId=" + encodeURIComponent(repliedMessageId)).catch(() => null);
     const parentJob = linked?.job || null;
     if (parentJob) {
+      replyParentJob = parentJob;
       // Text-provider jobs are linked to their conversation through project.lastJobId;
       // unlike Manus jobs, they do not receive projectId during task dispatch.
       let linkedProject = (projectsBeforeRoute.projects || []).find(item =>
@@ -1030,7 +1032,21 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   } else if (activeBeforeRoute.project?.id !== textProject.id) {
     await stateRequest(env, "/projects/" + encodeURIComponent(textProject.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
   }
-  const history = Array.isArray(textProject.conversation) ? textProject.conversation : [];
+  const storedHistory = Array.isArray(textProject.conversation) ? textProject.conversation : [];
+  // A reply must carry the exact parent exchange even if project history was
+  // stale, truncated, or its persistence raced with Telegram delivery.
+  // This is the authoritative context for cross-provider continuation.
+  const history = [...storedHistory];
+  if (replyParentJob && String(replyParentJob.resultMessage || "").trim()) {
+    const parentAnswer = String(replyParentJob.resultMessage).trim();
+    const alreadyPresent = history.some(item =>
+      item?.role === "assistant" && String(item.content || "").trim() === parentAnswer);
+    if (!alreadyPresent) {
+      const parentRequest = String(replyParentJob.text || "").trim();
+      if (parentRequest) history.push({ role: "user", content: parentRequest });
+      history.push({ role: "assistant", content: parentAnswer });
+    }
+  }
   const modelOverride = textProject.provider === provider ? textProject.model || null : null;
   await updateCoordinatorTask(env, saved.job.id, "analyze", "running", "تحلیل درخواست و تعیین مسیر اجرا آغاز شد.");
   await updateCoordinatorTask(env, saved.job.id, "analyze", "completed", "درخواست و مسیر اجرا توسط SYNORA تحلیل شد.");
