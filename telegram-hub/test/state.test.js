@@ -1325,6 +1325,24 @@ test("reply-to message lookup finds the tracked job across all Durable Object pa
   assert.equal(body.job.ownerId, "42");
 });
 
+test("reply-to message lookup resolves a final delivered text chunk by its receipt", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  storage.data.set("job:groq-response", {
+    id: "groq-response", chatId: "-1001", ownerId: "42",
+    provider: "groq", statusMessageId: 111, updatedAt: 20
+  });
+  storage.data.set("delivery:provider:groq-response:result:part:1", {
+    state: "done", receipt: { messageId: 987, chatId: "-1001", kind: "text" }
+  });
+  const response = await hub.fetch(new Request(
+    "https://hub-state/jobs/by-message?chatId=-1001&ownerId=42&messageId=987"
+  ));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.job.id, "groq-response");
+});
+
 test("reply-to message lookup rejects invalid IDs and unrelated messages", async () => {
   const storage = new MemoryStorage();
   const hub = new HubState({ storage });
