@@ -906,9 +906,12 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
       + "&ownerId=" + encodeURIComponent(message.from.id) + "&messageId=" + encodeURIComponent(repliedMessageId)).catch(() => null);
     const parentJob = linked?.job || null;
     if (parentJob) {
+      // Text-provider jobs are linked to their conversation through project.lastJobId;
+      // unlike Manus jobs, they do not receive projectId during task dispatch.
       let linkedProject = (projectsBeforeRoute.projects || []).find(item =>
         (parentJob.projectId && item.id === parentJob.projectId)
-        || (parentJob.taskId && item.taskId === parentJob.taskId)) || null;
+        || (parentJob.taskId && item.taskId === parentJob.taskId)
+        || (item.lastJobId && item.lastJobId === parentJob.id)) || null;
       if (!linkedProject && parentJob.projectId) {
         const fetched = await stateRequest(env, "/projects/" + encodeURIComponent(parentJob.projectId)
           + "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id)).catch(() => null);
