@@ -8,6 +8,26 @@ export class HubState {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/guardian" && request.method === "GET") {
+      return json({ ok: true, report: (await this.ctx.storage.get("guardian:last")) || null });
+    }
+    if (url.pathname === "/guardian" && request.method === "POST") {
+      let input;
+      try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      if (!input || !Number.isFinite(Number(input.checkedAt)) || !input.checks || typeof input.checks !== "object") {
+        return json({ ok: false, error: "invalid_guardian_report" }, 400);
+      }
+      const report = {
+        checkedAt: Number(input.checkedAt),
+        status: input.status === "healthy" ? "healthy" : "degraded",
+        repository: "saeidsalimibh38-prog/SYNORA",
+        checks: input.checks,
+        errors: Array.isArray(input.errors) ? input.errors.slice(0, 10).map(item => String(item).slice(0, 100)) : [],
+        durationMs: Math.max(0, Math.min(120000, Number(input.durationMs) || 0))
+      };
+      await this.ctx.storage.put("guardian:last", report);
+      return json({ ok: true, stored: true, report });
+    }
     const diagnosticMatch = url.pathname.match(/^\/diagnostics\/([^/]+)$/);
     if (diagnosticMatch) {
       const taskId = decodeURIComponent(diagnosticMatch[1]).slice(0, 160);
