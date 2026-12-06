@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ماشین‌حساب هوشمند ساده، سریع و واکنش‌گرا">
+  <title>ماشین‌حساب هوشمند</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="calculator" aria-labelledby="app-title">
+    <header class="calculator__header">
+      <p class="eyebrow">SYNORA · EXPERIMENT</p>
+      <h1 id="app-title">ماشین‌حساب هوشمند</h1>
+    </header>
+
+    <section class="display" aria-live="polite" aria-atomic="true">
+      <div id="expression" class="display__expression" aria-label="عبارت محاسبه"></div>
+      <div id="result" class="display__result" aria-label="نتیجه محاسبه">0</div>
+    </section>
+
+    <section class="keypad" aria-label="کلیدهای ماشین‌حساب">
+      <button class="key key--secondary" type="button" data-action="clear" aria-label="پاک کردن کامل">AC</button>
+      <button class="key key--secondary" type="button" data-action="delete" aria-label="حذف آخرین رقم">⌫</button>
+      <button class="key key--secondary" type="button" data-action="sign" aria-label="تغییر علامت">±</button>
+      <button class="key key--operator" type="button" data-operator="/" aria-label="تقسیم">÷</button>
+
+      <button class="key" type="button" data-digit="7">۷</button>
+      <button class="key" type="button" data-digit="8">۸</button>
+      <button class="key" type="button" data-digit="9">۹</button>
+      <button class="key key--operator" type="button" data-operator="*" aria-label="ضرب">×</button>
+
+      <button class="key" type="button" data-digit="4">۴</button>
+      <button class="key" type="button" data-digit="5">۵</button>
+      <button class="key" type="button" data-digit="6">۶</button>
+      <button class="key key--operator" type="button" data-operator="-" aria-label="تفریق">−</button>
+
+      <button class="key" type="button" data-digit="1">۱</button>
+      <button class="key" type="button" data-digit="2">۲</button>
+      <button class="key" type="button" data-digit="3">۳</button>
+      <button class="key key--operator" type="button" data-operator="+" aria-label="جمع">+</button>
+
+      <button class="key key--wide" type="button" data-digit="0">۰</button>
+      <button class="key" type="button" data-action="decimal" aria-label="ممیز">.</button>
+      <button class="key key--equals" type="button" data-action="equals" aria-label="مساوی">=</button>
+    </section>
+    <p class="hint">برای ورود سریع، از صفحه‌کلید هم استفاده کنید.</p>
+  </main>
+  <script type="module" src="script.js"></script>
+</body>
+</html>
