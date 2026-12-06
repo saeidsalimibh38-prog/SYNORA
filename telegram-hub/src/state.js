@@ -153,6 +153,60 @@ export class HubState {
       return json({ ok: true, jobs: jobs.slice(0, 20) });
     }
 
+    if (url.pathname === "/projects/workspace/select" && request.method === "POST") {
+      let input;
+      try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      const chatId = String(input.chatId || "");
+      const ownerId = String(input.ownerId || "");
+      const slug = String(input.projectId || "").trim().toLowerCase();
+      const name = String(input.name || "").trim().slice(0, 100);
+      if (!chatId || !ownerId) return json({ ok: false, error: "invalid_project_owner" }, 400);
+      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !name) return json({ ok: false, error: "invalid_workspace_project" }, 400);
+      const now = Date.now();
+      const result = await this.ctx.storage.transaction(async txn => {
+        const listKey = "projects:" + chatId + ":" + ownerId;
+        const ids = await txn.get(listKey) || [];
+        let project = null;
+        for (const id of ids) {
+          const candidate = await txn.get("project:" + id);
+          if (candidate && candidate.chatId === chatId && candidate.ownerId === ownerId
+            && candidate.workspaceRepo === "saeidsalimibh38-prog/SYNORA"
+            && candidate.workspaceBranch === "synora-workspace"
+            && candidate.workspaceProjectId === slug) {
+            project = candidate;
+            break;
+          }
+        }
+        if (!project) {
+          project = {
+            id: crypto.randomUUID(), chatId, ownerId, name,
+            taskId: null, taskUrl: null, githubIssueNumber: null, githubIssueUrl: null,
+            provider: "manus", model: null, conversation: [], lastAgent: "manus",
+            state: "new", lastJobId: null,
+            workspaceRepo: "saeidsalimibh38-prog/SYNORA",
+            workspaceBranch: "synora-workspace",
+            workspaceProjectId: slug,
+            workspacePath: "experiments/" + slug + "/",
+            createdAt: now, updatedAt: now
+          };
+          ids.unshift(project.id);
+        } else {
+          project.name = name;
+          project.workspaceRepo = "saeidsalimibh38-prog/SYNORA";
+          project.workspaceBranch = "synora-workspace";
+          project.workspaceProjectId = slug;
+          project.workspacePath = "experiments/" + slug + "/";
+          project.updatedAt = now;
+        }
+        project.continuationArmed = true;
+        await txn.put(listKey, ids.slice(0, 50));
+        await txn.put("project:" + project.id, project);
+        await txn.put("activeProject:" + chatId + ":" + ownerId, project.id);
+        return { project, reused: Boolean(ids.length && ids.includes(project.id) && project.createdAt !== now) };
+      });
+      return json({ ok: true, ...result });
+    }
+
     if (url.pathname === "/projects/new" && request.method === "POST") {
       let input;
       try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
