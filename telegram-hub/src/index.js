@@ -2,7 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
 import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
-import { planCoreRequest, resolveProjectForRequest, buildExecutionWorkflow } from "./core/index.js";
+import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
@@ -627,13 +627,7 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     else if (routedProject.githubIssueNumber && listProviders(env).some(item => item.id === "manus" && item.available)) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.start", reason: "github_project_selected" };
     else throw new Error("PROJECT_PROVIDER_NOT_AVAILABLE");
   }
-  plan = {
-    ...plan,
-    execution: {
-      ...(plan.execution || {}),
-      workflow: buildExecutionWorkflow({ intent: plan.intent, route: plan.route, expectedOutputs: plan.expectedOutputs || [] })
-    }
-  };
+  plan = prepareCoreExecution(plan);
   const saved = await stateRequest(env, "/intake", "POST", {
     updateId: update.update_id, chatId: message.chat.id, ownerId: message.from.id, text, plan,
     inputAttachments: attachmentDocument ? [{ fileName: safeTelegramFilename(attachmentDocument.file_name || "telegram-attachment.bin"), mimeType: String(attachmentDocument.mime_type || "application/octet-stream").slice(0, 120), sizeBytes: Math.max(0, Number(attachmentDocument.file_size) || 0) }] : []
