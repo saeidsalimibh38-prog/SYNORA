@@ -1428,7 +1428,7 @@ async function handleTelegramCallback(query, env) {
       await telegramSend(env, chatId, "هنوز گفتگویی در این پروژه ذخیره نشده است.");
       return;
     }
-    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\\n\\n");
+    const transcript = entries.map((item, index) => (item.role === "assistant" ? "🤖 پاسخ" : "👤 درخواست") + " " + (index + 1) + ":\\n" + String(item.content || "")).join("\n\n");
     await telegramSendLongText(env, chatId, "🗂 تاریخچه پروژه: " + project.name + "\\nعامل: " + project.provider + (project.model ? " · مدل: " + project.model : "") + "\\n\\n" + transcript, "");
     return;
   }
