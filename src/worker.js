@@ -1967,7 +1967,24 @@ async function handleBridge(request, env, url) {
         !body.startsWith("<!-- SYNORA_MANUS_REQUEST -->")) {
       return json({ ok: false, error: "This issue is not a valid SYNORA bridge request." }, 400);
     }
-    const prompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").replace("<!-- SYNORA_MANUS_PDF_TEST -->", "").replace("<!-- SYNORA_MANUS_ZIP_TEST -->", "").trim();
+    const userPrompt = body.slice("<!-- SYNORA_MANUS_REQUEST -->".length).replace("<!-- SYNORA_MANUS_FILE_TEST -->", "").replace("<!-- SYNORA_MANUS_PDF_TEST -->", "").replace("<!-- SYNORA_MANUS_ZIP_TEST -->", "").trim();
+    const workspacePolicy = [
+      "SYNORA PERSISTENT WORKSPACE POLICY (MANDATORY):",
+      "- Repository: saeidsalimibh38-prog/SYNORA",
+      "- Always use the existing branch: synora-workspace. Do not create another branch.",
+      "- Fetch and inspect the latest synora-workspace before making changes.",
+      "- Keep each independent project in its own descriptive folder under experiments/<project-name>/; preserve existing projects.",
+      "- Commit and push completed work to synora-workspace.",
+      "- Never write project changes to main. Do not create or merge a pull request unless the user explicitly requests it.",
+      "- Do not deploy or modify Cloudflare, production services, secrets, bindings, KV, Durable Objects, or webhook settings.",
+      "- Read AGENTS.md on synora-workspace and follow its repository rules.",
+      "- Run relevant tests and verify deliverables. In the final report include branch, commit SHA, changed paths, tests, and verified artifact links.",
+      "- If the request explicitly asks to modify SYNORA's core application rather than create a separate project, stop and explain the intended core files before making changes.",
+      "",
+      "USER REQUEST:",
+      userPrompt
+    ].join("\n");
+    const prompt = workspacePolicy;
     if (!prompt || prompt.length > 30000) {
       return json({ ok: false, error: "The request must contain 1–30000 characters." }, 400);
     }
