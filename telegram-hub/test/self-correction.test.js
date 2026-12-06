@@ -84,7 +84,7 @@ test("self-correction marks uncertain same-task handoff for review without retry
     markRequested: async () => {},
     markReview: async detail => review.push(detail)
   }), /network outcome uncertain/);
-  assert.deepEqual(review, ["network outcome uncertain"]);
+  assert.deepEqual(review, ["MANUS_CORRECTION_SEND_UNCERTAIN: network outcome uncertain"]);
 });
 
 
