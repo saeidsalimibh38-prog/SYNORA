@@ -417,3 +417,62 @@ test("Manus artifact archive isolates per-file failures and continues archiving 
     assert.ok(calls.some(item => item.options.method === "PUT" && item.url.includes("good.txt")));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("Manus SHA-256 sidecars are matched against the paired ZIP regardless of attachment order", async () => {
+  const originalFetch = globalThis.fetch;
+  const zipBytes = new Uint8Array(22);
+  new DataView(zipBytes.buffer).setUint32(0, 0x06054b50, true);
+  const digestBytes = await crypto.subtle.digest("SHA-256", zipBytes);
+  const actualDigest = Array.from(new Uint8Array(digestBytes), byte => byte.toString(16).padStart(2, "0")).join("");
+  let sidecarBytes = new TextEncoder().encode(actualDigest + "  output.zip\\n");
+
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target === "https://files.example/output.zip") {
+      return new Response(zipBytes, { status: 200, headers: { "content-type": "application/zip" } });
+    }
+    if (target === "https://files.example/output.zip.sha256") {
+      return new Response(sidecarBytes, { status: 200, headers: { "content-type": "text/plain" } });
+    }
+    if (target.includes("api.github.com/repos/") && options.method === "PUT") {
+      const body = JSON.parse(options.body);
+      const bytes = new Uint8Array(Buffer.from(body.content, "base64"));
+      const header = new TextEncoder().encode("blob " + bytes.length + "\\0");
+      const payload = new Uint8Array(header.length + bytes.length);
+      payload.set(header);
+      payload.set(bytes, header.length);
+      const blobDigest = await crypto.subtle.digest("SHA-1", payload);
+      const blobSha = Array.from(new Uint8Array(blobDigest), byte => byte.toString(16).padStart(2, "0")).join("");
+      return new Response(JSON.stringify({
+        content: { html_url: "https://github.com/file", sha: blobSha, size: bytes.length }
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected fetch: " + target);
+  };
+
+  try {
+    const run = (taskId) => saveManusAttachmentsToGitHub(
+      { GITHUB_ACTIONS_TOKEN: "test-token" },
+      taskId,
+      [
+        { file_name: "output.zip.sha256", url: "https://files.example/output.zip.sha256" },
+        { file_name: "output.zip", url: "https://files.example/output.zip" }
+      ],
+      "rebuild/telegram-hub-v1"
+    );
+
+    const valid = await run("task_checksum_valid");
+    assert.equal(valid[0].verification.ok, true);
+    assert.equal(valid[0].verification.checks.sha256Matches, true);
+    assert.equal(valid[0].verification.checks.sha256TargetPresent, true);
+
+    sidecarBytes = new TextEncoder().encode("0".repeat(64) + "  output.zip\\n");
+    const invalid = await run("task_checksum_invalid");
+    assert.equal(invalid[0].verification.githubIntegrity, true);
+    assert.equal(invalid[0].verification.checks.sha256Matches, false);
+    assert.equal(invalid[0].verification.ok, false);
+    assert.equal(invalid[0].verification.error, "MANUS_SHA256_SIDECAR_MISMATCH");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
