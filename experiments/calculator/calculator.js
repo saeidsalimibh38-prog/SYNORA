@@ -32,10 +32,11 @@ export function toggleSign(value) {
   return value.startsWith('-') ? value.slice(1) : `-${value}`;
 }
 
-function createCalculator() {
+export function createCalculator() {
   const display = document.querySelector('#display');
   const expressionDisplay = document.querySelector('#expression');
   const status = document.querySelector('#status');
+  if (!display || !expressionDisplay) return false;
   let current = '0';
   let stored = null;
   let operation = null;
@@ -163,6 +164,7 @@ function createCalculator() {
     else if (event.key === '/') { event.preventDefault(); chooseOperation('divide'); }
   });
   render();
+  return true;
 }
 
-if (typeof document !== 'undefined') createCalculator();
+if (typeof document !== 'undefined' && document.querySelector('#display')) createCalculator();
