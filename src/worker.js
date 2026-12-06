@@ -2059,6 +2059,7 @@ async function handleBridge(request, env, url) {
         issue_number: issueNumber,
         task_id: saved.task_id,
         answer: saved.answer,
+        attachments: Array.isArray(saved.attachments) ? saved.attachments : [],
         cached: true,
         diagnostics: { cached: true }
       });
@@ -2070,8 +2071,24 @@ async function handleBridge(request, env, url) {
     const answer = finalMessage && typeof finalMessage.content === "string" && finalMessage.content.trim()
       ? finalMessage.content
       : null;
-    if (answer) {
-      saved.answer = answer;
+    const attachments = finalMessage && Array.isArray(finalMessage.attachments)
+      ? finalMessage.attachments.map(file => {
+          const info = classifyManusGenericAttachment(file);
+          const sizeBytes = Number(file?.size_bytes ?? file?.size ?? 0);
+          return info && typeof file?.url === "string" && isAllowedManusAttachmentUrl(file.url) &&
+            (!Number.isFinite(sizeBytes) || sizeBytes <= 15 * 1024 * 1024)
+            ? {
+                url: file.url,
+                filename: safeManusFilename(file.filename || info.filename, info.filename),
+                mime_type: info.mimeType,
+                size_bytes: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0
+              }
+            : null;
+        }).filter(Boolean).slice(0, 4)
+      : [];
+    if (answer || attachments.length) {
+      if (answer) saved.answer = answer;
+      saved.attachments = attachments;
       saved.answer_cached_at = Date.now();
       await putBridgeRecord(env, issueNumber, "bridge:issue:v1:" + issueNumber, JSON.stringify(saved), 60 * 60 * 24 * 7);
     }
@@ -2080,11 +2097,13 @@ async function handleBridge(request, env, url) {
       issue_number: issueNumber,
       task_id: saved.task_id,
       answer,
-      cached: Boolean(answer),
+      attachments,
+      cached: Boolean(answer || attachments.length),
       diagnostics: {
         messages_checked: messages.length,
         assistant_messages_seen: messages.filter(item => item && item.assistant_message).length,
         last_delivery_kind: finalMessage ? finalMessage.delivery_kind : null,
+        attachment_count: attachments.length,
         has_more: Boolean(result.has_more)
       }
     });
