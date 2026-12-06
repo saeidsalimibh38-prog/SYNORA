@@ -50,3 +50,18 @@ No Production Worker, Production Telegram webhook, Production binding, KV namesp
 - The scheduled trigger runs every 10 minutes **only after this workflow is present on the repository's default branch**. On `integration/synora-unified`, `workflow_dispatch` is available for controlled manual runs, but the schedule is not active until the workflow is merged into the default branch. No merge is performed as part of this work.
 - Recovery never creates a new Manus task. If the existing task has no final answer yet, its ledger remains in progress and a later recovery pass can check again.
 - Telegram result forwarding remains text-only. The delivery stage is therefore `needs_verification`, not completed file delivery.
+
+## Stage-specific Telegram file delivery
+
+The Preview result-delivery workflow now reads the cached Manus result and can send supported output attachments to Telegram using `sendDocument`.
+
+- Supported generic result types are those classified by the Worker (ZIP, APK, JSON, TXT and LOG); maximum four files, 15 MiB per file.
+- Each confirmed Telegram message ID is stored in `ledger.delivery_receipt`. A retry skips the text or files already confirmed, so a definite rejection can resume at the failed item rather than resend earlier items.
+- The delivery stage is marked `completed` only after Telegram confirms the result text and every available attachment. If Telegram rejects a request, the stage is `failed`; if the network outcome is ambiguous, it becomes `needs_verification` and automatic retry is blocked to avoid duplicates.
+- A failed delivery can be resumed with the workflow's manual `workflow_dispatch` input `issue_number`. The workflow fetches the owner-created execution issue and canonical result comment, then resumes from stored receipts.
+- GitHub requires a workflow to exist on the repository's default branch before scheduled or manually dispatched runs can be started. This Preview branch has not been merged, so this workflow is not live for real Telegram delivery yet.
+- No live Telegram send was performed during implementation.
+
+## Recovery boundary
+
+Recovery is stage-specific only for the Telegram delivery path at this point. It does not automatically resubmit failed Manus tasks, rebuild missing artifacts, or restart verification. Ambiguous Telegram sends intentionally require human review rather than risking duplicate messages.
