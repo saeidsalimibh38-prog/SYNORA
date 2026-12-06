@@ -36,6 +36,30 @@ export class HubState {
       });
       return json({ ok: true, stored: true, report, ...result });
     }
+    if (url.pathname === "/guardian/auto-run" && request.method === "GET") {
+      return json({ ok: true, latest: (await this.ctx.storage.get("guardian:auto:last")) || null,
+        history: (await this.ctx.storage.get("guardian:auto:history")) || [] });
+    }
+    if (url.pathname === "/guardian/auto-run" && request.method === "POST") {
+      let input;
+      try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      if (!input || !Number.isFinite(Number(input.attemptedAt)) || !["running", "completed", "failed", "skipped"].includes(input.status)) {
+        return json({ ok: false, error: "invalid_guardian_auto_run" }, 400);
+      }
+      const record = {
+        attemptedAt: Number(input.attemptedAt), finishedAt: Date.now(), status: input.status,
+        reportStatus: ["healthy", "degraded"].includes(input.reportStatus) ? input.reportStatus : null,
+        checkedAt: Number.isFinite(Number(input.checkedAt)) ? Number(input.checkedAt) : null,
+        notification: ["degraded", "recovered"].includes(input.notification) ? input.notification : null,
+        deliveryStatus: ["not_attempted", "not_required", "sent", "already_delivered", "failed"].includes(input.deliveryStatus) ? input.deliveryStatus : "not_attempted",
+        errorCode: String(input.errorCode || "").slice(0, 120) || null
+      };
+      const history = await this.ctx.storage.get("guardian:auto:history") || [];
+      history.push(record);
+      await this.ctx.storage.put("guardian:auto:history", history.slice(-20));
+      await this.ctx.storage.put("guardian:auto:last", record);
+      return json({ ok: true, stored: true, record });
+    }
     if (url.pathname === "/guardian" && request.method === "POST") {
       let input;
       try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
