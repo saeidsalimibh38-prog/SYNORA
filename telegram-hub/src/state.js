@@ -435,7 +435,7 @@ export class HubState {
           const now = Date.now();
           const terminal = ["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state);
           if (action === "completion" && input.eventId && job.completionEventId === String(input.eventId)) return { ...job, duplicateCompletion: true };
-          if (terminal && ["completion", "failure", "waiting", "verification"].includes(action)) return { ...job, ignoredTerminalUpdate: true };
+          if (terminal && ["completion", "failure", "waiting"].includes(action)) return { ...job, ignoredTerminalUpdate: true };
           if (action === "bridge") {
             if (!Number.isSafeInteger(Number(input.issueNumber)) || typeof input.issueUrl !== "string" || !input.issueUrl.startsWith("https://github.com/")) return false;
             job.githubIssueNumber = Number(input.issueNumber);
