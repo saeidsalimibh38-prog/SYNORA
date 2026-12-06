@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorkspaceGateway } from "../src/core/workspace.js";
+import { buildManusProjectPrompt } from "../src/project-prompt.js";
 
 const index = [
   "# SYNORA Project Index",
@@ -60,4 +61,30 @@ test("Workspace Gateway fails closed when credentials are absent", async () => {
 test("Workspace Gateway rejects path-like project references", async () => {
   const gateway = createWorkspaceGateway({ GITHUB_ACTIONS_TOKEN: "test-secret" }, mockFetch);
   await assert.rejects(() => gateway.getProject("../calculator"), error => error.code === "WORKSPACE_PROJECT_NOT_FOUND");
+});
+
+test("project prompt includes read-only Workspace context and forbids false write-back claims", () => {
+  const prompt = buildManusProjectPrompt("Continue the calculator project", {
+    intent: "project.build",
+    expectedOutputs: ["source_project"],
+    execution: { workflow: { steps: [{ order: 1, title: "Analyze", goal: "Inspect the existing project" }] } }
+  }, {
+    project_id: "calculator", name: "Calculator experiment", status: "available",
+    repository: "saeidsalimibh38-prog/SYNORA", branch: "synora-workspace",
+    path: "experiments/calculator/", summary: "Responsive web calculator.",
+    entry_points: ["experiments/calculator/index.html", "experiments/calculator/calculator.js"],
+    test_record: { status: "previously_passed", command: "npm test", result: "9 tests reported previously." },
+    readme: "# Synora Calculator"
+  });
+  assert.match(prompt, /experiments\\/calculator\\//);
+  assert.match(prompt, /synora-workspace/);
+  assert.match(prompt, /read-only/i);
+  assert.match(prompt, /do not claim that you edited, committed, pushed/i);
+  assert.match(prompt, /# Synora Calculator/);
+});
+
+test("ordinary project prompts remain compatible without Workspace context", () => {
+  const prompt = buildManusProjectPrompt("Build a calculator", { intent: "project.build" });
+  assert.match(prompt, /Build a calculator/);
+  assert.doesNotMatch(prompt, /EXISTING SYNORA WORKSPACE PROJECT/);
 });
