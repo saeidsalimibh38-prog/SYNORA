@@ -257,8 +257,8 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
   }
   if (ext === "sha256" && detected === "text") {
     const checksumText = new TextDecoder("utf-8", { fatal: true }).decode(data).trim();
-    const lines = checksumText.split(/\\r?\\n/).filter(Boolean);
-    if (lines.length !== 1 || !/^[a-f0-9]{64}(?:[ \\t]+\\*?[^\\r\\n]+)?$/i.test(lines[0] || "")) {
+    const lines = checksumText.split(/\r?\n/).filter(Boolean);
+    if (lines.length !== 1 || !/^[a-f0-9]{64}(?:[ \t]+\*?[^\r\n]+)?$/i.test(lines[0] || "")) {
       semanticIssues.push("فایل SHA-256 باید یک هش ۶۴ رقمی معتبر و در صورت نیاز نام فایل داشته باشد.");
     }
   }
