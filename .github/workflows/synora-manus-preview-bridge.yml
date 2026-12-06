@@ -84,7 +84,10 @@ jobs:
             answer="$(jq -r '.answer // empty' "$response_file")"
             rm -f "$response_file"
             if [ -n "$answer" ]; then
-              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
+              marker="<!-- SYNORA_RESULT_FOR_ISSUE:$ISSUE_NUMBER -->"
+              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer
+
+$marker" >/dev/null
               echo "Manus answer published on issue #$ISSUE_NUMBER."
               ledger_payload='{"stages":{"execution":{"status":"completed","evidence":"پاسخ نهایی Manus در GitHub Issue ثبت شد."},"output_verification":{"status":"needs_verification","evidence":"پاسخ دریافت شد؛ صحت تست‌ها و فایل‌های خروجی هنوز مستقل بررسی نشده است."}}}'
               curl --fail --silent --show-error --max-time 20 -X POST "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$ledger_payload" >/dev/null
