@@ -245,7 +245,11 @@ async function setExecutionStep(env, jobId, id, status, detail = "") {
     executionStep: { id, status, detail }
   });
   const job = updated?.job;
-  if (job) await setJobStatus(env, jobId, job.chatId, job.statusText || "🧠 SYNORA در حال مدیریت اجرای درخواست است...");
+  // The final delivery has already replaced the progress message with the real
+  // provider answer. Do not overwrite that answer with the stale status text.
+  if (job && !(id === "deliver" && status === "completed")) {
+    await setJobStatus(env, jobId, job.chatId, job.statusText || "🧠 SYNORA در حال مدیریت اجرای درخواست است...");
+  }
   return updated;
 }
 
