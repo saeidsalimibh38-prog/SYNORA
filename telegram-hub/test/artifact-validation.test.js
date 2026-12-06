@@ -2,6 +2,29 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateArtifact } from "../src/artifact-validation.js";
 
+
+function makeZipWithFiles(files) {
+  const localParts = [], centralParts = [];
+  let localOffset = 0;
+  const crc32 = bytes => { let crc = 0xffffffff; for (const byte of bytes) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); } return (crc ^ 0xffffffff) >>> 0; };
+  for (const [entryName, value] of Object.entries(files)) {
+    const name = new TextEncoder().encode(entryName), data = new TextEncoder().encode(value);
+    const local = new Uint8Array(30 + name.length + data.length), lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint32(14, crc32(data), true);
+    lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true); lv.setUint16(26, name.length, true);
+    local.set(name, 30); local.set(data, 30 + name.length); localParts.push(local);
+    const central = new Uint8Array(46 + name.length), cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc32(data), true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
+    cv.setUint16(28, name.length, true); cv.setUint32(42, localOffset, true); central.set(name, 46); centralParts.push(central);
+    localOffset += local.length;
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0), end = new Uint8Array(22), ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, Object.keys(files).length, true); ev.setUint16(10, Object.keys(files).length, true);
+  ev.setUint32(12, centralSize, true); ev.setUint32(16, localOffset, true);
+  return new Uint8Array([...localParts, ...centralParts, end].flatMap(part => [...part]));
+}
+
 function makeZip(entryNames) {
   const localParts = [];
   const centralParts = [];
@@ -99,4 +122,23 @@ test("APK artifacts must contain AndroidManifest.xml at archive root", async () 
   const ordinaryZip = await validateArtifact({ fileName: "not-an-app.apk", bytes: makeZip(["README.txt"]) });
   assert.equal(ordinaryZip.ok, false);
   assert.equal(ordinaryZip.error, "artifact_apk_manifest_missing");
+});
+
+test("test.json inside ZIP is semantically validated and missing required status is rejected", async () => {
+  const incomplete = makeZipWithFiles({
+    "README.txt": "SYNORA test",
+    "test.json": JSON.stringify({ project: "SYNORA", test: "live-execution-and-self-correction", version: "1.0" })
+  });
+  const invalid = await validateArtifact({ fileName: "test.zip", bytes: incomplete });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.error, "artifact_json_schema_invalid");
+  assert.ok(invalid.warnings.some(item => item.includes("status")));
+
+  const complete = makeZipWithFiles({
+    "README.txt": "SYNORA test",
+    "test.json": JSON.stringify({ project: "SYNORA", test: "live-execution-and-self-correction", version: "1.0", status: "completed" })
+  });
+  const valid = await validateArtifact({ fileName: "test.zip", bytes: complete });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.checks.semanticJson, true);
 });
