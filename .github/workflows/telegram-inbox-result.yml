@@ -3,15 +3,50 @@ name: Return SYNORA Manus result to Telegram
 on:
   issue_comment:
     types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Existing SYNORA execution issue number to resume Telegram delivery"
+        required: true
+        type: string
 
 permissions:
   issues: read
 
 jobs:
   deliver:
-    if: github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.comment.body, '<!-- SYNORA_RESULT_FOR_ISSUE:')
+    if: github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request == null && github.event.issue.user.login == github.repository_owner && github.event.comment.user.login == github.repository_owner && contains(github.event.issue.title, '[SYNORA]') && contains(github.event.issue.body, '<!-- SYNORA_MANUS_REQUEST -->') && contains(github.event.issue.body, '<!-- SYNORA_TELEGRAM_CHAT_ID:') && contains(github.event.comment.body, '<!-- SYNORA_RESULT_FOR_ISSUE:'))
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve issue and canonical result context
+        id: context
+        env:
+          GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          EVENT_ISSUE_BODY: ${{ github.event.issue.body }}
+          EVENT_COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          issue_body="$EVENT_ISSUE_BODY"
+          comment_body="$EVENT_COMMENT_BODY"
+          if [ -z "$issue_body" ]; then
+            issue="$(gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER")"
+            if [ "$(jq -r '.user.login // empty' <<<"$issue")" != "$REPOSITORY_OWNER" ] || [[ "$(jq -r '.title // empty' <<<"$issue")" != *"[SYNORA]"* ]] || [[ "$(jq -r '.body // empty' <<<"$issue")" != *"<!-- SYNORA_MANUS_REQUEST -->"* ]]; then
+              echo "::error::Issue is not a valid owner-created SYNORA execution task."
+              exit 1
+            fi
+            issue_body="$(jq -r '.body // empty' <<<"$issue")"
+            comments="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")"
+            comment_body="$(jq -r --arg owner "$REPOSITORY_OWNER" --arg marker "<!-- SYNORA_RESULT_FOR_ISSUE:$ISSUE_NUMBER -->" '[.[][] | select(.user.login == $owner) | select(.body | contains($marker))] | last | .body // empty' <<<"$comments")"
+          fi
+          if [[ "$issue_body" != *"<!-- SYNORA_TELEGRAM_CHAT_ID:"* ]] || [[ "$comment_body" != *"<!-- SYNORA_RESULT_FOR_ISSUE:$ISSUE_NUMBER -->"* ]]; then
+            echo "::error::A canonical Telegram destination or result comment marker is missing."
+            exit 1
+          fi
+          echo "issue_body_b64=$(printf '%s' "$issue_body" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          echo "comment_body_b64=$(printf '%s' "$comment_body" | base64 -w0)" >> "$GITHUB_OUTPUT"
       - name: Validate Telegram result delivery secrets
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -25,11 +60,13 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
-          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          ISSUE_BODY_B64: ${{ steps.context.outputs.issue_body_b64 }}
+          COMMENT_BODY_B64: ${{ steps.context.outputs.comment_body_b64 }}
         run: |
           set -euo pipefail
+          ISSUE_BODY="$(printf '%s' "$ISSUE_BODY_B64" | base64 -d)"
+          COMMENT_BODY="$(printf '%s' "$COMMENT_BODY_B64" | base64 -d)"
           chat_id="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\(-*[0-9][0-9]*\) -->.*/\1/p' | head -n1)"
           if [ -z "$chat_id" ]; then echo "No Telegram destination marker; skipping."; exit 0; fi
 
