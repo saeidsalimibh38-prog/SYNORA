@@ -2168,7 +2168,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
       return { state: "review", eventId };
     } catch (error) {
       const detail = String(error?.code || error?.message || "MANUS_CORRECTION_SEND_FAILED")
-        .replace(/[\\r\\n]+/g, " ").slice(0, 220);
+        .replace(/[\r\n]+/g, " ").slice(0, 220);
       await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
         action: "review", detail
       }).catch(() => {});
