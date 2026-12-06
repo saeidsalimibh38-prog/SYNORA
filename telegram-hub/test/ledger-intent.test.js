@@ -19,6 +19,28 @@ test("latest matching Self-Correction job is selected from owner-scoped Ledger r
   assert.equal(selectLedgerJob(jobs, "گزارش آزمایش Self-Correction").id, "newer-correction");
 });
 
+test("exact ZIP filename lookup does not select an older generic correction review", () => {
+  const jobs = [
+    { id: "old-code-review", createdAt: 10, text: "اصلاح سه مورد Self-Correction در کد SYNORA" },
+    { id: "newer-unrelated", createdAt: 30, text: "Build a calculator" }
+  ];
+  assert.equal(
+    selectLedgerJob(jobs, "گزارش Task مربوط به SYNORA_SELF_CORRECTION_LIVE_TEST.zip"),
+    null
+  );
+});
+
+test("exact ZIP filename lookup selects only the job that requested that artifact", () => {
+  const jobs = [
+    { id: "old-code-review", createdAt: 10, text: "اصلاح سه مورد Self-Correction در کد SYNORA" },
+    { id: "actual-test", createdAt: 20, text: "Create SYNORA_SELF_CORRECTION_LIVE_TEST.zip with missing status" }
+  ];
+  assert.equal(
+    selectLedgerJob(jobs, "گزارش Task مربوط به SYNORA_SELF_CORRECTION_LIVE_TEST.zip").id,
+    "actual-test"
+  );
+});
+
 test("topic-specific lookup returns not found instead of an unrelated latest job", () => {
   const jobs = [
     { id: "latest-unrelated", createdAt: 30, text: "Build a calculator" },
