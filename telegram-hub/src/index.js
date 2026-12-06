@@ -2,6 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders } from "./providers.js";
 import { createAgentGateway } from "./core/agents.js";
+import { dispatchReviewGroup } from "./core/dispatcher.js";
 import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
 import { formatProviderAttribution } from "./attribution.js";
@@ -449,7 +450,7 @@ function buildAttachmentTaskPrompt(text, filename) {
   ].join("\n");
 }
 
-async function submitToManus(job, env, project, attachmentDocument = null) {
+async function submitToManus(job, env, project, attachmentDocument = null, executionBrief = "") {
   const claim = await stateRequest(env, "/jobs/" + job.id + "/claim", "POST", {});
   if (!claim.acquired) return claim.job;
   try {
@@ -465,7 +466,8 @@ async function submitToManus(job, env, project, attachmentDocument = null) {
       }
     }
     const projectPrompt = buildManusProjectPrompt(job.text, job.plan || {}, workspaceProject);
-    const taskText = uploaded ? buildAttachmentTaskPrompt(projectPrompt, uploaded.filename) : projectPrompt;
+    const coordinatedPrompt = executionBrief ? projectPrompt + "\n\nSYNORA MULTI-AGENT REVIEW RESULTS:\n" + executionBrief : projectPrompt;
+    const taskText = uploaded ? buildAttachmentTaskPrompt(coordinatedPrompt, uploaded.filename) : coordinatedPrompt;
     if (project && !project.workspaceProjectId) {
       const thread = await appendTelegramProjectIssueUpdate(env, {
         project, job, chatId: job.chatId, ownerId: job.ownerId, text: job.text
@@ -728,7 +730,20 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     const continuing = Boolean(project.taskId);
     if (!workerOrigin) throw new Error("MANUS_WEBHOOK_ORIGIN_MISSING");
     await registerManusWebhook(env, workerOrigin.replace(/\/$/, "") + "/manus/webhook");
-    const job = await submitToManus(saved.job, env, project, attachmentDocument);
+    let executionBrief = "";
+    if (plan.intent === "project.build" && !attachmentDocument) {
+      await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
+      const dispatched = await dispatchReviewGroup({
+        job: saved.job,
+        coordinator: plan.execution.coordinator,
+        gateway: createAgentGateway(env),
+        updateTask: (taskId, status, detail, output) => stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", {
+          taskId, status, detail, ...(output ? { output } : {})
+        })
+      });
+      executionBrief = dispatched.brief;
+    }
+    const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief);
     await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
     await setExecutionStep(env, job.id, "execute", "running", "Manus اجرای Task را پذیرفته است.");
     if (armedContinuation && !parsed.explicit) await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId: message.chat.id, ownerId: message.from.id, continueNext: false });
