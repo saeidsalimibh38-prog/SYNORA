@@ -1,5 +1,9 @@
 name: SYNORA Manus Preview Bridge
 on:
+  push:
+    branches: [rebuild/telegram-hub-v1]
+    paths:
+      - .github/workflows/synora-manus-preview-bridge.yml
   issues:
     types: [labeled]
 
