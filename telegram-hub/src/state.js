@@ -647,6 +647,7 @@ export class HubState {
           const now = Date.now();
           job.selfCorrection = job.selfCorrection || { attempts: 0, status: "idle" };
           const correction = job.selfCorrection;
+          correction.history = Array.isArray(correction.history) ? correction.history : [];
           if (input.action === "claim") {
             if (!["idle", "requested"].includes(correction.status) || correction.attempts >= 2) {
               return { acquired: false, correction };
@@ -655,11 +656,24 @@ export class HubState {
             correction.status = "sending";
             correction.startedAt = now;
             correction.updatedAt = now;
+            const quality = input.quality && typeof input.quality === "object" ? input.quality : {};
+            correction.lastQuality = {
+              status: String(quality.status || "unknown"),
+              warnings: Array.isArray(quality.warnings) ? quality.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : [],
+              checks: quality.checks && typeof quality.checks === "object" ? quality.checks : {}
+            };
+            correction.history.push({
+              attempt: correction.attempts, status: "sending", at: now,
+              quality: correction.lastQuality
+            });
           } else if (input.action === "requested") {
             if (correction.status !== "sending") return { error: "correction_not_claimed", status: 409 };
             correction.status = "requested";
             correction.updatedAt = now;
+            correction.sentAt = now;
             correction.detail = String(input.detail || "").slice(0, 500);
+            const latest = correction.history[correction.history.length - 1];
+            if (latest) Object.assign(latest, { status: "requested", sentAt: now, detail: correction.detail });
           } else if (input.action === "resolved") {
             if (correction.status !== "requested") return { error: "correction_not_pending", status: 409 };
             const quality = input.quality && typeof input.quality === "object" ? input.quality : null;
@@ -678,11 +692,17 @@ export class HubState {
               validatedArtifacts: Math.max(0, Number(quality.validatedArtifacts) || 0),
               archiveVerified: Boolean(quality.archiveVerified)
             };
+            const latest = correction.history[correction.history.length - 1];
+            if (latest) Object.assign(latest, { status: "resolved", resolvedAt: now, finalQuality: correction.finalQuality });
           } else if (input.action === "review") {
             correction.status = "review";
             correction.updatedAt = now;
+            correction.reviewedAt = now;
             correction.detail = String(input.detail || "").slice(0, 500);
+            const latest = correction.history[correction.history.length - 1];
+            if (latest) Object.assign(latest, { status: "review", reviewedAt: now, detail: correction.detail });
           } else return { error: "invalid_correction_action", status: 400 };
+          correction.history = correction.history.slice(-6);
           job.updatedAt = now;
           job.lastProgressAt = now;
           job.lifecycle = [...(Array.isArray(job.lifecycle) ? job.lifecycle : []), {
