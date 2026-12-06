@@ -46,6 +46,6 @@ jobs:
             -d "$payload" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage")"
           printf '%s' "$response" | jq -e '.ok == true and (.result.message_id | type == "number")' >/dev/null
-          ledger_payload='{"stages":{"delivery":{"status":"completed","evidence":"Telegram Bot API پیام را پذیرفت و message_id برگرداند."}}}'
+          ledger_payload='{"stages":{"delivery":{"status":"needs_verification","evidence":"متن نتیجه با message_id از Telegram Bot API تأیید شد؛ این گردش‌کار فایل را به‌صورت پیوست ارسال نمی‌کند."}}}'
           curl --fail --silent --show-error --max-time 20 -X POST "$SYNORA_WORKER_URL/api/bridge/tasks/$ISSUE_NUMBER/ledger" -H "Authorization: Bearer $SYNORA_BRIDGE_SECRET" -H "Content-Type: application/json" --data "$ledger_payload" >/dev/null
           echo "Result comment delivered to Telegram chat; ledger updated."
