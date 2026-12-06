@@ -36,7 +36,7 @@ jobs:
           REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
-          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" | jq -r --arg owner "$REPOSITORY_OWNER" '.[] | select(.pull_request == null) | select(.user.login == $owner) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | [.number, .created_at] | @tsv')"
+          candidates="$(gh api --paginate "repos/$REPOSITORY/issues?state=open&per_page=100" | jq -r --arg owner "$REPOSITORY_OWNER" '.[] | select(.pull_request == null) | select(.user.login == $owner) | select(.title | contains("[SYNORA]")) | select(.body | contains("<!-- SYNORA_MANUS_REQUEST -->")) | select(.body | contains("<!-- SYNORA_TELEGRAM_CHAT_ID:")) | .number')"
           if [ -z "$candidates" ]; then
             echo "No eligible open SYNORA execution issues."
             exit 0
