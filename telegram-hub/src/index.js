@@ -1,7 +1,7 @@
 import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders, generateText } from "./providers.js";
-import { parseBridgePrefix } from "./router.js";
+import { parseBridgePrefix, parseProviderPrefix } from "./router.js";
 import { planRequest, resolveProjectForRequest, buildExecutionWorkflow } from "./orchestrator.js";
 import { formatProviderAttribution } from "./attribution.js";
 import { scopeDiagnosticsToJob } from "./diagnostics.js";
@@ -41,6 +41,7 @@ function buildCommandsHelp() {
     "تنظیم عامل:",
     "/models — مشاهده عامل‌های آماده.",
     "/use auto — انتخاب خودکار عامل (حالت پیشنهادی).",
+    "انتخاب مستقیم در ابتدای پیام: «جمینی متن»، «ان روتر متن» یا «مانوس درخواست». فقط کلمه اول مسیر را تعیین می‌کند.",
     "/use manus یا /use gemini یا /use openrouter — انتخاب دستی، در صورت فعال بودن.",
     "",
     "پیگیری:",
@@ -503,7 +504,9 @@ async function submitToTextProvider(job, provider, env, fallbackProvider = null,
 
 async function acceptRequest(message, update, env, statusRef = {}, attachmentDocument = null, workerOrigin = "") {
   const parsed = parseBridgePrefix(cleanRequestText(message.text));
-  const text = parsed.text;
+  const providerRequest = parseProviderPrefix(parsed.text);
+  const requestedProvider = providerRequest.provider;
+  const text = providerRequest.text;
   if (!text) {
     await telegramSend(env, message.chat.id, "درخواستت را به‌صورت متن بفرست.");
     return { accepted: false, reason: "empty_request" };
@@ -513,6 +516,12 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     return { accepted: false, reason: "request_too_long" };
   }
   const selectedProvider = await getSelectedProvider(env);
+  const configuredProviders = listProviders(env);
+  if (requestedProvider && !configuredProviders.some(item => item.id === requestedProvider && item.available)) {
+    await telegramSend(env, message.chat.id,
+      "مدل درخواستی («" + requestedProvider + "») در حال حاضر آماده نیست؛ درخواست به مدل دیگری منتقل نشد. برای بررسی وضعیت، /models را بفرست.");
+    return { accepted: false, reason: "requested_provider_unavailable", provider: requestedProvider };
+  }
   const query = "?chatId=" + encodeURIComponent(message.chat.id) + "&ownerId=" + encodeURIComponent(message.from.id);
   const [activeBeforeRoute, projectsBeforeRoute] = await Promise.all([
     stateRequest(env, "/projects/active" + query),
@@ -521,9 +530,14 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   const projectResolution = resolveProjectForRequest({ text, projects: projectsBeforeRoute.projects || [], activeProject: activeBeforeRoute.project || null });
   const routedProject = projectResolution.project || null;
   const armedContinuation = Boolean(routedProject?.continuationArmed === true);
-  const basePlan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: listProviders(env) });
+  const basePlan = planRequest({ text, explicitBridge: parsed.explicit, selectedProvider, providers: configuredProviders });
   let plan = attachmentDocument ? { ...basePlan, route: "manus", provider: "manus", intent: "document.analyze", reason: "telegram_reply_attachment" } : basePlan;
-  if (armedContinuation && !parsed.explicit && !attachmentDocument) {
+  if (requestedProvider && !attachmentDocument && !parsed.explicit) {
+    plan = requestedProvider === "manus"
+      ? { ...basePlan, route: "manus", provider: "manus", reason: "explicit_telegram_provider_prefix" }
+      : { ...basePlan, route: requestedProvider, provider: requestedProvider, reason: "explicit_telegram_provider_prefix" };
+  }
+  if (armedContinuation && !parsed.explicit && !requestedProvider && !attachmentDocument) {
     const pinnedProvider = routedProject.provider || (routedProject.taskId ? "manus" : null);
     if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
     else if (["gemini", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
