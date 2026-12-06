@@ -561,7 +561,7 @@ async function reportLedger(message, env, expectedFilename = "") {
     "وضعیت: " + (stateLabels[ledger.state] || ledger.state || "نامشخص"),
     "عامل: " + (ledger.provider || "نامشخص"),
     ledger.taskId ? "Task: " + ledger.taskId : "",
-    ledger.requestedFilename ? "فایل مورد جست‌وجو: " + ledger.requestedFilename : "",
+    ledger.requestedFilename ? "فیلتر نام فایل: " + ledger.requestedFilename : "",
     "درخواست اصلی: " + String(ledger.originalRequest || "در سوابق این Task ثبت نشده است.").slice(0, 1200)
   ];
   const steps = ledger.workflow?.steps || [];
@@ -621,6 +621,15 @@ async function reportLedger(message, env, expectedFilename = "") {
     }
   }
   const deliveries = ledger.deliveries || [];
+  if (ledger.requestedFilename) {
+    const exactArtifactReceipts = deliveries.filter(item =>
+      item.state === "done"
+      && String(item.receipt?.fileName || "").toLowerCase() === String(ledger.requestedFilename).toLowerCase()
+    );
+    lines.push("", "تطبیق فایل با رسید تحویل: " + (exactArtifactReceipts.length
+      ? "تأیید شد (" + exactArtifactReceipts.length + " رسید دقیق)"
+      : "تأیید نشد؛ رسیدی با همین نام دقیق در این Task وجود ندارد."));
+  }
   lines.push("", "رسیدهای تحویل: " + deliveries.length);
   for (const item of deliveries.slice(-8)) {
     const receipt = item.receipt || {};
