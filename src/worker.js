@@ -1840,7 +1840,7 @@ async function deleteBridgeRecord(env, issueNumber, key) {
 }
 
 
-const BRIDGE_LEDGER_TTL_SECONDS = 60 * 60 * 24 * 30;
+const BRIDGE_LEDGER_TTL_SECONDS = 60 * 60 * 24 * 7;
 const BRIDGE_LEDGER_STAGES = ["analysis", "preparation", "execution", "output_verification", "delivery"];
 const BRIDGE_LEDGER_STATUSES = new Set(["pending", "in_progress", "completed", "failed", "needs_verification", "not_applicable"]);
 async function updateBridgeLedger(env, issueNumber, patch) {
