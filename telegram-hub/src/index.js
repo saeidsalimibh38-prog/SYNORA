@@ -10,6 +10,7 @@ import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { evaluateExecutionQuality } from "./quality-engine.js";
+import { shouldRequestSelfCorrection, buildSelfCorrectionPrompt, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-correction.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
@@ -1085,15 +1086,67 @@ async function handleManusWebhook(request, env) {
           artifactError = error.code || "GITHUB_ARTIFACT_DELIVERY_FAILED";
         }
       }
+      const expectsArtifact = requestExpectsArtifact(job.text);
+      const preDeliveryQuality = evaluateExecutionQuality({
+        request: job.text,
+        resultText: message,
+        expectsArtifact,
+        deliveryRequired: false,
+        artifacts: sourceAttachments.map((file, index) => ({
+          fileName: file.file_name || file.filename || "output",
+          validation: committedAttachments[index]?.verification || null,
+          archived: committedAttachments[index]?.verification?.githubIntegrity === true
+            && Boolean(committedAttachments[index]?.verification?.sha256),
+          delivered: true
+        })),
+        archiveError: artifactError,
+        archiveVerified: sourceAttachments.length > 0 && committedAttachments.length === sourceAttachments.length
+          && committedAttachments.every(item => item.verification?.githubIntegrity === true),
+        receivedArtifactCount: sourceAttachments.length
+      });
+      const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
+      if (shouldRequestSelfCorrection(preDeliveryQuality, correctionAttempts)) {
+        const correctionClaim = await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", { action: "claim" });
+        if (correctionClaim.acquired) {
+          const correctionPrompt = buildSelfCorrectionPrompt({
+            request: job.text, report: preDeliveryQuality,
+            attempt: correctionClaim.correction?.attempts || correctionAttempts + 1
+          });
+          try {
+            await sendManusTaskMessage(env, taskId, correctionPrompt);
+            await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+              action: "requested", detail: preDeliveryQuality.warnings.join(" | ")
+            });
+            await setJobStatus(env, job.id, job.chatId,
+              "🔁 کنترل کیفیت ایرادهایی پیدا کرد؛ گزارش به Manus برگشت داده شد. تلاش اصلاح "
+              + (correctionClaim.correction?.attempts || correctionAttempts + 1) + " از "
+              + MAX_SELF_CORRECTION_ATTEMPTS + " آغاز شد.");
+            await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
+            return json({ ok: true, correctionRequested: true, jobId: job.id });
+          } catch (error) {
+            await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+              action: "review", detail: String(error?.code || error?.message || "MANUS_CORRECTION_SEND_UNCERTAIN").slice(0, 180)
+            }).catch(() => {});
+            throw error;
+          }
+        }
+      }
+      const correctionExhausted = preDeliveryQuality.status !== "passed"
+        && correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS;
+      if (correctionExhausted) {
+        await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "review", detail: "حداکثر دفعات اصلاح انجام شد؛ خروجی همچنان از دروازه کیفیت عبور نکرد."
+        }).catch(() => {});
+      }
       await stateRequest(env, "/jobs/" + job.id + "/completion", "POST", {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
-      // The final text replaces the existing progress message after all quality checks.
+      // Only quality-approved artifacts may enter the final Telegram delivery path.
 
       const deliveredIndices = new Set();
       const deliveryFailures = [];
-      for (let index = 0; index < sourceAttachments.slice(0, 10).length; index++) {
+      for (let index = 0; !correctionExhausted && index < sourceAttachments.slice(0, 10).length; index++) {
         const attachment = sourceAttachments[index];
         try {
           const delivery = await deliverTelegramOnce(env, deliveryBase + ":file:" + index, () =>
@@ -1109,7 +1162,7 @@ async function handleManusWebhook(request, env) {
         }
       }
 
-      const undelivered = sourceAttachments.filter((file, index) => !deliveredIndices.has(index));
+      const undelivered = correctionExhausted ? [] : sourceAttachments.filter((file, index) => !deliveredIndices.has(index));
       const fallbackLinks = undelivered.map(file => {
         const link = safeHttpsUrl(file.url);
         return link ? "• " + String(file.file_name || file.filename || "فایل خروجی") + "\n" + link : "";
