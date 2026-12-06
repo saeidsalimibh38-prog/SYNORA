@@ -458,6 +458,7 @@ test("follow-up jobs reuse the active Manus task and update task callback correl
     body: JSON.stringify({ updateId: 9002, chatId: "-5338351363", ownerId: "5777213371", text: "Now add dark mode" })
   }));
   const secondJob = (await secondIntake.json()).job;
+  storage.data.set("event:manus-task-stop:persistent_task", { state: "done", completedAt: Date.now() });
   const followed = await hub.fetch(new Request("https://hub-state/jobs/" + secondJob.id + "/followup", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ projectId: project.id })
@@ -465,6 +466,7 @@ test("follow-up jobs reuse the active Manus task and update task callback correl
   const result = await followed.json();
   assert.equal(result.ok, true);
   assert.equal(result.job.taskId, "persistent_task");
+  assert.equal(storage.data.has("event:manus-task-stop:persistent_task"), false);
   assert.equal(result.job.projectId, project.id);
   const lookup = await hub.fetch(new Request("https://hub-state/tasks/persistent_task"));
   assert.equal((await lookup.json()).job.id, secondJob.id);
