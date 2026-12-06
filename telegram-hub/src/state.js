@@ -43,7 +43,7 @@ export class HubState {
       const action = deliveryMatch[2];
       if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
       let input = {};
-      if (action === "review" || action === "done") {
+      if (action === "review" || (action === "done" && request.body)) {
         try { input = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
       }
       const result = await this.ctx.storage.transaction(async txn => {
