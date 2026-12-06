@@ -232,8 +232,8 @@ export class HubState {
       if (requestedFilename && !/^[a-z0-9][a-z0-9_-]*\.zip$/i.test(requestedFilename)) {
         return json({ ok: false, error: "invalid_filename_filter" }, 400);
       }
-      const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
-      const normalizedFilename = requestedFilename ? normalize(requestedFilename) : "";
+      const filenameMatches = value => !requestedFilename
+        || String(value || "").toLowerCase().includes(requestedFilename.toLowerCase());
       const pageSize = 1000;
       const jobs = [];
       let startAfter;
@@ -243,7 +243,7 @@ export class HubState {
         const page = await this.ctx.storage.list(options);
         for (const [key, job] of page) {
           if (job && job.chatId === chatId && job.ownerId === ownerId
-            && (!normalizedFilename || normalize(job.text).includes(normalizedFilename))) jobs.push(job);
+            && filenameMatches(job.text)) jobs.push(job);
           startAfter = key;
         }
         if (page.size < pageSize) break;
@@ -516,8 +516,7 @@ export class HubState {
         if (expectedFilename && !/^[a-z0-9][a-z0-9_-]*\.zip$/i.test(expectedFilename)) {
           return json({ ok: false, error: "invalid_filename_filter" }, 400);
         }
-        const normalizeLedgerText = value => String(value || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
-        if (expectedFilename && !normalizeLedgerText(job.text).includes(normalizeLedgerText(expectedFilename))) {
+        if (expectedFilename && !String(job.text || "").toLowerCase().includes(expectedFilename.toLowerCase())) {
           return json({ ok: false, error: "artifact_request_mismatch" }, 409);
         }
 
