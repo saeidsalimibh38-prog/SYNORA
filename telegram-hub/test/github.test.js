@@ -437,7 +437,7 @@ test("Manus SHA-256 sidecars are matched against the paired ZIP regardless of at
     if (target.includes("api.github.com/repos/") && options.method === "PUT") {
       const body = JSON.parse(options.body);
       const bytes = new Uint8Array(Buffer.from(body.content, "base64"));
-      const header = new TextEncoder().encode("blob " + bytes.length + "\\0");
+      const header = new TextEncoder().encode("blob " + bytes.length + "\0");
       const payload = new Uint8Array(header.length + bytes.length);
       payload.set(header);
       payload.set(bytes, header.length);
