@@ -88,18 +88,18 @@ function mainKeyboard() {
   ] };
 }
 
-function persistentKeyboard() {
-  return {
-    keyboard: [
-      [{ text: "📊 گزارش آخر" }, { text: "📁 پروژه‌های من" }],
-      [{ text: "🧠 عامل‌ها" }, { text: "📖 راهنما" }],
-      [{ text: "🏠 منوی اصلی" }]
-    ],
-    resize_keyboard: true,
-    is_persistent: true,
-    one_time_keyboard: false,
-    input_field_placeholder: "درخواستت را برای SYNORA بنویس..."
+function persistentKeyboard(page = "home", env = null) {
+  const available = env ? listProviders(env).filter(item => item.available && ["manus", "gemini", "groq", "openrouter"].includes(item.id)) : [];
+  const providerLabels = available.map(item => ({ manus: "🟣 Manus", gemini: "🔵 Gemini", groq: "🟢 Groq", openrouter: "🟠 OpenRouter" })[item.id]);
+  const pages = {
+    home: [[{ text: "💬 گفت‌وگو" }], [{ text: "📁 پروژه‌ها" }, { text: "📊 پیگیری" }], [{ text: "⚙️ ابزارها" }, { text: "📖 راهنما" }]],
+    projects: [[{ text: "📄 فهرست پروژه‌های SYNORA" }], [{ text: "🐙 پروژه‌های GitHub" }, { text: "🆕 ساخت پروژه" }], [{ text: "📌 پروژه فعال" }, { text: "🗂 پروژه‌های Workspace" }], [{ text: "↩️ بازگشت" }, { text: "🏠 خانه" }]],
+    tracking: [[{ text: "📊 گزارش آخر" }, { text: "🧾 درخواست‌های اخیر" }], [{ text: "🔎 راهنمای پیگیری" }, { text: "📚 راهنمای گزارش کامل" }], [{ text: "📈 وضعیت پروژه‌ها" }, { text: "📦 آرشیو و ZIP" }], [{ text: "↩️ بازگشت" }, { text: "🏠 خانه" }]],
+    tools: [[{ text: "🧠 عامل‌ها و انتخاب مدل" }], [{ text: "🔗 پل GitHub" }, { text: "🛡 Guardian" }], [{ text: "🔎 بررسی سلامت" }, { text: "🛠 بررسی فرمان‌ها" }], [{ text: "📖 راهنما" }], [{ text: "↩️ بازگشت" }, { text: "🏠 خانه" }]],
+    archive: [[{ text: "📦 راهنمای ساخت ZIP" }, { text: "📂 فایل‌های آرشیوشده" }], [{ text: "🗃 آرشیو یک Task" }, { text: "⏱ آرشیو آخرین Task" }], [{ text: "↩️ بازگشت به پیگیری" }, { text: "🏠 خانه" }]],
+    agents: [...providerLabels.map(text => [{ text }]), [{ text: "🤖 انتخاب خودکار" }], [{ text: "↩️ بازگشت به ابزارها" }, { text: "🏠 خانه" }]]
   };
+  return { keyboard: pages[page] || pages.home, resize_keyboard: true, is_persistent: true, one_time_keyboard: false, input_field_placeholder: "درخواستت را برای SYNORA بنویس..." };
 }
 
 function guardianControlKeyboard(enabled) {
@@ -1814,6 +1814,112 @@ async function listTelegramGitHubProjects(env, chatId, ownerId) {
   return items;
 }
 
+async function handlePersistentMenuText(message, env, raw) {
+  const chatId = message.chat.id, ownerId = message.from.id;
+  const send = (text, page = "home", markup = null) => telegramSend(env, chatId, text, markup || persistentKeyboard(page, env));
+  const pageText = {
+    "💬 گفت‌وگو": ["home", "💬 انجام کار و گفت‌وگو", "درخواستت را مستقیم در همین گروه بنویس. SYNORA آن را تحلیل می‌کند و عامل مناسب را انتخاب می‌کند."],
+    "📁 پروژه‌ها": ["projects", "📁 پروژه‌های من", "مدیریت پروژه‌های SYNORA، پروژه‌های متصل به GitHub و Workspace."],
+    "📊 پیگیری": ["tracking", "📊 پیگیری و دریافت خروجی", "درخواست‌های قبلی، گزارش‌ها، وضعیت پروژه‌ها و آرشیو خروجی‌ها."],
+    "⚙️ ابزارها": ["tools", "⚙️ ابزارها و تنظیمات", "انتخاب عامل، پل GitHub، Guardian و ابزارهای بررسی."],
+    "📦 آرشیو و ZIP": ["archive", "📦 آرشیو و فایل‌های ZIP", "آرشیو خروجی Taskهای متوقف‌شده Manus؛ این بخش Task جدیدی ایجاد نمی‌کند."],
+    "🧠 عامل‌ها و انتخاب مدل": ["agents", "🧠 عامل‌ها و انتخاب مدل", "عامل آماده را از دکمه‌های پایین انتخاب کن."]
+  };
+  if (pageText[raw]) { const [p,t,d] = pageText[raw]; await send(t + "\\n\\n" + d, p); return true; }
+  if (["🏠 خانه", "🏠 منوی اصلی"].includes(raw)) { await send("🏠 صفحه اصلی SYNORA\\n\\nبرای شروع، درخواستت را بنویس یا یکی از بخش‌ها را انتخاب کن.", "home"); return true; }
+  if (raw === "↩️ بازگشت") { await send("🏠 صفحه اصلی SYNORA\\n\\nیکی از بخش‌های اصلی را انتخاب کن.", "home"); return true; }
+  if (raw === "↩️ بازگشت به پیگیری") { await send("📊 پیگیری و دریافت خروجی", "tracking"); return true; }
+  if (raw === "↩️ بازگشت به ابزارها") { await send("⚙️ ابزارها و تنظیمات", "tools"); return true; }
+  if (raw === "📖 راهنما") { await telegramSendLongText(env, chatId, buildCommandsHelp(), ""); await send("منوی اصلی", "home"); return true; }
+
+  if (raw === "📄 فهرست پروژه‌های SYNORA") {
+    const result = await stateRequest(env, "/projects?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+    if (!result.projects?.length) await send("هنوز پروژه‌ای ثبت نشده است.", "projects");
+    else {
+      const active = await stateRequest(env, "/projects/active?chatId=" + encodeURIComponent(chatId) + "&ownerId=" + encodeURIComponent(ownerId));
+      const rows = result.projects.slice(0,12).flatMap(p => [[{text:(active.project?.id===p.id?"● ":"")+p.name.slice(0,34),callback_data:"project:select:"+p.id}], ...(p.taskId||p.provider?[[{text:"▶️ ادامه "+p.name.slice(0,24),callback_data:"project:continue:"+p.id}]]:[])]);
+      await send("پروژه‌ها؛ برای انتخاب یا ادامه روی نام آن بزن:", "projects", {inline_keyboard:rows});
+    } return true;
+  }
+  if (raw === "🐙 پروژه‌های GitHub") {
+    const items = await listTelegramGitHubProjects(env, chatId, ownerId);
+    if (!items.length) await send("هنوز پروژه‌ای با Issue متصل در GitHub ثبت نشده است.", "projects");
+    else await send("پروژه‌های GitHub؛ برای جزئیات انتخاب کن:", "projects", {inline_keyboard:items.slice(0,12).map(({project,issue,available})=>[{text:(available?(issue.state==="open"?"🟢 ":"⚪ "):"⚠️ ")+String(issue?.title||project.name).slice(0,48),callback_data:"github-projects:detail:"+project.id}])});
+    return true;
+  }
+  if (raw === "🆕 ساخت پروژه") {
+    const created=await stateRequest(env,"/projects/new","POST",{chatId,ownerId,name:"پروژه جدید"});
+    await send("پروژه جدید ساخته شد: "+created.project.name+"\\nدرخواست بعدی‌ات را بنویس.", "projects"); return true;
+  }
+  if (raw === "📌 پروژه فعال") {
+    const result=await stateRequest(env,"/projects/active?chatId="+encodeURIComponent(chatId)+"&ownerId="+encodeURIComponent(ownerId));
+    if (!result.project) await send("پروژه فعالی وجود ندارد.","projects"); else await sendProjectStatus(env,chatId,result.project,true);
+    return true;
+  }
+  if (raw === "🗂 پروژه‌های Workspace") {
+    try {
+      const projects=await createWorkspaceGateway(env).listProjects();
+      if (!projects.length) await send("در Workspace پروژه‌ای ثبت نشده است.","projects");
+      else await send("پروژه‌های Workspace؛ برای جزئیات انتخاب کن:","projects",{inline_keyboard:projects.slice(0,12).map(p=>[{text:String(p.name).slice(0,42)+" · "+p.status,callback_data:"workspace:detail:"+p.slug}])});
+    } catch(e) { await send("خواندن Workspace ناموفق بود: "+String(e?.code||"WORKSPACE_READ_FAILED"),"projects"); }
+    return true;
+  }
+  if (raw === "📊 گزارش آخر") { await reportLatestLedger({...message,text:"آخرین درخواست"},env); await send("منوی پیگیری","tracking"); return true; }
+  if (raw === "🧾 درخواست‌های اخیر") {
+    const result=await stateRequest(env,"/jobs?chatId="+encodeURIComponent(chatId)+"&ownerId="+encodeURIComponent(ownerId));
+    const jobs=result.jobs||[], names={received:"دریافت‌شده",dispatching:"در حال ارسال",running:"در حال اجرا",completed:"تکمیل‌شده",completed_with_warnings:"تکمیل با هشدار",completed_with_errors:"تکمیل با خطا",error:"ناموفق",waiting_review:"در صف بررسی",waiting:"منتظر پاسخ"};
+    const lines=jobs.slice(0,12).map((j,i)=>(i+1)+". "+String(j.text||"بدون متن").replace(/\\s+/g," ").slice(0,85)+"\\n"+(names[j.state]||j.state)+" · "+(j.provider||"خودکار")+"\\nشناسه: "+j.id);
+    await telegramSendLongText(env,chatId,lines.length?"درخواست‌های اخیر:\\n\\n"+lines.join("\\n\\n"):"هنوز درخواستی ثبت نشده است.","");
+    await send("منوی پیگیری","tracking"); return true;
+  }
+  if (raw === "🔎 راهنمای پیگیری") { await send("برای پیگیری وضعیت درخواست، شناسه را از پیام نتیجه بردار و بفرست:\\n/status JOB_ID","tracking"); return true; }
+  if (raw === "📚 راهنمای گزارش کامل") { await send("برای گزارش کامل مراحل اجرا، عامل‌ها و رسیدهای تحویل:\\n/ledger JOB_ID","tracking"); return true; }
+  if (raw === "📈 وضعیت پروژه‌ها") {
+    const result=await stateRequest(env,"/projects?chatId="+encodeURIComponent(chatId)+"&ownerId="+encodeURIComponent(ownerId));
+    if (!result.projects?.length) await send("هنوز پروژه‌ای ثبت نشده است.","tracking");
+    else await send("وضعیت کدام پروژه؟","tracking",{inline_keyboard:result.projects.slice(0,12).map(p=>[{text:p.name.slice(0,45),callback_data:"project:status:"+p.id}])});
+    return true;
+  }
+  const archiveHelp={
+    "📦 راهنمای ساخت ZIP":"برای ساخت ZIP همه فایل‌های Task:\\n/archive_zip TASK_ID\\nسپس:\\n/archive_status TASK_ID",
+    "📂 فایل‌های آرشیوشده":"برای دیدن فایل‌های آرشیوشده:\\n/archive_status TASK_ID",
+    "🗃 آرشیو یک Task":"برای آرشیو خروجی یک Task متوقف‌شده:\\n/archive_task TASK_ID",
+    "⏱ آرشیو آخرین Task":"برای آرشیو خروجی آخرین Task متوقف‌شده:\\n/archive_latest"
+  };
+  if (archiveHelp[raw]) { await send(archiveHelp[raw],"archive"); return true; }
+  if (raw === "🧠 عامل‌ها و انتخاب مدل") {
+    const lines=listProviders(env).map(p=>"• "+p.label+" — "+(p.available?"آماده":p.mode==="planned"?"در صف اتصال":"نیازمند تنظیم"));
+    await send("عامل‌های SYNORA:\\n"+lines.join("\\n"),"agents"); return true;
+  }
+  const providerMap={"🟣 Manus":"manus","🔵 Gemini":"gemini","🟢 Groq":"groq","🟠 OpenRouter":"openrouter"};
+  if (providerMap[raw]) {
+    const id=providerMap[raw], info=listProviders(env).find(p=>p.id===id);
+    if (!info?.available) await send("این عامل آماده استفاده نیست.","agents");
+    else { await stateRequest(env,"/settings/provider","POST",{provider:id,mode:"manual"}); await send("عامل فعال تغییر کرد: "+info.label,"agents"); }
+    return true;
+  }
+  if (raw === "🤖 انتخاب خودکار") { await stateRequest(env,"/settings/provider","POST",{provider:"auto",mode:"auto"}); await send("انتخاب عامل به حالت خودکار برگشت.","agents"); return true; }
+  if (raw === "🔗 پل GitHub") { await send("برای استفاده از پل GitHub، ابتدای درخواست بنویس:\\nپل گیت‌هاب: توضیح کاری که باید از مسیر GitHub پیگیری شود","tools"); return true; }
+  if (raw === "🛡 Guardian") {
+    const [c,r]=await Promise.all([stateRequest(env,"/guardian/auto-control"),stateRequest(env,"/guardian/auto-run")]);
+    await send(formatGuardianAutoStatus(c.control||{enabled:true},r.latest),"tools"); return true;
+  }
+  if (raw === "🔎 بررسی سلامت") {
+    await send("در حال بررسی سلامت GitHub، Workspace و Workflowها...","tools");
+    try { const report=await runGuardianCheck(env,v=>stateRequest(env,"/guardian","POST",v)); await telegramSendLongText(env,chatId,formatGuardianReport(report),""); }
+    catch(e) { await send("بررسی Guardian انجام نشد: "+String(e?.code||"GUARDIAN_CHECK_FAILED"),"tools"); }
+    return true;
+  }
+  if (raw === "🛠 بررسی فرمان‌ها") {
+    const checks=[]; try { await telegramSetCommands(env,chatId); checks.push("ثبت فرمان‌ها: موفق"); } catch { checks.push("ثبت فرمان‌ها: ناموفق"); }
+    for (const scope of [{type:"chat",chat_id:String(chatId)},{type:"all_group_chats"},{type:"default"}]) {
+      try { const cmds=await telegramGetCommands(env,scope); checks.push(scope.type+": "+(cmds.length?cmds.map(x=>"/"+x).join("، "):"فهرست خالی")); } catch { checks.push(scope.type+": خواندن ناموفق"); }
+    }
+    await send("بررسی فرمان‌های تلگرام:\\n"+checks.join("\\n"),"tools"); return true;
+  }
+  return false;
+}
+
 async function handleTelegramCallback(query, env) {
   const message = query.message;
   if (!message?.chat || String(message.chat.id) !== String(env.TELEGRAM_ALLOWED_CHAT_ID)
@@ -2832,6 +2938,9 @@ export default {
       }
     }
 
+    // Hierarchical persistent reply-keyboard actions.
+    if (await handlePersistentMenuText(message, env, raw)) return json({ ok: true, replyKeyboard: "menu_action" });
+
     // Persistent reply-keyboard actions. These buttons stay below the message composer.
     if (raw === "📊 گزارش آخر") {
       await reportLatestLedger({ ...message, text: "آخرین درخواست" }, env);
@@ -3152,7 +3261,7 @@ export default {
       } catch (error) {
         registration = "ثبت فرمان‌ها ناموفق بود؛ برای بررسی /commands_check را بفرست.";
       }
-      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. " + registration + " از دکمه‌های ثابت پایین صفحه استفاده کن؛ برای شروع کار هم کافی است درخواستت را در گروه بنویسی.", persistentKeyboard());
+      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. " + registration + " از منوی چندمرحله‌ای پایین صفحه استفاده کن؛ برای شروع کار هم کافی است درخواستت را در گروه بنویسی.", persistentKeyboard("home", env));
       return json({ ok: true, help: true });
     }
     const statusRef = {};
