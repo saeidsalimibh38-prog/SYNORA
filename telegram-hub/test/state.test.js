@@ -1250,3 +1250,31 @@ test("self-correction review appends an event without rewriting the sent request
   assert.equal(history[0].status, "requested");
   assert.equal(history[1].status, "review");
 });
+
+
+test("text verification persists reviewed and unverified states without false success", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const id = "44444444-4444-4444-8444-444444444444";
+  storage.data.set("job:" + id, {
+    id, chatId: "-1001", ownerId: "42", state: "running",
+    text: "A technical review request"
+  });
+  const response = await hub.fetch(new Request("https://hub-state/jobs/" + id + "/verification", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "text_response",
+      verificationLevel: "structural_only",
+      status: "unverified",
+      checks: { responsePresent: true, independentReviewCompleted: false },
+      independentReview: { status: "skipped", detail: "No different provider available." },
+      warnings: ["Independent review was not run."]
+    })
+  }));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.job.quality.status, "unverified");
+  assert.equal(body.job.quality.independentReview.status, "skipped");
+  assert.equal(body.job.state, "completed_with_warnings");
+});
