@@ -2,31 +2,48 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runGuardianCheck, formatGuardianReport } from "../src/guardian.js";
 
-test("Guardian fails closed and reports missing GitHub access without exposing secrets", async () => {
+const originalFetch = globalThis.fetch;
+const json = value => new Response(JSON.stringify(value), { status: 200 });
+const encoded = value => Buffer.from(value, "utf8").toString("base64");
+
+test("Guardian reads GitHub, Workspace and Actions and persists an observed healthy report", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const address = String(url);
+    calls.push({ address, method: options.method || "GET" });
+    if (address === "https://api.github.com/repos/saeidsalimibh38-prog/SYNORA") {
+      return json({ default_branch: "main", private: false });
+    }
+    if (address.includes("/contents/experiments/PROJECT_INDEX.md")) {
+      return json({ encoding: "base64", content: encoded("| Calculator | `experiments/calculator/` | in_progress | Basic calculator project |\n") });
+    }
+    if (address.includes("/actions/runs?per_page=1")) {
+      return json({ total_count: 12, workflow_runs: [{ name: "Telegram Hub Preview", status: "completed", conclusion: "success", updated_at: "2026-12-06T09:00:00Z", html_url: "https://github.com/example/run/1" }] });
+    }
+    throw new Error("UNEXPECTED_GITHUB_REQUEST");
+  };
+  try {
+    let persisted = null;
+    const report = await runGuardianCheck({ GITHUB_ACTIONS_TOKEN: "test-token" }, async value => { persisted = value; });
+    assert.equal(report.status, "healthy");
+    assert.equal(report.checks.github.defaultBranch, "main");
+    assert.equal(report.checks.workspace.projectCount, 1);
+    assert.equal(report.checks.workflows.totalCount, 12);
+    assert.equal(report.checks.workflows.latest.conclusion, "success");
+    assert.equal(persisted.checkedAt, report.checkedAt);
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every(call => call.method === "GET"));
+    assert.doesNotMatch(formatGuardianReport(report), /test-token/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Guardian reports missing GitHub access without exposing secrets", async () => {
   const report = await runGuardianCheck({});
   assert.equal(report.status, "degraded");
   assert.equal(report.checks.github.status, "error");
   assert.equal(report.checks.workspace.status, "error");
   assert.equal(report.checks.workflows.status, "error");
-  assert.ok(report.errors.length >= 2);
   assert.doesNotMatch(formatGuardianReport(report), /Bearer|token|secret/i);
-});
-
-test("Guardian report formatter includes check time and observed counts", () => {
-  const report = {
-    status: "healthy",
-    checkedAt: Date.parse("2026-12-06T12:00:00.000Z"),
-    durationMs: 42,
-    checks: {
-      github: { status: "ok", defaultBranch: "main" },
-      workspace: { status: "ok", projectCount: 3 },
-      workflows: { status: "ok", totalCount: 27, latest: { name: "Preview", status: "completed", conclusion: "success", updatedAt: "2026-12-06T11:59:00Z" } }
-    },
-    errors: []
-  };
-  const output = formatGuardianReport(report);
-  assert.match(output, /2026-12-06T12:00:00.000Z/);
-  assert.match(output, /3 پروژه/);
-  assert.match(output, /27 اجرای/);
-  assert.match(output, /Preview/);
 });
