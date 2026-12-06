@@ -5,6 +5,7 @@ import { planRequest, resolveProjectForRequest, buildExecutionWorkflow } from ".
 const providers = [
   { id: "manus", available: true, capabilities: ["project.build", "code.execute", "files.create", "media.generate", "task.track"] },
   { id: "gemini", available: true, capabilities: ["text.generate", "document.analyze"] },
+  { id: "groq", available: true, capabilities: ["text.generate", "document.analyze"] },
   { id: "openrouter", available: true, capabilities: ["text.generate", "document.analyze"] },
   { id: "deepseek", available: false, capabilities: [] },
   { id: "grok", available: false, capabilities: [] },
@@ -52,6 +53,12 @@ test("general questions use a configured text model instead of consuming agent t
   const plan = planRequest({ text: "این موضوع را برایم توضیح بده", providers });
   assert.equal(plan.intent, "knowledge");
   assert.equal(plan.route, "gemini");
+});
+
+test("Groq can be selected as an explicit text-model preference", () => {
+  const plan = planRequest({ text: "سلام", selectedProvider: "groq", providers });
+  assert.equal(plan.route, "groq");
+  assert.equal(plan.provider, "groq");
 });
 
 test("technical how-to questions stay on text models even when Manus is manually selected", () => {
