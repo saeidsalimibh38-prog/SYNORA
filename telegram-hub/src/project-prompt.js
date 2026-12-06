@@ -55,7 +55,7 @@ export function buildManusProjectPrompt(request, plan = {}, workspaceProject = n
       String(workspaceProject.readme || "No README available.").slice(0, 9000),
       "",
       "WORKSPACE ACCESS LIMITATION:",
-      "The Workspace connection supplied to SYNORA is read-only. Use this information to understand and continue the existing project, but do not claim that you edited, committed, pushed, or changed files in the synora-workspace branch. Create and verify deliverables in your task workspace, and clearly state that Workspace write-back has not occurred."
+      "The Manus agent's Workspace context is read-only; do not claim that you personally committed or pushed changes. After the task finishes, SYNORA may archive quality-approved attached deliverables to the synora-workspace branch through its own restricted write-back service. Only report GitHub persistence if SYNORA confirms it in the final handoff; otherwise state that the files remain in the task workspace."
     ] : []),
     "",
     ...(intent === "project.continue" ? [
