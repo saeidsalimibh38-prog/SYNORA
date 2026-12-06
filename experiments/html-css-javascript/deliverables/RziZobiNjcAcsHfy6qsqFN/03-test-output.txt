@@ -1,0 +1,61 @@
+## Commands and results
+
+### Unit tests
+
+> smart-calculator@1.0.0 test
+> node --test calculator-core.test.js
+
+TAP version 13
+# Subtest: calculates the four basic operations
+ok 1 - calculates the four basic operations
+  ---
+  duration_ms: 1.345196
+  type: 'test'
+  ...
+# Subtest: supports negative and decimal values with precision cleanup
+ok 2 - supports negative and decimal values with precision cleanup
+  ---
+  duration_ms: 0.274887
+  type: 'test'
+  ...
+# Subtest: rejects division by zero and invalid operators
+ok 3 - rejects division by zero and invalid operators
+  ---
+  duration_ms: 0.710223
+  type: 'test'
+  ...
+# Subtest: handles digit, decimal, and input length rules
+ok 4 - handles digit, decimal, and input length rules
+  ---
+  duration_ms: 0.356765
+  type: 'test'
+  ...
+# Subtest: formats finite results and rejects non-finite results
+ok 5 - formats finite results and rejects non-finite results
+  ---
+  duration_ms: 1.609555
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 116.077003
+
+### JavaScript syntax checks
+PASS: both JavaScript files parsed successfully.
+
+### UI syntax check
+PASS: WEB_APP script 1 (80641 characters)
+PASS: WEB_APP script 2 (4730 characters)
+PASS: WEB_APP script 3 (9473 characters)
+PASS: WEB_APP script 4 (14978 characters)
+PASS: WEB_APP script 5 (26301 characters)
+All 5 generated WEB_APP script blocks passed syntax checks.
+
+### Required-file and manifest validation
+PASS: 8 required files are present and non-empty; manifest is valid.
