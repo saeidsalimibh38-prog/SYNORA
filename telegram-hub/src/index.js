@@ -16,6 +16,7 @@ import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-pro
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
+import { classifyTelegramEditFailure } from "./telegram-status.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -232,7 +233,17 @@ async function telegramEdit(env, chatId, messageId, text, replyMarkup) {
     signal: AbortSignal.timeout(10000)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok !== true) throw new Error("telegram_edit_failed");
+  if (!response.ok || result.ok !== true) {
+    const classification = classifyTelegramEditFailure(result);
+    if (classification === "unchanged") {
+      // Telegram reports an error when the requested text is identical. This is
+      // an idempotent success, not a reason to create another status message.
+      return { message_id: messageId, chat: { id: chatId }, unchanged: true };
+    }
+    const error = new Error("telegram_edit_failed");
+    error.code = classification === "not_found" ? "TELEGRAM_MESSAGE_NOT_FOUND" : "TELEGRAM_EDIT_FAILED";
+    throw error;
+  }
   return result.result;
 }
 
@@ -268,10 +279,14 @@ async function setJobStatus(env, jobId, chatId, text) {
       await telegramEdit(env, chatId || job.chatId, job.statusMessageId, displayText);
       await stateRequest(env, "/jobs/" + jobId + "/progress", "POST", { statusText: text }).catch(() => {});
       return true;
-    } catch {
-      // If editing the previous progress message fails, try a fresh message;
-      // failure to show progress still must not interrupt execution.
-      return await startJobStatus(env, job, text);
+    } catch (error) {
+      // Do not turn transient Telegram edit failures into duplicate status
+      // messages. Replace the old message only when Telegram confirms it is gone.
+      await stateRequest(env, "/jobs/" + jobId + "/progress", "POST", { statusText: text }).catch(() => {});
+      if (error?.code === "TELEGRAM_MESSAGE_NOT_FOUND") {
+        return await startJobStatus(env, job, text);
+      }
+      return null;
     }
   }
   return await startJobStatus(env, job, text);
@@ -1207,9 +1222,25 @@ async function handleManusWebhook(request, env) {
   const claim = await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/claim", "POST", {});
   if (!claim.acquired) return json({ ok: true, duplicate: true });
 
+  let taskStopLockId = null;
   try {
     const lookup = await stateRequest(env, "/tasks/" + encodeURIComponent(taskId));
     const job = lookup.job;
+    if (!job) throw new Error("MANUS_TASK_JOB_NOT_FOUND");
+    if (["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state)) {
+      await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
+      return json({ ok: true, duplicate: true, alreadyFinalized: true, jobId: job.id });
+    }
+    // Manus can emit different event IDs for the same stopped task. Serialize
+    // all such callbacks by task ID so only one callback runs the QA/delivery
+    // pipeline at a time. Follow-up submissions and correction rounds release
+    // or reset this lock explicitly.
+    taskStopLockId = "manus-task-stop:" + taskId;
+    const taskStopClaim = await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/claim", "POST", {});
+    if (!taskStopClaim.acquired) {
+      await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
+      return json({ ok: true, duplicate: true, taskAlreadyProcessing: true, jobId: job.id });
+    }
     const taskUrl = safeHttpsUrl(detail.task_url) || safeHttpsUrl(job.taskUrl);
     const message = String(detail.message || "Manus اجرای این وظیفه را متوقف کرده است.");
     const { deliveryBase } = manusDeliveryIdentity(taskId, detail);
@@ -1316,6 +1347,8 @@ async function handleManusWebhook(request, env) {
         await setJobStatus(env, job.id, job.chatId,
           "🔁 کنترل کیفیت ایرادهایی پیدا کرد؛ گزارش به Manus برگشت داده شد. تلاش اصلاح "
           + correction.attempt + " از " + MAX_SELF_CORRECTION_ATTEMPTS + " آغاز شد.");
+        // The next task_stopped callback is the result of this correction round.
+        await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/release", "POST", {});
         await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
         return json({ ok: true, correctionRequested: true, jobId: job.id });
       }
@@ -1432,10 +1465,14 @@ async function handleManusWebhook(request, env) {
             ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
             : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
     }
+    await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/done", "POST", {});
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
   } catch (error) {
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/release", "POST", {}).catch(() => {});
+    if (taskStopLockId) {
+      await stateRequest(env, "/events/" + encodeURIComponent(taskStopLockId) + "/release", "POST", {}).catch(() => {});
+    }
     if (error?.message === "hub_state_request_failed") return json({ ok: false, error: "job_not_found" }, 404);
     return json({ ok: false, error: "delivery_failed" }, 500);
   }
