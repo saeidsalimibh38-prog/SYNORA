@@ -7,7 +7,7 @@ export { createWorkspaceGateway } from "./workspace.js";
 export { resolveProjectForRequest, buildExecutionWorkflow } from "../orchestrator.js";
 import { buildExecutionWorkflow } from "../orchestrator.js";
 
-const EXECUTABLE_ROUTES = new Set(["github", "manus", "gemini", "openrouter"]);
+const EXECUTABLE_ROUTES = new Set(["github", "manus", "gemini", "groq", "openrouter"]);
 
 /** Prepare the canonical execution envelope without changing provider dispatch. */
 export function prepareCoreExecution(plan, { request = "", agents = [] } = {}) {
