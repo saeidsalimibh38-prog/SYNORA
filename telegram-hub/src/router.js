@@ -6,7 +6,7 @@ export function parseBridgePrefix(input) {
   return match ? { explicit: true, text: text.slice(match[0].length).trim() } : { explicit: false, text };
 }
 
-const PROVIDER_PREFIX = /^(?:(?:gemini|جمینی|جیمینی|گوگل\s*جمینی)|(?:openrouter|open\s*router|اوپن\s*روتر|ان\s*روتر)|(?:manus|مانوس)|(?:deepseek|deep\s*seek|دیپ[\s\u200c]*سیک)|(?:grok|گروک)|(?:chatgpt|chat\s*gpt|چت[\s\u200c]*جی[\s\u200c]*پی[\s\u200c]*تی)|(?:claude|کلود|کلاد))(?:[ \t]*[,،:：-]?[ \t]+|[ \t]*[:：][ \t]*)/i;
+const PROVIDER_PREFIX = /^(?:(?:gemini|جمینی|جیمینی|گوگل\s*جمینی)|(?:openrouter|open\s*router|اوپن\s*روتر|ان\s*روتر)|(?:groq|گروک)|(?:manus|مانوس)|(?:deepseek|deep\s*seek|دیپ[\s\u200c]*سیک)|(?:grok|گروک)|(?:chatgpt|chat\s*gpt|چت[\s\u200c]*جی[\s\u200c]*پی[\s\u200c]*تی)|(?:claude|کلود|کلاد))(?:[ \t]*[,،:：-]?[ \t]+|[ \t]*[:：][ \t]*)/i;
 
 export function parseProviderPrefix(input) {
   const text = String(input || "").trim();
