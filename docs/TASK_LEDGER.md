@@ -42,3 +42,11 @@ Each record retains the latest stage state and up to 40 stage-change events. Rec
 This is the Preview persistence/API foundation. It is not yet a user-facing task dashboard, does not automatically resume failed Manus tasks, and does not implement Telegram file-attachment forwarding. Those are separate follow-up steps.
 
 No Production Worker, Production Telegram webhook, Production binding, KV namespace, Durable Object namespace, or secret is modified by this implementation.
+
+## Recovery workflow
+
+- `.github/workflows/recover-manus-result-to-telegram.yml` is the manual recovery path. It polls the already-created Manus task and never submits a replacement task. It uses a stable issue marker to avoid duplicate result comments and updates the ledger after recovery.
+- `.github/workflows/synora-auto-recovery.yml` scans eligible open execution issues, but only considers ledgers whose execution stage has remained `in_progress` for at least 55 minutes. It polls the existing task, publishes a result once, and leaves output verification as `needs_verification`.
+- The scheduled trigger runs every 10 minutes **only after this workflow is present on the repository's default branch**. On `integration/synora-unified`, `workflow_dispatch` is available for controlled manual runs, but the schedule is not active until the workflow is merged into the default branch. No merge is performed as part of this work.
+- Recovery never creates a new Manus task. If the existing task has no final answer yet, its ledger remains in progress and a later recovery pass can check again.
+- Telegram result forwarding remains text-only. The delivery stage is therefore `needs_verification`, not completed file delivery.
