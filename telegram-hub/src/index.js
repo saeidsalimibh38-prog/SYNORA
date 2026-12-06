@@ -1981,6 +1981,18 @@ async function runScheduledGuardian(env) {
   const record = async value => {
     if (env.HUB_STATE) await stateRequest(env, "/guardian/auto-run", "POST", { attemptedAt, ...value });
   };
+  if (env.HUB_STATE) {
+    try {
+      const control = await stateRequest(env, "/guardian/auto-control");
+      if (control.control?.enabled === false) {
+        await record({ status: "skipped", errorCode: "GUARDIAN_AUTO_DISABLED", deliveryStatus: "not_attempted" });
+        return;
+      }
+    } catch {
+      await record({ status: "failed", errorCode: "GUARDIAN_CONTROL_READ_FAILED", deliveryStatus: "not_attempted" }).catch(() => {});
+      return;
+    }
+  }
   const missing = ["HUB_STATE", "GITHUB_ACTIONS_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_ID"]
     .filter(key => !env[key]);
   if (missing.length) {
