@@ -512,6 +512,14 @@ export class HubState {
         const job = await this.ctx.storage.get("job:" + jobId);
         if (!job) return json({ ok: false, error: "not_found" }, 404);
         if (job.chatId !== chatId || job.ownerId !== ownerId) return json({ ok: false, error: "forbidden" }, 403);
+        const expectedFilename = String(url.searchParams.get("filename") || "").trim();
+        if (expectedFilename && !/^[a-z0-9][a-z0-9_-]*\\.zip$/i.test(expectedFilename)) {
+          return json({ ok: false, error: "invalid_filename_filter" }, 400);
+        }
+        const normalizeLedgerText = value => String(value || "").toLowerCase().replace(/[^a-z0-9\\u0600-\\u06ff]+/g, "");
+        if (expectedFilename && !normalizeLedgerText(job.text).includes(normalizeLedgerText(expectedFilename))) {
+          return json({ ok: false, error: "artifact_request_mismatch" }, 409);
+        }
 
         // Derive the task view from the canonical job and existing durable delivery claims.
         // No second ledger, receipt store, or index is created.
@@ -535,6 +543,8 @@ export class HubState {
         deliveries.sort((a, b) => Number(a.completedAt || a.reviewedAt || 0) - Number(b.completedAt || b.reviewedAt || 0));
         return json({ ok: true, ledger: {
           jobId: job.id, state: job.state, dispatchState: job.dispatchState,
+          originalRequest: String(job.text || ""),
+          requestedFilename: expectedFilename || null,
           provider: job.provider, taskId: job.taskId, taskUrl: job.taskUrl,
           createdAt: job.createdAt, updatedAt: job.updatedAt, startedAt: job.startedAt, finishedAt: job.finishedAt,
           workflow: job.plan?.execution?.workflow || null,
