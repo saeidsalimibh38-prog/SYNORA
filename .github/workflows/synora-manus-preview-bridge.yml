@@ -47,8 +47,10 @@ jobs:
           SYNORA_WORKER_URL: https://synora-unified-preview.saeidsalimissb76.workers.dev
           SYNORA_BRIDGE_SECRET: ${{ secrets.SYNORA_BRIDGE_SECRET }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
           GH_TOKEN: ${{ secrets.SYNORA_GITHUB_ACTIONS_TOKEN }}
           REPOSITORY: ${{ github.repository }}
+          SYNORA_HUB_URL: https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev
         run: |
           set -euo pipefail
           for attempt in $(seq 1 100); do
@@ -61,10 +63,43 @@ jobs:
               exit 1
             fi
             answer="$(jq -r '.answer // empty' "$response_file")"
+            attachments="$(jq -c '.attachments // []' "$response_file")"
             rm -f "$response_file"
-            if [ -n "$answer" ]; then
-              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$answer" >/dev/null
-              echo "Manus answer published on issue #$ISSUE_NUMBER."
+            if [ -n "$answer" ] || [ "$attachments" != "[]" ]; then
+              chat_id="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_TELEGRAM_CHAT_ID:\\([-0-9][0-9-]*\\) -->.*/\\1/p')"
+              job_id="$(printf '%s' "$ISSUE_BODY" | sed -n 's/.*<!-- SYNORA_JOB_ID:\\([0-9a-fA-F-]*\\) -->.*/\\1/p')"
+              if ! printf '%s' "$chat_id" | grep -Eq '^-?[0-9]{1,15}
+            sleep 15
+          done
+          echo "::error::Timed out waiting for Manus final answer."
+          exit 1
+; then
+                echo "::error::Telegram chat ID marker is missing or invalid."
+                exit 1
+              fi
+              if ! printf '%s' "$job_id" | grep -Eiq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
+            sleep 15
+          done
+          echo "::error::Timed out waiting for Manus final answer."
+          exit 1
+; then
+                echo "::error::SYNORA job ID marker is missing or invalid."
+                exit 1
+              fi
+              delivery_payload="$(jq -n --arg chat_id "$chat_id" --arg job_id "$job_id" --arg text "$answer" --arg delivery_id "$ISSUE_NUMBER" --argjson attachments "$attachments" '{chat_id:$chat_id,job_id:$job_id,text:$text,delivery_id:$delivery_id,attachments:$attachments}')"
+              delivery_file="$(mktemp)"
+              delivery_code="$(curl --silent --show-error --max-time 90 -o "$delivery_file" -w "%{http_code}" -X POST "$SYNORA_HUB_URL/internal/telegram/send" -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" --data-binary "$delivery_payload")"
+              if [ "$delivery_code" -lt 200 ] || [ "$delivery_code" -ge 300 ] || ! jq -e '.ok == true and .delivered == true' "$delivery_file" >/dev/null; then
+                delivery_error="$(jq -r '.error // empty' "$delivery_file" 2>/dev/null || true)"
+                rm -f "$delivery_file"
+                echo "::error::Telegram callback failed (HTTP $delivery_code): ${delivery_error:-delivery not confirmed}"
+                exit 1
+              fi
+              delivered_files="$(jq -r '.delivered_files // 0' "$delivery_file")"
+              failed_files="$(jq -c '.failed_files // []' "$delivery_file")"
+              rm -f "$delivery_file"
+              gh api "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="Manus result delivered to the originating Telegram chat. Files delivered: $delivered_files. File delivery warnings: $failed_files" >/dev/null
+              echo "Manus answer and supported files delivered to Telegram."
               exit 0
             fi
             sleep 15
