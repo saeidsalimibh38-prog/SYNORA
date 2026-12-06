@@ -10,7 +10,7 @@ import { scopeDiagnosticsToJob } from "./diagnostics.js";
 import { createTelegramInboxIssue, appendTelegramProjectIssueUpdate, closeTelegramProjectIssue, saveManusAttachmentsToGitHub, listManusTaskArtifactsFromGitHub, requestManusArchiveZip } from "./github.js";
 import { validateArtifact } from "./artifact-validation.js";
 import { evaluateExecutionQuality } from "./quality-engine.js";
-import { shouldRequestSelfCorrection, buildSelfCorrectionPrompt, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-correction.js";
+import { requestSelfCorrection, MAX_SELF_CORRECTION_ATTEMPTS } from "./self-correction.js";
 import { manusDeliveryIdentity } from "./delivery-identity.js";
 import { buildManusProjectPrompt } from "./project-prompt.js";
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
@@ -1135,32 +1135,27 @@ async function handleManusWebhook(request, env) {
         receivedArtifactCount: sourceAttachments.length
       });
       const correctionAttempts = Number(job.selfCorrection?.attempts || 0);
-      let correctionClaim = null;
-      if (shouldRequestSelfCorrection(preDeliveryQuality, correctionAttempts)) {
-        correctionClaim = await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", { action: "claim" });
-        if (correctionClaim.acquired) {
-          const correctionPrompt = buildSelfCorrectionPrompt({
-            request: job.text, report: preDeliveryQuality,
-            attempt: correctionClaim.correction?.attempts || correctionAttempts + 1
-          });
-          try {
-            await sendManusTaskMessage(env, taskId, correctionPrompt);
-            await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
-              action: "requested", detail: preDeliveryQuality.warnings.join(" | ")
-            });
-            await setJobStatus(env, job.id, job.chatId,
-              "🔁 کنترل کیفیت ایرادهایی پیدا کرد؛ گزارش به Manus برگشت داده شد. تلاش اصلاح "
-              + (correctionClaim.correction?.attempts || correctionAttempts + 1) + " از "
-              + MAX_SELF_CORRECTION_ATTEMPTS + " آغاز شد.");
-            await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
-            return json({ ok: true, correctionRequested: true, jobId: job.id });
-          } catch (error) {
-            await stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
-              action: "review", detail: String(error?.code || error?.message || "MANUS_CORRECTION_SEND_UNCERTAIN").slice(0, 180)
-            }).catch(() => {});
-            throw error;
-          }
-        }
+      const correction = await requestSelfCorrection({
+        request: job.text,
+        taskId,
+        report: preDeliveryQuality,
+        attempts: correctionAttempts,
+        claimCorrection: () => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", { action: "claim" }),
+        sendCorrection: (existingTaskId, prompt) => sendManusTaskMessage(env, existingTaskId, prompt),
+        markRequested: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "requested", detail
+        }),
+        markReview: detail => stateRequest(env, "/jobs/" + job.id + "/correction", "POST", {
+          action: "review", detail
+        })
+      });
+      const correctionClaim = correction.claim || null;
+      if (correction.requested) {
+        await setJobStatus(env, job.id, job.chatId,
+          "🔁 کنترل کیفیت ایرادهایی پیدا کرد؛ گزارش به Manus برگشت داده شد. تلاش اصلاح "
+          + correction.attempt + " از " + MAX_SELF_CORRECTION_ATTEMPTS + " آغاز شد.");
+        await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
+        return json({ ok: true, correctionRequested: true, jobId: job.id });
       }
       const correctionExhausted = preDeliveryQuality.status !== "passed"
         && (!correctionClaim?.acquired || correctionAttempts >= MAX_SELF_CORRECTION_ATTEMPTS);
