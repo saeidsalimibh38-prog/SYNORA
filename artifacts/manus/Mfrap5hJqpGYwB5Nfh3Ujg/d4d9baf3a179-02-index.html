@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="A responsive, accessible calculator for everyday arithmetic." />
+    <title>Synora Calculator</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="calculator" aria-label="Calculator">
+        <header class="calculator__header">
+          <div>
+            <p class="eyebrow">SYNORA / EXPERIMENT</p>
+            <h1>Calculator</h1>
+          </div>
+          <span class="status-dot" aria-label="Ready"></span>
+        </header>
+
+        <div class="display" aria-live="polite" aria-atomic="true">
+          <div class="display__expression" id="expression">&nbsp;</div>
+          <output class="display__value" id="display" aria-label="Calculator result">0</output>
+          <p class="display__status" id="status" role="status"></p>
+        </div>
+
+        <div class="keypad" role="group" aria-label="Calculator keypad">
+          <button class="key key--utility" data-action="clear" type="button" aria-label="Clear calculator">AC</button>
+          <button class="key key--utility" data-action="backspace" type="button" aria-label="Delete last digit">⌫</button>
+          <button class="key key--utility" data-action="sign" type="button" aria-label="Toggle positive or negative">±</button>
+          <button class="key key--operator" data-operation="divide" type="button" aria-label="Divide">÷</button>
+
+          <button class="key" data-number="7" type="button">7</button>
+          <button class="key" data-number="8" type="button">8</button>
+          <button class="key" data-number="9" type="button">9</button>
+          <button class="key key--operator" data-operation="multiply" type="button" aria-label="Multiply">×</button>
+
+          <button class="key" data-number="4" type="button">4</button>
+          <button class="key" data-number="5" type="button">5</button>
+          <button class="key" data-number="6" type="button">6</button>
+          <button class="key key--operator" data-operation="subtract" type="button" aria-label="Subtract">−</button>
+
+          <button class="key" data-number="1" type="button">1</button>
+          <button class="key" data-number="2" type="button">2</button>
+          <button class="key" data-number="3" type="button">3</button>
+          <button class="key key--operator" data-operation="add" type="button" aria-label="Add">+</button>
+
+          <button class="key key--wide" data-number="0" type="button">0</button>
+          <button class="key" data-number="decimal" type="button" aria-label="Decimal point">.</button>
+          <button class="key key--equals" data-action="equals" type="button" aria-label="Equals">=</button>
+        </div>
+        <p class="hint">Keyboard: numbers, + − × ÷, Enter, Backspace, Esc, F9 for ±</p>
+      </section>
+    </main>
+    <script src="calculator.js" type="module"></script>
+  </body>
+</html>
