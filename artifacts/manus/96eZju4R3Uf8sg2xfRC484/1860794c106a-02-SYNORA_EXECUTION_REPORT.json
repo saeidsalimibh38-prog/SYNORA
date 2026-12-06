@@ -1,0 +1,23 @@
+{
+  "tracking_id": "SYNORA-TRK-5B1979A4-390D-40E7-9836-95D762F410FB",
+  "manus_task_id": "96eZju4R3Uf8sg2xfRC484",
+  "attempts": {
+    "initial_build_and_quality_gate": 1,
+    "correction_requests": 1,
+    "correction_builds": 1
+  },
+  "stages": {
+    "analysis": "COMPLETED",
+    "execution": "COMPLETED",
+    "initial_review": "REJECTED as designed",
+    "correction_history": "DELIVERED to same Task; Task ID unchanged",
+    "final_validation": "PASS",
+    "archive_integrity": "PASS",
+    "delivery": "FINAL artifact selected; Telegram not run because no connector/tool available"
+  },
+  "initial_review_file": "initial_quality_gate.json",
+  "correction_request_file": "correction_request.json",
+  "final_validation_file": "final_validation.json",
+  "delivery_receipt_file": "delivery_receipt.json",
+  "final_sha256": "c0857d0d4ec92ef14a000c5a66dcb97190438412a56fc8c5bf89bb2e9fccf0e9"
+}
