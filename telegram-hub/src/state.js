@@ -76,10 +76,10 @@ export class HubState {
             messageId: Number.isSafeInteger(messageId) && messageId > 0 ? messageId : null,
             chatId: String(raw.chatId || "").slice(0, 32) || null,
             kind: ["text", "document", "other"].includes(raw.kind) ? raw.kind : "other",
-            fileName: String(raw.fileName || "").replace(/[\r\n\0]/g, "").slice(0, 120) || null,
+            fileName: Array.from(String(raw.fileName || "")).filter(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127).join("").slice(0, 120) || null,
             sizeBytes: Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 ? sizeBytes : null,
             sha256: /^[a-f0-9]{64}$/i.test(String(raw.sha256 || "")) ? String(raw.sha256).toLowerCase() : null,
-            mimeType: String(raw.mimeType || "").replace(/[\r\n\0]/g, "").slice(0, 120) || null
+            mimeType: Array.from(String(raw.mimeType || "")).filter(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127).join("").slice(0, 120) || null
           };
           await txn.put(key, { state: "done", completedAt: Date.now(), receipt });
           return { updated: true, state: "done", receipt };
