@@ -198,10 +198,17 @@ export async function validateArtifact({ fileName, mimeType = "", bytes } = {}) 
     if (semanticIssues.some(item => item.includes("JSON از نظر نحوی"))) checks.signature = false;
   }
   if (expected === "zip" && zipEntries !== null) {
-    const semanticEntry = readZipEntries(data)?.find(entry => entry.name.split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase() === "test.json");
-    if (semanticEntry) {
-      try { semanticIssues = await inspectSemanticJson(semanticEntry.name, await unpackZipEntry(semanticEntry)); }
-      catch { semanticIssues = ["محتوای test.json داخل ZIP قابل استخراج یا اعتبارسنجی نیست."]; }
+    const parsedEntries = readZipEntries(data);
+    if (!parsedEntries) {
+      semanticIssues = ["فراداده فایل‌های داخل ZIP قابل بررسی نیست."];
+    } else {
+      const semanticEntry = parsedEntries.find(entry => entry.name.split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase() === "test.json");
+      const testArchive = /(?:test|self.?correction)/i.test(name);
+      if (!semanticEntry && testArchive) semanticIssues = ["فایل الزامی test.json داخل بسته آزمون وجود ندارد."];
+      if (semanticEntry) {
+        try { semanticIssues = await inspectSemanticJson(semanticEntry.name, await unpackZipEntry(semanticEntry)); }
+        catch { semanticIssues = ["محتوای test.json داخل ZIP قابل استخراج یا اعتبارسنجی نیست."]; }
+      }
     }
   }
   checks.semanticJson = semanticIssues.length === 0;
