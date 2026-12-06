@@ -109,6 +109,30 @@ test("owner-scoped source search filters by exact artifact filename across all p
   assert.equal(body.jobs[0].text.includes("SYNORA_SELF_CORRECTION_LIVE_TEST.zip"), true);
 });
 
+test("ledger exposes the original request and refuses a mismatched requested artifact", async () => {
+  const storage = new MemoryStorage();
+  const hub = new HubState({ storage });
+  const job = {
+    id: "11111111-1111-4111-8111-111111111111",
+    chatId: "-1001", ownerId: "42",
+    text: "Create SYNORA_LIVE_ENGINE_TEST.zip",
+    state: "completed", provider: "manus", taskId: "manus_task_1",
+    createdAt: Date.now(), plan: { execution: { workflow: { steps: [] } } }
+  };
+  storage.data.set("job:" + job.id, job);
+  const base = "https://hub-state/jobs/" + job.id + "/ledger?chatId=-1001&ownerId=42";
+  const valid = await hub.fetch(new Request(base + "&filename=SYNORA_LIVE_ENGINE_TEST.zip"));
+  const validBody = await valid.json();
+  assert.equal(valid.status, 200);
+  assert.equal(validBody.ledger.originalRequest, job.text);
+  assert.equal(validBody.ledger.requestedFilename, "SYNORA_LIVE_ENGINE_TEST.zip");
+
+  const mismatch = await hub.fetch(new Request(base + "&filename=SYNORA_SELF_CORRECTION_LIVE_TEST.zip"));
+  const mismatchBody = await mismatch.json();
+  assert.equal(mismatch.status, 409);
+  assert.equal(mismatchBody.error, "artifact_request_mismatch");
+});
+
 test("job can be retrieved by its ID", async () => {
   const hub = new HubState({ storage: new MemoryStorage() });
   const created = await hub.fetch(new Request("https://hub-state/intake", {
