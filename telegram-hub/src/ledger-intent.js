@@ -4,6 +4,10 @@ export function extractLedgerJobId(text = "") {
   return String(text || "").match(UUID)?.[0] || null;
 }
 
+export function extractLedgerFilename(text = "") {
+  return String(text || "").match(/[a-z0-9][a-z0-9_-]*\.zip\b/i)?.[0] || "";
+}
+
 export function isLedgerLookupRequest(text = "") {
   const value = String(text || "").trim();
   if (!value || value.startsWith("/ledger") || value.startsWith("/status")) return false;
