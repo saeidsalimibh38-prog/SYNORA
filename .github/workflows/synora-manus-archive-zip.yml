@@ -22,12 +22,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: rebuild/telegram-hub-v1
+          fetch-depth: 0
 
       - name: Build ZIP for requested Manus task
         id: package
         shell: bash
         run: |
-          set -euo pipefail
+          mapfile -t MARKERS < <(git diff --name-only "${GITHUB_EVENT_BEFORE}" "${GITHUB_SHA}" | while IFS= read -r path; do case "$path" in */ZIP_REQUESTED*.json) printf '%s\n' "$path";; esac; done)
           mapfile -t MARKERS < <(git diff-tree --no-commit-id --name-only -r "${GITHUB_SHA}" | while IFS= read -r path; do case "$path" in */ZIP_REQUESTED*.json) printf '%s\n' "$path";; esac; done)
           if [ "${#MARKERS[@]}" -ne 1 ]; then
             echo "Expected exactly one ZIP request marker; found ${#MARKERS[@]}."
