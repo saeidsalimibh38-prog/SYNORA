@@ -238,8 +238,22 @@ export class HubState {
         if (startAfter) options.startAfter = startAfter;
         const page = await this.ctx.storage.list(options);
         for (const [key, job] of page) {
-          if (job && job.chatId === chatId && job.ownerId === ownerId
-            && Number(job.statusMessageId) === messageId) matches.push(job);
+          if (!job || job.chatId !== chatId || job.ownerId !== ownerId) continue;
+          let linked = Number(job.statusMessageId) === messageId;
+          if (!linked) {
+            const prefixes = ["delivery:provider:" + job.id + ":"];
+            if (job.taskId) prefixes.push("delivery:manus:" + job.taskId + ":");
+            for (const prefix of prefixes) {
+              const receipts = await this.ctx.storage.list({ prefix });
+              if ([...receipts.values()].some(record => record?.state === "done"
+                && Number(record.receipt?.messageId) === messageId
+                && (!record.receipt?.chatId || String(record.receipt.chatId) === chatId))) {
+                linked = true;
+                break;
+              }
+            }
+          }
+          if (linked) matches.push(job);
           startAfter = key;
         }
         if (page.size < pageSize) break;
