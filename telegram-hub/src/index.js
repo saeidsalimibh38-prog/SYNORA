@@ -1212,8 +1212,9 @@ async function handleManusWebhook(request, env) {
         qualityStatus === "failed" ? "کنترل کیفیت نشان داد خروجی قابل تأیید نیست." : "Manus اجرای پروژه را متوقف و نتیجه را تحویل داد.");
       await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
         qualityStatus === "failed" ? "اعتبارسنجی خروجی ناموفق بود." : "کنترل کیفیت خروجی انجام شد.");
-      await coordinatorUpdate("deliver", deliveryFailures.length ? "blocked" : "completed",
-        deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
+      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
+        correctionExhausted ? "خروجی پس از پایان دفعات اصلاح از دروازه کیفیت عبور نکرد و تحویل فایل متوقف شد."
+          : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
       await setExecutionStep(env, job.id, "verify", qualityStatus === "failed" ? "blocked" : "completed",
         qualityStatus === "passed" ? "کنترل کیفیت خروجی موفق بود." : "نتیجه با هشدارهای کنترل کیفیت ثبت شد.");
       await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل متن و فایل‌های تأییدشده به تلگرام.");
@@ -1230,10 +1231,11 @@ async function handleManusWebhook(request, env) {
         await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
           message + "\n\n" + formatProviderAttribution("manus"));
       }
-      await setExecutionStep(env, job.id, "deliver", deliveryFailures.length ? "blocked" : "completed",
-        deliveryFailures.length
-          ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
-          : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
+      await setExecutionStep(env, job.id, "deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
+        correctionExhausted ? "تحویل فایل متوقف شد؛ خروجی پس از دو تلاش اصلاح همچنان تأیید کیفیت نگرفت."
+          : deliveryFailures.length
+            ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
+            : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
     }
     await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
     return json({ ok: true, delivered: true, jobId: job.id });
