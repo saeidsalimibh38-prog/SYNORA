@@ -829,3 +829,21 @@ test("coordinator state endpoint rejects cross-owner access and terminal rewrite
   assert.equal((await request("42", "completed")).status, 200);
   assert.equal((await request("42", "running")).status, 409);
 });
+
+
+test("quality verification persists deterministic check evidence in the canonical job", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ updateId: 908, chatId: -1001, ownerId: 42, text: "Build an app" })
+  }));
+  const job = (await intake.json()).job;
+  const response = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/verification", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "warning", checks: { resultTextPresent: true, allArtifactsDelivered: false }, warnings: ["delivery pending"] })
+  }));
+  const body = await response.json();
+  assert.equal(body.job.quality.checks.resultTextPresent, true);
+  assert.equal(body.job.quality.checks.allArtifactsDelivered, false);
+  assert.equal(body.job.quality.warnings[0], "delivery pending");
+});
