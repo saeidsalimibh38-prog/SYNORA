@@ -151,7 +151,16 @@ test("write-back reuses an already verified Manus archive blob without downloadi
   const archivedBytes = Buffer.from("Verified archived calculator source.\\n");
   const archivedPath = "artifacts/manus/Task_12345678/abc123-01-source.txt";
   const archivedSha = gitSha(archivedBytes);
-  const mock = makeFetch([[archivedPath, archivedBytes]]);
+  const existingManifest = Buffer.from(JSON.stringify({
+    schema_version: 1, project_id: "calculator", name: "Calculator experiment",
+    status: "available", summary: "Existing calculator", repository: "saeidsalimibh38-prog/SYNORA",
+    branch: "synora-workspace", path: "experiments/calculator/", entry_points: [],
+    test_record: { status: "not_recorded" }, artifacts: [], latest_commit: null, updated_at: "2026-12-01", notes: []
+  }));
+  const mock = makeFetch([
+    [archivedPath, archivedBytes],
+    ["experiments/calculator/SYNORA_PROJECT.json", existingManifest]
+  ]);
   const result = await writeManusProjectArtifacts({ GITHUB_ACTIONS_TOKEN: "test-token" }, {
     project: { name: "Existing Calculator", workspaceProjectId: "calculator" },
     taskId: "Task_12345678",
