@@ -41,6 +41,16 @@ test("exact ZIP filename lookup selects only the job that requested that artifac
   );
 });
 
+test("literal ZIP lookup does not collapse hyphens and underscores", () => {
+  const jobs = [
+    { id: "wrong-punctuation", createdAt: 20, text: "Create SYNORA-SELF_CORRECTION_LIVE_TEST.zip" }
+  ];
+  assert.equal(
+    selectLedgerJob(jobs, "گزارش Task مربوط به SYNORA_SELF_CORRECTION_LIVE_TEST.zip"),
+    null
+  );
+});
+
 test("topic-specific lookup returns not found instead of an unrelated latest job", () => {
   const jobs = [
     { id: "latest-unrelated", createdAt: 30, text: "Build a calculator" },
