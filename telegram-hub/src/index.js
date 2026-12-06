@@ -18,6 +18,7 @@ import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-pro
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
+import { latestAssistantAttachmentSet } from "./manus-attachments.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
 import { buildReplyHistory, buildReplyPrompt, isSynoraReply } from "./reply-context.js";
@@ -1193,15 +1194,10 @@ function normalizeManusAttachment(file) {
 }
 
 function collectManusAttachments(detailAttachments, messages) {
-  // Task-level attachments can contain historical revisions. Prefer the
-  // newest assistant message, which represents the latest Manus response.
-  const latestOutput = (Array.isArray(messages) ? messages : []).find(item =>
-    item?.type === "assistant_message"
-    && (item.assistant_message?.attachments || []).some(file => normalizeManusAttachment(file))
-  );
-  const latest = (latestOutput?.assistant_message?.attachments || [])
-    .map(normalizeManusAttachment).filter(Boolean);
-  if (latest.length) return latest;
+  // Task-level attachments may include old revisions. If any assistant
+  // response exists, trust only the newest response—even when it has no file.
+  const latestSet = latestAssistantAttachmentSet(messages);
+  if (latestSet.found) return latestSet.attachments.map(normalizeManusAttachment).filter(Boolean);
   return (Array.isArray(detailAttachments) ? detailAttachments : [])
     .map(normalizeManusAttachment).filter(Boolean);
 }
