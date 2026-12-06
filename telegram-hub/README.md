@@ -92,7 +92,7 @@ The Telegram home keyboard is intentionally limited to four sections:
 
 - **انجام کار و گفت‌وگو** — send a normal-language request; optionally choose an AI agent.
 - **پروژه‌های من** — create, select, continue, or inspect a project.
-- **پیگیری و دریافت خروجی** — review recent requests and project status; artifact archive commands are explained here.
+- **پیگیری و دریافت خروجی** — review recent requests and project status; the **آرشیو و ساخت ZIP** submenu provides buttons for ZIP creation, archive listing, task archiving, and latest-task archiving.
 - **ابزارها و تنظیمات** — inspect/select agents, open the GitHub bridge instructions, or view advanced commands.
 
 The advanced command reference is available through `/commands` or `/help`, but ordinary use does not require slash commands. Keep the home screen short; place secondary actions inside their relevant section. Every new user-facing capability must be added to the appropriate section with a concise explanation.
