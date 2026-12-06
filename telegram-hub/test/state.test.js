@@ -607,6 +607,36 @@ test("expired in-flight Telegram delivery is moved to review, never resent", asy
   assert.equal(storage.data.get("delivery:stale-message").state, "review");
 });
 
+test("canonical Task Ledger stages progress through analysis, preparation, execution, verification, and delivery", async () => {
+  const hub = new HubState({ storage: new MemoryStorage() });
+  const stageIds = ["analyze", "prepare", "execute", "verify", "deliver"];
+  const intake = await hub.fetch(new Request("https://hub-state/intake", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      updateId: 12347, chatId: -1001, ownerId: 42, text: "Build and deliver a project",
+      plan: { execution: { workflow: {
+        version: 1, status: "planned", currentStepId: "analyze",
+        steps: stageIds.map((id, index) => ({ id, order: index + 1, status: "planned" }))
+      } } }
+    })
+  }));
+  const job = (await intake.json()).job;
+  let latest;
+  for (const id of stageIds) {
+    const response = await hub.fetch(new Request("https://hub-state/jobs/" + job.id + "/progress", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ executionStep: { id, status: "completed", detail: id + " completed" } })
+    }));
+    assert.equal(response.status, 200);
+    latest = (await response.json()).job;
+  }
+  assert.deepEqual(latest.plan.execution.workflow.steps.map(step => step.status),
+    ["completed", "completed", "completed", "completed", "completed"]);
+  assert.equal(latest.plan.execution.workflow.status, "completed");
+  assert.equal(latest.plan.execution.workflow.currentStepId, null);
+  assert.deepEqual(latest.lifecycle.filter(item => item.type === "execution_step").map(item => item.stepId), stageIds);
+});
+
 test("execution step transitions are persisted and reject unknown steps", async () => {
   const hub = new HubState({ storage: new MemoryStorage() });
   const intake = await hub.fetch(new Request("https://hub-state/intake", {
