@@ -88,6 +88,20 @@ function mainKeyboard() {
   ] };
 }
 
+function persistentKeyboard() {
+  return {
+    keyboard: [
+      [{ text: "📊 گزارش آخر" }, { text: "📁 پروژه‌های من" }],
+      [{ text: "🧠 عامل‌ها" }, { text: "📖 راهنما" }],
+      [{ text: "🏠 منوی اصلی" }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+    one_time_keyboard: false,
+    input_field_placeholder: "درخواستت را برای SYNORA بنویس..."
+  };
+}
+
 function guardianControlKeyboard(enabled) {
   return { inline_keyboard: [
     [{ text: enabled ? "⏸ خاموش‌کردن پایش خودکار" : "▶️ روشن‌کردن پایش خودکار", callback_data: "guardian:toggle" }],
@@ -2818,6 +2832,46 @@ export default {
       }
     }
 
+    // Persistent reply-keyboard actions. These buttons stay below the message composer.
+    if (raw === "📊 گزارش آخر") {
+      await reportLatestLedger({ ...message, text: "آخرین درخواست" }, env);
+      return json({ ok: true, replyKeyboard: "latest_ledger" });
+    }
+    if (raw === "📁 پروژه‌های من") {
+      try {
+        const projects = await createWorkspaceGateway(env).listProjects();
+        if (!projects.length) {
+          await telegramSend(env, message.chat.id, "در Workspace هنوز پروژه‌ای ثبت نشده است.");
+        } else {
+          const lines = projects.slice(0, 20).map((project, index) =>
+            (index + 1) + ". " + project.name + " — " + project.status + "\n   /workspace " + project.slug
+          );
+          await telegramSendLongText(env, message.chat.id, "🗂 پروژه‌های ذخیره‌شده در Workspace:\n\n" + lines.join("\n\n"));
+        }
+      } catch (error) {
+        await telegramSend(env, message.chat.id, "خواندن فهرست پروژه‌ها انجام نشد. کد خطا: " + String(error?.code || "WORKSPACE_READ_FAILED").slice(0, 100));
+      }
+      return json({ ok: true, replyKeyboard: "projects" });
+    }
+    if (raw === "🧠 عامل‌ها") {
+      const lines = listProviders(env).map(provider => {
+        const state = provider.available ? "آماده" : provider.configured ? "نیازمند تکمیل آداپتور" : provider.mode === "planned" ? "در صف اتصال" : "نیازمند Secret";
+        return "• " + provider.label + " — " + state;
+      });
+      await telegramSendLongText(env, message.chat.id, "🧠 عامل‌های SYNORA:\n\n" + lines.join("\n"));
+      return json({ ok: true, replyKeyboard: "providers" });
+    }
+    if (raw === "📖 راهنما") {
+      await telegramSendLongText(env, message.chat.id, buildCommandsHelp());
+      return json({ ok: true, replyKeyboard: "help" });
+    }
+    if (raw === "🏠 منوی اصلی") {
+      await telegramSend(env, message.chat.id,
+        "صفحه اصلی SYNORA — برای شروع کار، درخواستت را همین‌جا بنویس.",
+        mainKeyboard());
+      return json({ ok: true, replyKeyboard: "home" });
+    }
+
     // Normalize invisible separators that can be introduced by Telegram clients,
     // then parse the command and task ID as independent tokens.
     const normalizedCommandText = raw
@@ -3098,7 +3152,7 @@ export default {
       } catch (error) {
         registration = "ثبت فرمان‌ها ناموفق بود؛ برای بررسی /commands_check را بفرست.";
       }
-      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. " + registration + " از چهار بخش زیر استفاده کن؛ برای شروع کار فقط کافی است پیام معمولی‌ات را در گروه بنویسی.", mainKeyboard());
+      await telegramSend(env, message.chat.id, "به SYNORA خوش آمدی. " + registration + " از دکمه‌های ثابت پایین صفحه استفاده کن؛ برای شروع کار هم کافی است درخواستت را در گروه بنویسی.", persistentKeyboard());
       return json({ ok: true, help: true });
     }
     const statusRef = {};
