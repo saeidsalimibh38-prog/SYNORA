@@ -31,12 +31,30 @@ test("uses canonical task detail when webhook omits timestamps", () => {
   ), true);
 });
 
-test("uses the latest assistant message timestamp when task detail omits timestamps", () => {
+test("uses latest nested assistant_message timestamp from Manus listMessages response", () => {
   const sentAt = Date.parse("2026-12-06T12:00:00.000Z");
   assert.equal(isFreshManusCompletionEvent(
     {}, {}, sentAt, {}, [
-      { type: "user_message", created_at: "2026-12-06T12:03:00.000Z" },
-      { type: "assistant_message", created_at: "2026-12-06T12:04:00.000Z" }
+      { type: "user_message", user_message: { created_at: "2026-12-06T12:03:00.000Z" } },
+      { type: "assistant_message", assistant_message: { created_at: "2026-12-06T12:04:00.000Z" } }
+    ]
+  ), true);
+});
+
+test("does not treat a nested post-correction user message as a completed assistant result", () => {
+  const sentAt = Date.parse("2026-12-06T12:00:00.000Z");
+  assert.equal(isFreshManusCompletionEvent(
+    {}, {}, sentAt, {}, [
+      { type: "user_message", user_message: { created_at: "2026-12-06T12:03:00.000Z" } }
+    ]
+  ), false);
+});
+
+test("supports a nested message envelope while preserving the assistant-only filter", () => {
+  const sentAt = Date.parse("2026-12-06T12:00:00.000Z");
+  assert.equal(isFreshManusCompletionEvent(
+    {}, {}, sentAt, {}, [
+      { role: "assistant", message: { createdAt: "2026-12-06T12:04:00.000Z" } }
     ]
   ), true);
 });
