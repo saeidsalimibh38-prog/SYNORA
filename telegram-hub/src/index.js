@@ -1444,7 +1444,7 @@ async function handleManusWebhook(request, env) {
         }, 503);
       }
     }
-    if (["completed", "completed_with_warnings", "completed_with_errors", "cancelled"].includes(job.state)) {
+    if (["completed", "completed_with_warnings", "cancelled"].includes(job.state)) {
       await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
       return json({ ok: true, duplicate: true, alreadyFinalized: true, jobId: job.id });
     }
