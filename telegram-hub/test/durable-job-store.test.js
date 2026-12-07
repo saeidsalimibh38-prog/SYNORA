@@ -63,9 +63,11 @@ test("Durable Object store accepts one callback event and supports duplicate det
   await store.createOrGet(job("callback", null));
   await store.claimRun("callback");
   await store.update("callback", { status: "waiting_agent", externalTaskId: "manus-1", updatedAt: 2 });
-  const results = await Promise.all([store.claimEvent("callback", "evt-1"), store.claimEvent("callback", "evt-1")]);
+  const results = await Promise.all([store.claimEvent("callback", "evt-1"), store.claimEvent("callback", "evt-2")]);
   assert.deepEqual(results.sort(), [false, true]);
-  assert.equal(await store.hasEvent("callback", "evt-1"), true);
+  assert.equal(await store.hasEvent("callback", "evt-1") || await store.hasEvent("callback", "evt-2"), true);
+  assert.equal(await store.claimEvent("callback", "evt-1"), false);
+  assert.equal(await store.claimEvent("callback", "evt-2"), false);
 });
 
 test("Durable Object store prevents illegal state transitions and immutable-field changes", async () => {
