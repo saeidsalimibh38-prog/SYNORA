@@ -3993,12 +3993,12 @@ export default {
           } catch (error) {
             const code = String(error?.code || "HUB_TELEGRAM_SUBMISSION_FAILED").slice(0, 120);
             const detail = String(error?.message || error || "unknown").replace(/(?:Bearer\\s+|token[=: ]+)[^\\s,;]+/gi, "[redacted]").slice(0, 240);
-            console.error("SYNORA_HUB_TELEGRAM_ERROR", {
+            console.error("SYNORA_HUB_TELEGRAM_ERROR " + JSON.stringify({
               stage: hubStage,
               code,
               name: String(error?.name || "Error").slice(0, 80),
               detail
-            });
+            }));
             await telegramSend(env, message.chat.id,
               "ثبت درخواست در هسته جدید SYNORA انجام نشد. درخواست به مسیر قدیمی ارسال نشد تا اجرای تکراری ایجاد نشود. کد خطا: " + code,
               null).catch(() => {});
