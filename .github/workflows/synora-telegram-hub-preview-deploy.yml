@@ -6,6 +6,7 @@ on:
       - rebuild/telegram-hub-v1
     paths:
       - "telegram-hub/**"
+      - ".github/workflows/synora-telegram-hub-preview-deploy.yml"
   workflow_dispatch:
     inputs:
       confirm_preview:
@@ -27,10 +28,10 @@ jobs:
       run:
         working-directory: telegram-hub
     steps:
-      - name: Checkout isolated branch
+      - name: Checkout exact triggering commit
         uses: actions/checkout@v4
         with:
-          ref: rebuild/telegram-hub-v1
+          ref: ${{ github.sha }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -44,17 +45,17 @@ jobs:
           node --test test/*.test.js
 
   deploy-preview:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_preview == 'DEPLOY-PREVIEW'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/rebuild/telegram-hub-v1') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rebuild/telegram-hub-v1' && inputs.confirm_preview == 'DEPLOY-PREVIEW')
     needs: validate
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: telegram-hub
     steps:
-      - name: Checkout isolated branch
+      - name: Checkout exact validated commit
         uses: actions/checkout@v4
         with:
-          ref: rebuild/telegram-hub-v1
+          ref: ${{ github.sha }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
