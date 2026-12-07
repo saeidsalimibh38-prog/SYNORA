@@ -825,24 +825,33 @@ export class HubState {
             correction.startedAt = now;
             correction.updatedAt = now;
             const quality = input.quality && typeof input.quality === "object" ? input.quality : {};
+            const currentArtifactEvidence = Array.isArray(quality.artifactEvidence) ? quality.artifactEvidence.slice(0, 10).map(item => ({
+              attempt: correction.attempts,
+              fileName: String(item?.fileName || "output").slice(0, 120),
+              sha256: /^[a-f0-9]{64}$/i.test(String(item?.sha256 || "")) ? String(item.sha256).toLowerCase() : "",
+              sizeBytes: Math.max(0, Math.min(15 * 1024 * 1024, Number(item?.sizeBytes) || 0)),
+              verificationLevel: String(item?.verificationLevel || "unknown").slice(0, 60),
+              contentReviewable: Boolean(item?.contentReviewable),
+              contentReviewReason: String(item?.contentReviewReason || "").slice(0, 100),
+              checks: item?.checks && typeof item.checks === "object"
+                ? Object.fromEntries(Object.entries(item.checks).slice(0, 20).map(([key, value]) => [
+                  String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 60), Boolean(value)
+                ]))
+                : {}
+            })) : [];
+            const priorEvidence = Array.isArray(correction.stageEvidence) ? correction.stageEvidence : [];
+            const evidenceByIdentity = new Map();
+            for (const item of [...priorEvidence, ...currentArtifactEvidence]) {
+              const identity = item.sha256 || (String(item.fileName || "").toLowerCase() + ":" + String(item.attempt || 0));
+              evidenceByIdentity.set(identity, item);
+            }
+            correction.stageEvidence = [...evidenceByIdentity.values()].slice(-20);
             correction.lastQuality = {
               status: String(quality.status || "unknown"),
               warnings: Array.isArray(quality.warnings) ? quality.warnings.slice(0, 10).map(item => String(item).slice(0, 240)) : [],
               checks: quality.checks && typeof quality.checks === "object" ? quality.checks : {},
               checkedAt: Number(quality.checkedAt) || now,
-              artifactEvidence: Array.isArray(quality.artifactEvidence) ? quality.artifactEvidence.slice(0, 10).map(item => ({
-                fileName: String(item?.fileName || "output").slice(0, 120),
-                sha256: /^[a-f0-9]{64}$/i.test(String(item?.sha256 || "")) ? String(item.sha256).toLowerCase() : "",
-                sizeBytes: Math.max(0, Math.min(15 * 1024 * 1024, Number(item?.sizeBytes) || 0)),
-                verificationLevel: String(item?.verificationLevel || "unknown").slice(0, 60),
-                contentReviewable: Boolean(item?.contentReviewable),
-                contentReviewReason: String(item?.contentReviewReason || "").slice(0, 100),
-                checks: item?.checks && typeof item.checks === "object"
-                  ? Object.fromEntries(Object.entries(item.checks).slice(0, 20).map(([key, value]) => [
-                    String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 60), Boolean(value)
-                  ]))
-                  : {}
-              })) : []
+              artifactEvidence: currentArtifactEvidence
             };
             correction.history.push({
               attempt: correction.attempts, status: "sending", at: now,
