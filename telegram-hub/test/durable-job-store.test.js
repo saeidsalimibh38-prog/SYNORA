@@ -8,7 +8,8 @@ function fakeDurableState() {
   let tail = Promise.resolve();
   const storage = {
     async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
-    async put(key, value) { values.set(key, structuredClone(value)); },\n    async list({ prefix = "", limit = 1000 } = {}) { return new Map([...values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => [key, structuredClone(value)])); },
+    async put(key, value) { values.set(key, structuredClone(value)); },
+    async list({ prefix = "", limit = 1000 } = {}) { return new Map([...values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => [key, structuredClone(value)])); },
     async transaction(callback) {
       let release;
       const previous = tail;
@@ -16,7 +17,8 @@ function fakeDurableState() {
       await previous;
       const tx = {
         async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
-        async put(key, value) { values.set(key, structuredClone(value)); },\n        async list({ prefix = "", limit = 1000 } = {}) { return new Map([...values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => [key, structuredClone(value)])); }
+        async put(key, value) { values.set(key, structuredClone(value)); },
+        async list({ prefix = "", limit = 1000 } = {}) { return new Map([...values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => [key, structuredClone(value)])); }
       };
       try { return await callback(tx); }
       finally { release(); }
