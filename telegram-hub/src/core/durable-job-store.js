@@ -98,8 +98,10 @@ export class HubJobStoreDurableObject {
       const job = await txn.get(JOB_KEY_PREFIX + id);
       if (!job || job.status !== "waiting_agent") return false;
       const key = EVENT_KEY_PREFIX + id + ":" + encodeURIComponent(event);
-      if (await txn.get(key)) return false;
+      const completionKey = "completion:" + id;
+      if (await txn.get(completionKey) || await txn.get(key)) return false;
       await txn.put(key, true);
+      await txn.put(completionKey, event);
       return true;
     });
   }
