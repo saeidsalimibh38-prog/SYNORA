@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "project_id": "synora-zip",
+  "name": "برای آزمایش تحویل فایل در SYNORA یک فایل ZIP واقعی بساز و به‌عنوان پیو",
+  "status": "needs_verification",
+  "summary": "Project created through SYNORA and executed by Manus.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/synora-zip/",
+  "entry_points": [],
+  "test_record": {
+    "status": "not_recorded",
+    "command": null,
+    "result": "No test report was supplied in the completion event."
+  },
+  "artifacts": [
+    {
+      "path": "artifacts/manus/QgRp2wuAN38av58tq7XstH/3d4b17e17aed-01-SYNORA_ATTACHMENT_TEST.zip",
+      "verified": true,
+      "task_id": "QgRp2wuAN38av58tq7XstH",
+      "sha256": "3d4b17e17aedadd0ac48bccc3c1ca8adb1dfe0f9c0687f0fda455aebeee56171",
+      "kind": "raw_manus_output"
+    },
+    {
+      "path": "experiments/synora-zip/deliverables/QgRp2wuAN38av58tq7XstH/01-SYNORA_ATTACHMENT_TEST.zip",
+      "verified": true,
+      "task_id": "QgRp2wuAN38av58tq7XstH",
+      "sha256": "3d4b17e17aedadd0ac48bccc3c1ca8adb1dfe0f9c0687f0fda455aebeee56171",
+      "kind": "project_deliverable"
+    }
+  ],
+  "latest_commit": null,
+  "updated_at": "2026-12-07",
+  "notes": []
+}
