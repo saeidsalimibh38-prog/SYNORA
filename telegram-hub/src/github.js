@@ -268,7 +268,6 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
   const safeTaskId = String(taskId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
   if (!safeTaskId) throw bridgeError("INVALID_MANUS_TASK_ID");
   const items = Array.isArray(attachments) ? attachments.slice(0, 10) : [];
-  const saved = [];
   const downloadedByName = new Map();
   let totalBytes = 0;
 
