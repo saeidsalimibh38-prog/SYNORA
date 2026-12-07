@@ -43,6 +43,11 @@ queued -> running -> failed
 The first release does not implement automatic retries. A retry policy must be
 explicit and idempotent; no adapter may silently create a second external task.
 
+The current repository includes a Durable Object store implementation and an
+owner-scoped RPC client adapter. Atomic job creation, run claims, and callback
+completion are covered by concurrency tests using a Durable Object storage
+test double. The adapter is not yet connected to a live Cloudflare namespace.
+
 ## Adapter contracts
 
 - Planner: plan(request) -> plan.
@@ -71,11 +76,13 @@ explicit and idempotent; no adapter may silently create a second external task.
 
 ## Next migration steps
 
-1. Implement a durable job-store adapter over an isolated Preview storage
-   boundary; do not reuse or alter existing production bindings.
+1. Provision a dedicated Preview-only Durable Object namespace and migration
+   in a separate, explicitly reviewed infrastructure change. Do not reuse or
+   alter existing production bindings.
 2. Wrap the current Manus task API in the generic agent contract.
 3. Add a compatibility adapter that translates the existing Telegram request
    path into the new request envelope.
-4. Run contract tests against both in-memory storage and Preview storage.
+4. Run contract tests against both in-memory storage and the real Preview
+   Durable Object namespace.
 5. Only after parity is demonstrated, switch Telegram handlers to call the
    kernel. Keep the existing path available until rollback is verified.
