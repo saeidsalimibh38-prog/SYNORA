@@ -71,6 +71,45 @@ export class HubJobStoreDurableObject {
       .map(clone);
   }
 
+  async claimDelivery(jobId, eventId) {
+    const id = requireId(jobId, "HUB_JOB_ID_REQUIRED");
+    const event = requireId(eventId, "HUB_DELIVERY_EVENT_ID_REQUIRED");
+    return this.storage.transaction(async txn => {
+      const key = JOB_KEY_PREFIX + id;
+      const current = await txn.get(key);
+      if (!current) throw new Error("HUB_JOB_NOT_FOUND");
+      if (current.status !== "succeeded") return { acquired: false, reason: "job_not_succeeded" };
+      if (current.delivery?.status) return { acquired: false, reason: "delivery_already_claimed" };
+      const next = { ...current, delivery: { status: "sending", eventId: event, startedAt: Date.now() } };
+      await txn.put(key, next);
+      return { acquired: true, job: clone(next) };
+    });
+  }
+
+  async finishDelivery(jobId, eventId, result) {
+    const id = requireId(jobId, "HUB_JOB_ID_REQUIRED");
+    const event = requireId(eventId, "HUB_DELIVERY_EVENT_ID_REQUIRED");
+    if (!result || !["delivered", "review"].includes(result.status)) throw new TypeError("HUB_DELIVERY_RESULT_INVALID");
+    return this.storage.transaction(async txn => {
+      const key = JOB_KEY_PREFIX + id;
+      const current = await txn.get(key);
+      if (!current) throw new Error("HUB_JOB_NOT_FOUND");
+      if (current.delivery?.eventId !== event || current.delivery?.status !== "sending") {
+        throw new Error("HUB_DELIVERY_CLAIM_MISMATCH");
+      }
+      const delivery = {
+        ...current.delivery,
+        status: result.status,
+        updatedAt: Number(result.updatedAt || Date.now()),
+        error: result.error ? String(result.error).slice(0, 120) : null,
+        deliveredFiles: Array.isArray(result.deliveredFiles) ? result.deliveredFiles.slice(0, 30).map(String) : []
+      };
+      const next = { ...current, delivery };
+      await txn.put(key, next);
+      return clone(next);
+    });
+  }
+
   async update(jobId, patch) {
     const id = requireId(jobId, "HUB_JOB_ID_REQUIRED");
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("HUB_JOB_PATCH_INVALID");
