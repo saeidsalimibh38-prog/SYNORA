@@ -29,7 +29,8 @@ export async function dispatchReviewGroup({ job, coordinator, gateway, updateTas
     throw new TypeError("Dispatcher dependencies are incomplete.");
   }
   const group = Array.isArray(coordinator.parallelGroups) ? coordinator.parallelGroups[1] : [];
-  const selected = coordinator.tasks.filter(task => group.includes(task.id));
+  const selected = coordinator.tasks.filter(task => group.includes(task.id)
+    && ["architecture", "independent_review"].includes(task.role));
 
   // Reviewer execution remains parallel, but coordinator state transitions
   // must be serialized. Each Durable Object update is a read-modify-write;
@@ -37,8 +38,8 @@ export async function dispatchReviewGroup({ job, coordinator, gateway, updateTas
   // leave a dependency unexpectedly in "planned".
   let updateQueue = Promise.resolve();
   const persistTaskUpdate = (...args) => {
-    const pending = updateQueue.then(() => updateTask(...args));
-    updateQueue = pending.catch(() => {});
+    const pending = updateQueue.then(() => updateTask(...args)).then(() => true).catch(() => false);
+    updateQueue = pending.then(() => {});
     return pending;
   };
 
