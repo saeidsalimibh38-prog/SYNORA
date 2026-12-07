@@ -1,20 +1,21 @@
 /**
  * Contract for durable job persistence used by createHubKernel.
  *
- * createOrGet must atomically enforce the scoped idempotency key and return
- * { job, duplicate }. claimRun and claimEvent must also be atomic.
+ * createOrGet atomically enforces scoped idempotency.
+ * claimRun atomically transitions queued -> running.
+ * completeOnce atomically stores a verified callback result, terminal state,
+ * and event receipt in one transaction. Duplicate events return duplicate=true.
  *
  * Required methods:
  * - createOrGet(job): create once or return the existing idempotent job.
  * - get(jobId): return a job or null.
- * - update(jobId, patch): atomically patch and return the stored job.
+ * - update(jobId, patch): atomically patch allowed mutable fields.
  * - claimRun(jobId): atomically transition queued -> running; return true once.
- * - claimEvent(jobId, eventId): atomically record an external event once.
- * - hasEvent(jobId, eventId): read whether an event was already recorded.
+ * - completeOnce(jobId, eventId, patch): atomically complete a waiting job once.
  *
- * Implementations must scope job IDs, idempotency keys and event IDs to the
- * authenticated owner/tenant. Never store provider credentials in job records.
+ * Implementations must scope job IDs and idempotency keys to the authenticated
+ * owner/tenant. Never store provider credentials in job records.
  */
 export const HUB_JOB_STORE_METHODS = Object.freeze([
-  "createOrGet", "get", "update", "claimRun", "claimEvent", "hasEvent"
+  "createOrGet", "get", "update", "claimRun", "completeOnce"
 ]);
