@@ -141,3 +141,34 @@ test("parallel reviewer status writes are serialized to prevent lost coordinator
   assert.equal(persisted.get("architecture"), "completed");
   assert.equal(persisted.get("independent_review"), "completed");
 });
+
+
+test("dispatcher ignores implementation tasks in the parallel advisory group", async () => {
+  const calls = [], updates = [];
+  const result = await dispatchReviewGroup({
+    job: { id: "job-advisory", text: "Build an app" },
+    coordinator: { parallelGroups: [["analyze"], ["architecture", "independent_review", "implement"]], tasks: [
+      { id: "architecture", title: "Architecture", role: "architecture", executor: "synora" },
+      { id: "independent_review", title: "Review", role: "independent_review", executor: "synora" },
+      { id: "implement", title: "Implement", role: "implementation", executor: "manus" }
+    ] },
+    gateway: { async generateText(provider) { calls.push(provider); return { provider, text: "review" }; } },
+    updateTask: async (...args) => updates.push(args)
+  });
+  assert.equal(result.skipped, 2);
+  assert.deepEqual(calls, []);
+  assert.ok(updates.every(update => update[0] !== "implement"));
+});
+
+test("coordinator bookkeeping failures do not abort optional reviewer dispatch", async () => {
+  const result = await dispatchReviewGroup({
+    job: { id: "job-ledger-failure", text: "Build an app" },
+    coordinator: { parallelGroups: [["analyze"], ["architecture"]], tasks: [
+      { id: "architecture", title: "Architecture", role: "architecture", executor: "gemini" }
+    ] },
+    gateway: { async generateText(provider) { return { provider, text: "Useful architecture notes" }; } },
+    updateTask: async () => { throw new Error("coordinator unavailable"); }
+  });
+  assert.equal(result.completed, 1);
+  assert.match(result.brief, /Useful architecture notes/);
+});
