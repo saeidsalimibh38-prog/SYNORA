@@ -1444,7 +1444,7 @@ async function handleManusWebhook(request, env) {
         }, 503);
       }
     }
-    if (["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state)) {
+    if (["completed", "completed_with_warnings", "completed_with_errors", "cancelled"].includes(job.state)) {
       await stateRequest(env, "/events/" + encodeURIComponent(eventId) + "/done", "POST", {});
       return json({ ok: true, duplicate: true, alreadyFinalized: true, jobId: job.id });
     }
@@ -2943,7 +2943,9 @@ async function runSafeRecovery(env, targetJobId = "") {
     : await stateRequest(env, "/jobs/stale" + query);
   let attempted = 0;
   for (const candidate of jobs.slice(0, 10)) {
-    const claim = await stateRequest(env, "/jobs/" + candidate.id + "/recovery", "POST", { action: "claim" });
+    const claim = await stateRequest(env, "/jobs/" + candidate.id + "/recovery", "POST", {
+      action: "claim", force: Boolean(targetJobId)
+    });
     if (!claim.acquired) continue;
     attempted++;
     const job = claim.job;
