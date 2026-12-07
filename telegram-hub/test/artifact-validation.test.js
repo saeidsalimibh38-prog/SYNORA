@@ -143,6 +143,21 @@ test("test.json inside ZIP is semantically validated and missing required status
   assert.equal(valid.checks.semanticJson, true);
 });
 
+test("ordinary attachment-test ZIP does not require an unrequested version field", async () => {
+  const bytes = makeZipWithFiles({
+    "README.txt": "SYNORA Telegram attachment delivery test.",
+    "test.json": JSON.stringify({
+      project: "SYNORA",
+      test: "telegram_attachment_delivery",
+      status: "success",
+      agent: "Manus"
+    })
+  });
+  const result = await validateArtifact({ fileName: "SYNORA_ATTACHMENT_TEST.zip", bytes });
+  assert.equal(result.ok, true);
+  assert.equal(result.checks.semanticJson, true);
+});
+
 test("test archives must include the test.json manifest", async () => {
   const result = await validateArtifact({
     fileName: "SYNORA_SELF_CORRECTION_LIVE_TEST.zip",
