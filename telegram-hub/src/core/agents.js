@@ -44,27 +44,75 @@ export function createAgentGateway(env) {
   });
 }
 
+/** Synchronous text-provider adapter implementing the same Hub agent contract as Manus. */
+export function createTextProviderAgent(providerId, { generate = generateText, env = null } = {}) {
+  const adapter = ADAPTERS[providerId];
+  if (!adapter || adapter.mode !== "text") throw new TypeError("TEXT_AGENT_PROVIDER_UNSUPPORTED");
+  if (typeof generate !== "function") throw new TypeError("TEXT_AGENT_GENERATOR_INVALID");
+  return Object.freeze({
+    id: providerId,
+    capabilities: adapter.capabilities,
+    async start({ request } = {}) {
+      const prompt = String(request?.text || "").trim();
+      if (!prompt) {
+        const error = new Error("TEXT_AGENT_REQUEST_TEXT_REQUIRED");
+        error.code = "TEXT_AGENT_REQUEST_TEXT_REQUIRED";
+        throw error;
+      }
+      const result = await generate(env, providerId, prompt, []);
+      const text = String(result?.text || "").trim();
+      if (!text) {
+        const error = new Error(providerId.toUpperCase() + "_EMPTY_RESPONSE");
+        error.code = providerId.toUpperCase() + "_EMPTY_RESPONSE";
+        throw error;
+      }
+      return {
+        status: "completed",
+        output: {
+          text,
+          summary: String(result?.model || providerId).slice(0, 2000),
+          artifacts: []
+        }
+      };
+    }
+  });
+}
 
 /**
- * Registry consumed by createHubKernel. It exposes only agents that are
- * configured for this runtime; transport handlers remain outside this layer.
+ * Registry consumed by createHubKernel. It exposes every configured executor:
+ * Manus for asynchronous project/media work and text agents for direct replies.
  */
-export function createHubAgentRegistry(env, { manus = {} } = {}) {
-  const provider = listProviders(env).find(item => item.id === "manus");
-  const agent = createManusAgent({ env, ...manus });
+export function createHubAgentRegistry(env, { manus = {}, generate = generateText } = {}) {
+  const providers = new Map(listProviders(env).map(item => [item.id, item]));
+  const manusAgent = createManusAgent({ env, ...manus });
+  const textAgents = new Map();
+  for (const id of ["gemini", "groq", "openrouter"]) {
+    if (providers.get(id)?.available === true) {
+      textAgents.set(id, createTextProviderAgent(id, { generate, env }));
+    }
+  }
   return Object.freeze({
     async get(agentId) {
-      if (agentId !== "manus" || provider?.available !== true) return null;
-      return agent;
+      if (agentId === "manus") return providers.get("manus")?.available === true ? manusAgent : null;
+      return textAgents.get(agentId) || null;
     },
     list() {
-      return [{
-        id: "manus",
-        mode: "agent",
-        available: provider?.available === true,
-        configured: provider?.configured === true,
-        capabilities: [...agent.capabilities]
-      }];
+      const entries = [];
+      if (providers.get("manus")?.available === true) {
+        entries.push({
+          id: "manus", mode: "agent", available: true,
+          configured: providers.get("manus")?.configured === true,
+          capabilities: [...manusAgent.capabilities]
+        });
+      }
+      for (const [id, agent] of textAgents) {
+        entries.push({
+          id, mode: "text", available: true,
+          configured: providers.get(id)?.configured === true,
+          capabilities: [...agent.capabilities]
+        });
+      }
+      return entries;
     }
   });
 }
