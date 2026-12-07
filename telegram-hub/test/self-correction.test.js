@@ -29,7 +29,8 @@ test("correction prompt returns concrete quality findings and preserves original
     report: { status: "failed", warnings: ["MANUS_ARTIFACT_VALIDATION_FAILED_ARTIFACT_JSON_SCHEMA_INVALID"] },
     attempt: 1
   });
-  assert.match(schemaPrompt, /Required non-empty keys: project, test, version, status/);
+  assert.match(schemaPrompt, /ordinary requested ZIP, required non-empty keys are project, test, and status/);
+  assert.match(schemaPrompt, /Only a ZIP whose filename or test name identifies a Self-Correction proof requires the additional non-empty version key/);
   assert.match(schemaPrompt, /exact string completed/);
 });
 
