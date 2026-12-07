@@ -1079,8 +1079,12 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     let executionBrief = "";
     if (isProjectExecutionIntent(plan.intent) && !attachmentDocument) {
       await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
-      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "running", detail: "تحلیل اولیه Core در حال ثبت است." });
-      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
+      try {
+        await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "running", detail: "تحلیل اولیه Core در حال ثبت است." });
+        await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
+      } catch {
+        // Coordinator is advisory; its ledger must never block the primary Manus execution.
+      }
       const dispatched = await dispatchReviewGroup({
         job: saved.job,
         coordinator: plan.execution.coordinator,
@@ -1090,7 +1094,11 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
         })
       });
       executionBrief = dispatched.brief;
-      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "implement", status: "running", detail: "بررسی‌های مستقل دریافت شد؛ Manus اجرای پروژه را آغاز می‌کند." });
+      try {
+        await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "implement", status: "running", detail: "بررسی‌های مستقل دریافت شد؛ Manus اجرای پروژه را آغاز می‌کند." });
+      } catch {
+        // Continue to Manus even if optional coordinator bookkeeping is unavailable.
+      }
     }
     const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief, Boolean(coordinatorClaim?.acquired));
     await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
