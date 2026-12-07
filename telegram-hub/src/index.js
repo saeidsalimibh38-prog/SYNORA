@@ -1637,9 +1637,12 @@ async function handleManusWebhook(request, env) {
       });
       // Deliver Manus' readable response before attempting any file transfer.
       // A ZIP/document upload or fallback-link failure must never suppress the text answer.
+      const textResponseMissing = !String(message || "").trim();
       let textDeliveryFailure = null;
-      if (message) {
-        const responseText = message + "\n\n" + formatProviderAttribution("manus");
+      {
+        const responseText = textResponseMissing
+          ? "Manus اجرای Task را متوقف کرد، اما متن پاسخ قابل بازیابی نبود. وضعیت فایل‌ها و نتیجه کنترل کیفیت در پیام‌های بعدی همین درخواست گزارش می‌شود."
+          : message + "\n\n" + formatProviderAttribution("manus");
         try {
           await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message", responseText);
         } catch (error) {
@@ -1714,6 +1717,12 @@ async function handleManusWebhook(request, env) {
       });
       let qualityStatus = qualityReport.status;
       const warnings = qualityReport.warnings;
+      if (textResponseMissing) {
+        warnings.push("Manus متن پاسخ قابل بازیابی تحویل نداد؛ پیام وضعیت به‌جای پاسخ محتوایی ارسال شد.");
+        if (qualityStatus === "passed") qualityStatus = "warning";
+        qualityReport.status = qualityStatus;
+        qualityReport.warnings = warnings;
+      }
       if (qualityStatus !== "failed" && archiveVerified && !correctionExhausted && finalAttachments.length && job.projectId) {
         try {
           const committedBySource = new Map(committedAttachments.map(item => [String(item.sourceUrl || ""), item]));
@@ -1791,14 +1800,16 @@ async function handleManusWebhook(request, env) {
         qualityReport.status = qualityStatus;
         qualityReport.warnings = warnings;
       }
-      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted || Boolean(textDeliveryFailure)) ? "blocked" : "completed",
+      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted || Boolean(textDeliveryFailure) || textResponseMissing) ? "blocked" : "completed",
         correctionExhausted ? "تحویل فایل پس از پایان دفعات اصلاح متوقف شد."
           : textDeliveryFailure ? "تحویل پاسخ متنی به تلگرام تأیید نشد."
-            : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
+            : textResponseMissing ? "متن پاسخ از Manus دریافت نشد؛ فقط پیام وضعیت ارسال شد."
+              : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
       await setExecutionStep(env, job.id, "deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
         correctionExhausted ? "تحویل فایل متوقف شد؛ خروجی پس از دو تلاش اصلاح همچنان تأیید کیفیت نگرفت."
           : textDeliveryFailure ? "تحویل پاسخ متنی تأیید نشد؛ جزئیات در گزارش ثبت شده است."
-            : deliveryFailures.length
+            : textResponseMissing ? "پاسخ متنی از Manus بازیابی نشد؛ پیام وضعیت ارسال شد."
+              : deliveryFailures.length
               ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
               : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
       // This is the terminal transition. Persist final quality only after all
