@@ -60,7 +60,7 @@ export function createExecutionPlan({
       task("architecture", "Prepare implementation plan", "architecture", primaryReviewer, ["analyze"], ["text.generate"]),
       task("independent_review", "Review plan and acceptance criteria", "independent_review", secondaryReviewer, ["analyze"], ["text.generate"]),
       task("implement", "Build requested project", "implementation", route === "github" ? "human_github_review" : route,
-        route === "github" ? ["architecture", "independent_review", "approval"] : ["architecture", "independent_review"],
+        route === "github" ? ["architecture", "independent_review", "approval"] : ["analyze"],
         ["project.build"]),
     );
     if (route === "github") {
