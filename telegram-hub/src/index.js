@@ -18,7 +18,7 @@ import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-pro
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
-import { latestAssistantAttachmentSet } from "./manus-attachments.js";
+import { latestAssistantAttachmentSet, resolveManusAttachments } from "./manus-attachments.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
 import { buildReplyHistory, buildReplyPrompt, isSynoraReply } from "./reply-context.js";
@@ -1225,12 +1225,8 @@ function normalizeManusAttachment(file) {
   return { ...file, url, file_name: fileName, filename: fileName, mime_type: mimeType, size_bytes: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0 };
 }
 
-function collectManusAttachments(detailAttachments, messages) {
-  // Task-level attachments may include old revisions. If any assistant
-  // response exists, trust only the newest response—even when it has no file.
-  const latestSet = latestAssistantAttachmentSet(messages);
-  if (latestSet.found) return latestSet.attachments.map(normalizeManusAttachment).filter(Boolean);
-  return (Array.isArray(detailAttachments) ? detailAttachments : [])
+function collectManusAttachments(detailAttachments, messages, expectsArtifact = false) {
+  return resolveManusAttachments(detailAttachments, messages, expectsArtifact)
     .map(normalizeManusAttachment).filter(Boolean);
 }
 
@@ -1495,7 +1491,7 @@ async function handleManusWebhook(request, env) {
       } catch {
         historyMessages = [];
       }
-      const sourceAttachments = collectManusAttachments(detail.attachments, historyMessages);
+      const sourceAttachments = collectManusAttachments(detail.attachments, historyMessages, requestExpectsArtifact(job.text));
       // Keep every revision in the archive, but gate and deliver only the
       // newest version of each versioned self-correction artifact.
       const finalAttachments = selectFinalManusAttachments(sourceAttachments);
@@ -2728,7 +2724,7 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   const resultMessage = assistantMessages.find(item => item.assistant_message?.delivery_kind === "result")
     || assistantMessages.find(item => String(item.assistant_message?.content || item.content || item.message?.content || "").trim());
   const message = String(task.message || task.result || resultMessage?.assistant_message?.content || resultMessage?.content || resultMessage?.message?.content || job.resultMessage || "").trim();
-  const sourceAttachments = collectManusAttachments(task.attachments, messages);
+  const sourceAttachments = collectManusAttachments(task.attachments, messages, requestExpectsArtifact(job.text));
   const { eventId, deliveryBase } = manusDeliveryIdentity(taskId, task);
 
   if (status === "waiting" || status === "pending_user_input" || task.stop_reason === "ask") {
