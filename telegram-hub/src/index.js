@@ -437,28 +437,59 @@ function safeTelegramFilename(value) {
 }
 
 async function telegramSendManusDocument(env, chatId, attachment) {
-  const source = safeHttpsUrl(attachment?.raw_url) || safeHttpsUrl(attachment?.url);
-  if (!source) throw new Error("manus_attachment_url_invalid");
-  const download = await fetch(source, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(25000) });
-  const finalUrl = new URL(download.url || source);
-  if (!download.ok || finalUrl.protocol !== "https:") throw new Error("manus_attachment_download_failed");
-  const declared = Number(download.headers.get("content-length") || attachment?.size_bytes || 0);
-  if (declared > 15 * 1024 * 1024) throw new Error("manus_attachment_too_large");
-  const bytes = await download.arrayBuffer();
-  if (!bytes.byteLength || bytes.byteLength > 15 * 1024 * 1024) throw new Error("manus_attachment_size_invalid");
+  let bytes;
+  let contentType = String(attachment?.mime_type || "application/octet-stream");
+  if (/^[0-9a-f]{40}$/i.test(String(attachment?.githubBlobSha || ""))) {
+    const token = String(env.GITHUB_ACTIONS_TOKEN || "").trim();
+    if (!token) throw new Error("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
+    const response = await fetch("https://api.github.com/repos/saeidsalimibh38-prog/SYNORA/git/blobs/" + attachment.githubBlobSha, {
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: "Bearer " + token,
+        "user-agent": "SYNORA-Telegram-Artifact-Relay",
+        "x-github-api-version": "2022-11-28"
+      },
+      signal: AbortSignal.timeout(20000)
+    });
+    const blob = await response.json().catch(() => ({}));
+    if (!response.ok || blob.encoding !== "base64" || typeof blob.content !== "string") {
+      throw new Error("GITHUB_ARCHIVED_ARTIFACT_DOWNLOAD_FAILED");
+    }
+    const binary = atob(blob.content.replace(/\\s/g, ""));
+    bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const header = new TextEncoder().encode("blob " + bytes.length + "\0");
+    const payload = new Uint8Array(header.length + bytes.length);
+    payload.set(header); payload.set(bytes, header.length);
+    const digest = await crypto.subtle.digest("SHA-1", payload);
+    const actualSha = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+    if (actualSha !== String(attachment.githubBlobSha).toLowerCase()) {
+      throw new Error("GITHUB_ARCHIVED_ARTIFACT_INTEGRITY_FAILED");
+    }
+  } else {
+    const source = safeHttpsUrl(attachment?.raw_url) || safeHttpsUrl(attachment?.url);
+    if (!source) throw new Error("manus_attachment_url_invalid");
+    const download = await fetch(source, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(25000) });
+    const finalUrl = new URL(download.url || source);
+    if (!download.ok || finalUrl.protocol !== "https:") throw new Error("manus_attachment_download_failed");
+    const declared = Number(download.headers.get("content-length") || attachment?.size_bytes || 0);
+    if (declared > 15 * 1024 * 1024) throw new Error("manus_attachment_too_large");
+    bytes = new Uint8Array(await download.arrayBuffer());
+    contentType = download.headers.get("content-type") || contentType;
+  }
+  if (!bytes?.byteLength || bytes.byteLength > 15 * 1024 * 1024) throw new Error("manus_attachment_size_invalid");
+  if (Number(attachment?.size_bytes || 0) > 0 && Number(attachment.size_bytes) !== bytes.byteLength) {
+    throw new Error("TELEGRAM_ARTIFACT_SIZE_MISMATCH");
+  }
   const filename = safeTelegramFilename(attachment.file_name || attachment.filename);
-  const bytesForValidation = new Uint8Array(bytes);
   const validation = await validateArtifact({
     fileName: filename,
-    mimeType: download.headers.get("content-type") || attachment.mime_type || "application/octet-stream",
-    bytes: bytesForValidation
+    mimeType: contentType,
+    bytes
   });
   if (!validation.ok) throw new Error("MANUS_ARTIFACT_VALIDATION_FAILED_" + validation.error);
   const form = new FormData();
   form.set("chat_id", String(chatId));
-  form.set("document", new File([bytes], filename, {
-    type: download.headers.get("content-type")?.split(";")[0] || "application/octet-stream"
-  }));
+  form.set("document", new File([bytes], filename, { type: contentType.split(";")[0] || "application/octet-stream" }));
   form.set("caption", "فایل خروجی SYNORA");
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendDocument", {
     method: "POST", body: form, signal: AbortSignal.timeout(30000)
@@ -472,7 +503,7 @@ async function telegramSendManusDocument(env, chatId, attachment) {
   }
   const deliveredSize = Number(result.result?.document?.file_size || 0);
   if (deliveredSize && deliveredSize !== bytes.byteLength) throw new Error("TELEGRAM_ARTIFACT_SIZE_MISMATCH");
-  return { message: result.result, validation, deliveredSizeBytes: deliveredSize || null };
+  return { message: result.result, validation, deliveredSizeBytes: deliveredSize || bytes.byteLength };
 }
 
 function cleanRequestText(text) {
@@ -2862,58 +2893,77 @@ async function runSafeRecovery(env) {
           && Array.isArray(job.attachments) && job.attachments.length > 0);
       if (workspacePending) {
         try {
-          const attachments = Array.isArray(job.attachments) ? job.attachments.slice(0, 10) : [];
-          if (!attachments.length) throw new Error("WORKSPACE_WRITEBACK_NO_FILES");
+          const archived = await listManusTaskArtifactsFromGitHub(env, job.taskId, MANUS_ARCHIVE_PREVIEW_BRANCH);
+          if (!archived.length) throw new Error("MANUS_ARCHIVED_ARTIFACTS_NOT_FOUND");
           const qualityArtifacts = Array.isArray(job.quality?.artifacts) ? job.quality.artifacts : [];
-          const pendingTelegramFiles = attachments.filter(attachment => {
-            const name = String(attachment.file_name || attachment.filename || "output");
-            const report = qualityArtifacts.find(item => String(item.fileName || "") === name);
+          const archivedFiles = archived.filter(file => /^[0-9a-f]{40}$/i.test(String(file.githubBlobSha || "")));
+          if (!archivedFiles.length) throw new Error("MANUS_ARCHIVED_ARTIFACT_BLOBS_MISSING");
+          const pendingTelegramFiles = archivedFiles.filter(file => {
+            const report = qualityArtifacts.find(item => String(item.fileName || "") === String(file.file_name || ""));
             return !report || report.delivered !== true;
           });
           for (let index = 0; index < pendingTelegramFiles.length; index++) {
             const attachment = pendingTelegramFiles[index];
-            const name = String(attachment.file_name || attachment.filename || "output");
-            const digest = String(attachment.verification?.sha256 || attachment.verification?.githubBlobSha || name).slice(0, 80);
+            const name = String(attachment.file_name || "output");
             const delivery = await deliverTelegramOnce(env,
-              "manus-recovery:" + job.id + ":telegram:" + index + ":" + digest,
+              "manus-recovery:" + job.id + ":telegram:" + attachment.githubBlobSha,
               () => telegramSendManusDocument(env, job.chatId, attachment));
             if (!delivery.duplicate && !delivery.result?.validation?.ok) {
               throw new Error("TELEGRAM_RECOVERY_DELIVERY_UNVERIFIED_" + name);
             }
           }
-          const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, attachments);
-          if (!saved?.written) throw new Error("WORKSPACE_WRITEBACK_NO_FILES");
           const previousQuality = job.quality || {};
-          const remainingWarnings = (Array.isArray(previousQuality.warnings) ? previousQuality.warnings : [])
-            .filter(item => !String(item).includes("synora-workspace")
-              && !String(item).includes("تحویل همهٔ فایل‌ها به تلگرام"));
           const updatedArtifacts = qualityArtifacts.map(item => ({
             ...item,
-            ...(pendingTelegramFiles.some(file => String(file.file_name || file.filename || "output") === String(item.fileName || ""))
+            ...(archivedFiles.some(file => String(file.file_name || "") === String(item.fileName || ""))
               ? { delivered: true, deliveryFailure: null } : {})
           }));
+          const remainingWarnings = (Array.isArray(previousQuality.warnings) ? previousQuality.warnings : [])
+            .filter(item => !String(item).includes("تحویل همهٔ فایل‌ها به تلگرام"));
           await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
             ...previousQuality, artifacts: updatedArtifacts,
             status: remainingWarnings.length ? "warning" : "passed",
-            checkedAt: Date.now(), archiveVerified: true, warnings: remainingWarnings,
-            telegramDelivered: updatedArtifacts.filter(item => item.delivered === true).length,
-            workspaceWriteback: { status: "completed", branch: "synora-workspace",
-              projectPath: saved.project_path, commit: saved.commit }
+            checkedAt: Date.now(), telegramDelivered: updatedArtifacts.filter(item => item.delivered === true).length,
+            warnings: remainingWarnings
           });
+          // Telegram delivery is recovered independently from workspace write-back.
+          // Keep the job pending if GitHub project registration still needs repair.
           await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
-            action: "completed", detail: "Telegram artifact delivery and Workspace write-back recovered from verified GitHub blobs; Manus was not rerun. Commit " + saved.commit
+            action: "writeback_pending",
+            detail: "Archived Manus artifacts were re-delivered to Telegram from verified GitHub blobs; workspace registration remains pending."
           });
-          await telegramSend(env, job.chatId,
-            "✅ بازیابی خروجی کامل شد؛ فایل‌های تأییدنشده به تلگرام ارسال و پروژه در GitHub ثبت شد. Manus دوباره اجرا نشد.\nشاخه: synora-workspace\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
+          try {
+            const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, job.attachments || []);
+            if (saved?.written) {
+              await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
+                ...(job.quality || {}), artifacts: updatedArtifacts,
+                status: remainingWarnings.length ? "warning" : "passed",
+                checkedAt: Date.now(), telegramDelivered: updatedArtifacts.filter(item => item.delivered === true).length,
+                warnings: remainingWarnings,
+                workspaceWriteback: { status: "completed", branch: "synora-workspace",
+                  projectPath: saved.project_path, commit: saved.commit }
+              });
+              await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+                action: "completed", detail: "Telegram artifact delivery and Workspace write-back completed. Commit " + saved.commit
+              });
+              await telegramSend(env, job.chatId,
+                "✅ فایل‌های خروجی Manus به تلگرام تحویل داده شدند و ثبت GitHub نیز کامل شد.\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
+            }
+          } catch (writebackError) {
+            const writebackDetail = String(writebackError?.code || writebackError?.message || "WORKSPACE_WRITEBACK_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+            await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+              action: "writeback_pending", detail: "Telegram delivery completed; workspace write-back still pending: " + writebackDetail
+            });
+          }
         } catch (error) {
-          const detail = String(error?.code || error?.message || "WORKSPACE_WRITEBACK_RECOVERY_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 220);
+          const detail = String(error?.code || error?.message || "TELEGRAM_ARTIFACT_RECOVERY_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 220);
           const exhausted = Number(job.recoveryAttempts || 0) >= 5;
           await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
             action: exhausted ? "review" : "writeback_pending",
-            detail: exhausted ? "Telegram delivery / workspace write-back reached five safe attempts and needs review: " + detail : detail
+            detail: exhausted ? "Telegram artifact delivery recovery reached five safe attempts and needs review: " + detail : detail
           });
           if (exhausted) await telegramSend(env, job.chatId,
-            "⚠️ بازیابی خودکار پس از پنج تلاش متوقف شد تا ارسال تکراری یا حلقه بی‌پایان ایجاد نشود. Manus دوباره اجرا نشده است. علت آخر: " + detail);
+            "⚠️ بازیابی تحویل فایل‌ها پس از پنج تلاش متوقف شد تا ارسال تکراری رخ ندهد. Manus دوباره اجرا نشده است. علت آخر: " + detail);
         }
         continue;
       }
