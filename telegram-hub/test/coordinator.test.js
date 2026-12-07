@@ -22,14 +22,15 @@ test("project build is decomposed into analysis, parallel reviews, implementatio
   assert.equal(plan.taskCount, 6);
   assert.deepEqual(plan.parallelGroups, [
     ["analyze"],
-    ["architecture", "independent_review"],
-    ["implement"],
+    ["architecture", "independent_review", "implement"],
     ["verify"],
     ["deliver"]
   ]);
   assert.equal(plan.tasks.find(item => item.id === "architecture").executor, "gemini");
   assert.equal(plan.tasks.find(item => item.id === "independent_review").executor, "groq");
   assert.equal(plan.tasks.find(item => item.id === "implement").executor, "manus");
+  assert.deepEqual(plan.tasks.find(item => item.id === "implement").dependencies, ["analyze"]);
+  assert.ok(plan.parallelGroups[1].includes("implement"), "Manus implementation must not wait for advisory reviewers");
   assert.ok(plan.tasks.every(item => item.status === "planned" && item.dispatchState === "not_dispatched"));
 });
 
@@ -128,4 +129,12 @@ test("Groq is accepted as a text execution route and uses a different available 
   assert.deepEqual(plan.parallelGroups, [
     ["analyze"], ["respond"], ["independent_review"], ["verify"], ["deliver"]
   ]);
+});
+
+
+test("Manus implementation remains runnable when all optional reviewers are unavailable", () => {
+  const plan = createExecutionPlan({ request: "Build an app", intent: "project.build", route: "manus", agents: [] });
+  const implementation = plan.tasks.find(item => item.id === "implement");
+  assert.deepEqual(implementation.dependencies, ["analyze"]);
+  assert.deepEqual(plan.parallelGroups[1], ["architecture", "independent_review", "implement"]);
 });
