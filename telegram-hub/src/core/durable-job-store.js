@@ -91,24 +91,28 @@ export class HubJobStoreDurableObject {
     });
   }
 
-  async claimEvent(jobId, eventId) {
+  async completeOnce(jobId, eventId, patch) {
     const id = requireId(jobId, "HUB_JOB_ID_REQUIRED");
     const event = requireId(eventId, "HUB_EVENT_ID_REQUIRED");
-    return this.storage.transaction(async txn => {
-      const job = await txn.get(JOB_KEY_PREFIX + id);
-      if (!job || job.status !== "waiting_agent") return false;
-      const key = EVENT_KEY_PREFIX + id + ":" + encodeURIComponent(event);
-      const completionKey = "completion:" + id;
-      if (await txn.get(completionKey) || await txn.get(key)) return false;
-      await txn.put(key, true);
-      await txn.put(completionKey, event);
-      return true;
-    });
-  }
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("HUB_JOB_PATCH_INVALID");
+    const allowed = new Set(["status", "updatedAt", "externalTaskId", "output", "error"]);
+    if (Object.keys(patch).some(key => !allowed.has(key))) throw new TypeError("HUB_JOB_PATCH_FIELD_FORBIDDEN");
 
-  async hasEvent(jobId, eventId) {
-    const id = requireId(jobId, "HUB_JOB_ID_REQUIRED");
-    const event = requireId(eventId, "HUB_EVENT_ID_REQUIRED");
-    return (await this.storage.get(EVENT_KEY_PREFIX + id + ":" + encodeURIComponent(event))) === true;
-  }
-}
+    return this.storage.transaction(async txn => {
+      const jobKey = JOB_KEY_PREFIX + id;
+      const current = await txn.get(jobKey);
+      if (!current) throw new Error("HUB_JOB_NOT_FOUND");
+      const completionKey = "completion:" + id;
+      if (await txn.get(completionKey)) return { job: clone(current), duplicate: true };
+      if (current.status !== "waiting_agent") throw new Error("HUB_JOB_NOT_WAITING_FOR_AGENT");
+      if (!["succeeded", "failed"].includes(patch.status)
+        || !allowedTransition(current.status, patch.status)) {
+        throw new Error("HUB_JOB_STATE_TRANSITION_INVALID");
+      }
+      const next = { ...current, ...clone(patch) };
+      await txn.put(jobKey, next);
+      await txn.put(completionKey, event);
+      await txn.put(EVENT_KEY_PREFIX + id + ":" + encodeURIComponent(event), true);
+      return { job: clone(next), duplicate: false };
+    });
+  }}
