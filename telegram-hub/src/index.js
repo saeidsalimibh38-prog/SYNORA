@@ -1685,13 +1685,26 @@ async function handleManusWebhook(request, env) {
         }
         await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status, detail: detailText });
       };
-      await coordinatorUpdate("implement", qualityStatus === "failed" ? "blocked" : "completed",
-        qualityStatus === "failed" ? "کنترل کیفیت نشان داد خروجی قابل تأیید نیست." : "Manus اجرای پروژه را متوقف و نتیجه را تحویل داد.");
-      await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
-        qualityStatus === "failed" ? "اعتبارسنجی خروجی ناموفق بود." : "کنترل کیفیت خروجی انجام شد.");
-      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
-        correctionExhausted ? "خروجی پس از پایان دفعات اصلاح از دروازه کیفیت عبور نکرد و تحویل فایل متوقف شد."
-          : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
+      const coordinatorIntent = job.plan?.execution?.coordinator?.intent || "conversation";
+      if (coordinatorIntent === "conversation" || coordinatorIntent === "knowledge") {
+        // Manus-backed conversational jobs use respond -> verify -> deliver.
+        // They do not have an implement task; complete the actual DAG in order.
+        await coordinatorUpdate("analyze", "completed", "درخواست توسط SYNORA تحلیل شد.");
+        await coordinatorUpdate("respond", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "پاسخ قابل تأیید از Manus دریافت نشد." : "پاسخ متنی از Manus دریافت شد.");
+        const reviewTask = coordinatorTasks.find(item => item.id === "independent_review");
+        if (reviewTask && !["completed", "blocked", "skipped"].includes(reviewTask.status)) {
+          await coordinatorUpdate("independent_review", "skipped",
+            "برای این مسیر Manus بازبین مستقل جداگانه اجرا نشده است.");
+        }
+        await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "اعتبارسنجی پاسخ ناموفق بود." : "کنترل کیفیت پاسخ انجام شد.");
+      } else {
+        await coordinatorUpdate("implement", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "کنترل کیفیت نشان داد خروجی قابل تأیید نیست." : "Manus اجرای پروژه را متوقف و نتیجه را تحویل داد.");
+        await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "اعتبارسنجی خروجی ناموفق بود." : "کنترل کیفیت خروجی انجام شد.");
+      }
       await setExecutionStep(env, job.id, "verify", qualityStatus === "failed" ? "blocked" : "completed",
         qualityStatus === "passed" ? "کنترل کیفیت خروجی موفق بود." : "نتیجه با هشدارهای کنترل کیفیت ثبت شد.");
       await setExecutionStep(env, job.id, "deliver", "running", "در حال تحویل متن و فایل‌های تأییدشده به تلگرام.");
@@ -1708,6 +1721,9 @@ async function handleManusWebhook(request, env) {
         await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
           message + "\n\n" + formatProviderAttribution("manus"));
       }
+      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
+        correctionExhausted ? "تحویل فایل پس از پایان دفعات اصلاح متوقف شد."
+          : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
       await setExecutionStep(env, job.id, "deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
         correctionExhausted ? "تحویل فایل متوقف شد؛ خروجی پس از دو تلاش اصلاح همچنان تأیید کیفیت نگرفت."
           : deliveryFailures.length
