@@ -12,14 +12,14 @@ export function createDurableJobStore(namespace, ownerId) {
 
   const id = namespace.idFromName("synora-hub-owner:" + owner);
   const stub = namespace.get(id);
-  const methods = ["createOrGet", "get", "update", "claimRun", "completeOnce"];
+  const methods = ["createOrGet", "get", "listWaiting", "update", "claimRun", "completeOnce"];
   for (const method of methods) {
     if (typeof stub[method] !== "function") throw new TypeError("HUB_DURABLE_OBJECT_RPC_UNAVAILABLE");
   }
 
   return Object.freeze({
     createOrGet: job => stub.createOrGet(job),
-    get: jobId => stub.get(jobId),
+    get: jobId => stub.get(jobId),\n    listWaiting: options => stub.listWaiting(options),
     update: (jobId, patch) => stub.update(jobId, patch),
     claimRun: jobId => stub.claimRun(jobId),
     completeOnce: (jobId, eventId, patch) => stub.completeOnce(jobId, eventId, patch)
