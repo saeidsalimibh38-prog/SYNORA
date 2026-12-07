@@ -1696,6 +1696,18 @@ async function handleManusWebhook(request, env) {
         }
         await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
           qualityStatus === "failed" ? "اعتبارسنجی پاسخ ناموفق بود." : "کنترل کیفیت پاسخ انجام شد.");
+      } else if (coordinatorIntent === "media.create") {
+        await coordinatorUpdate("generate", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "تولید رسانه خروجی قابل تأیید نداشت." : "Manus تولید رسانه را به پایان رساند.");
+        await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "اعتبارسنجی فایل رسانه ناموفق بود." : "فایل رسانه بررسی شد.");
+      } else if (coordinatorIntent === "research") {
+        await coordinatorUpdate("research", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "جمع‌آوری شواهد کامل نشد." : "شواهد از Task Manus دریافت شد.");
+        await coordinatorUpdate("synthesize", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "ترکیب یافته‌ها انجام نشد." : "یافته‌ها در پاسخ نهایی ترکیب شدند.");
+        await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+          qualityStatus === "failed" ? "بررسی پوشش شواهد ناموفق بود." : "پوشش و کیفیت پاسخ بررسی شد.");
       } else {
         await coordinatorUpdate("implement", qualityStatus === "failed" ? "blocked" : "completed",
           qualityStatus === "failed" ? "کنترل کیفیت نشان داد خروجی قابل تأیید نیست." : "Manus اجرای پروژه را متوقف و نتیجه را تحویل داد.");
@@ -2891,6 +2903,18 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     }
     await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
       qualityStatus === "failed" ? "اعتبارسنجی نتیجه بازیابی‌شده ناموفق بود." : "کنترل کیفیت نتیجه بازیابی‌شده انجام شد.");
+  } else if (coordinatorIntent === "media.create") {
+    await coordinatorUpdate("generate", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "تولید رسانه بازیابی‌شده قابل تأیید نیست." : "خروجی رسانه از Task قبلی بازیابی شد.");
+    await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "اعتبارسنجی فایل رسانه ناموفق بود." : "فایل رسانه بازیابی‌شده بررسی شد.");
+  } else if (coordinatorIntent === "research") {
+    await coordinatorUpdate("research", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "شواهد بازیابی‌شده قابل تأیید نیستند." : "شواهد از Task قبلی بازیابی شدند.");
+    await coordinatorUpdate("synthesize", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "ترکیب یافته‌ها ناموفق بود." : "یافته‌های بازیابی‌شده ترکیب شدند.");
+    await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "اعتبارسنجی پژوهش ناموفق بود." : "پوشش و کیفیت پژوهش بررسی شد.");
   } else {
     await coordinatorUpdate("implement", qualityStatus === "failed" ? "blocked" : "completed",
       qualityStatus === "failed" ? "خروجی بازیابی‌شده قابل تأیید نیست." : "خروجی اجرا از Task قبلی بازیابی شد.");
