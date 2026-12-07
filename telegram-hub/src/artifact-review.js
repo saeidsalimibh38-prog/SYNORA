@@ -20,7 +20,7 @@ function parseReview(text) {
   } catch { return null; }
 }
 /** Reviews readable output against the request; opaque binary payloads are never sent to a model. */
-export async function dispatchIndependentArtifactReview({ request, artifacts, gateway, preferredProvider = "", primaryProvider = "manus" } = {}) {
+export async function dispatchIndependentArtifactReview({ request, artifacts, gateway, preferredProvider = "", primaryProvider = "manus", priorStageEvidence = [] } = {}) {
   const readable = (Array.isArray(artifacts) ? artifacts : []).filter(item =>
     item && typeof item.contentPreview === "string" && item.contentPreview.trim()).slice(0, 8);
   if (!readable.length) return { status:"not_applicable", decision:"not_applicable", provider:"", model:"", findings:[], summary:"No readable artifact content was available for semantic review.", output:"" };
@@ -48,6 +48,18 @@ export async function dispatchIndependentArtifactReview({ request, artifacts, ga
     "Only choose revise for a concrete critical or major defect. Minor preferences must not block delivery.",
     "Return ONLY valid JSON:",
     '{"decision":"approve|revise|insufficient_evidence","summary":"short assessment","findings":[{"severity":"critical|major|minor","file":"filename","issue":"specific defect","required_change":"specific correction"}]}',
+    ...(Array.isArray(priorStageEvidence) && priorStageEvidence.length ? [
+      "",
+      "PRIOR SELF-CORRECTION STAGE EVIDENCE (persisted by SYNORA before this correction round):",
+      "The initial artifact was captured and validated in the previous round. Its metadata below is audit evidence; do not require the corrected deliverable to reproduce the initial invalid file.",
+      ...priorStageEvidence.slice(0, 10).map(item =>
+        "- " + clean(item.fileName, 120)
+        + " | SHA-256: " + (/^[a-f0-9]{64}$/i.test(String(item.sha256 || "")) ? String(item.sha256).toLowerCase() : "not recorded")
+        + " | size: " + Math.max(0, Number(item.sizeBytes) || 0) + " bytes"
+        + " | validation: " + Object.entries(item.checks || {}).map(([key, value]) => key + "=" + (value ? "passed" : "failed")).join(", ")
+      ),
+      "Assess the current attached artifact as the corrected/final revision against the user's requirements. Keep the prior-stage evidence distinct from the current file."
+    ] : []),
     "", "ORIGINAL USER REQUEST:", String(request || "").slice(0,7000),
     "", "READABLE DELIVERABLE CONTENT:", payload.join("\n\n")
   ].join("\n");
