@@ -1544,7 +1544,7 @@ async function handleManusWebhook(request, env) {
         preferredProvider: (job.plan?.execution?.coordinator?.tasks || []).find(item => item.id === "independent_review")?.executor || "",
         primaryProvider: "manus",
         priorStageEvidence: job.selfCorrection?.status === "requested"
-          ? (job.selfCorrection?.lastQuality?.artifactEvidence || [])
+          ? (job.selfCorrection?.stageEvidence || job.selfCorrection?.lastQuality?.artifactEvidence || [])
           : []
       });
       const preDeliveryQuality = evaluateExecutionQuality({
