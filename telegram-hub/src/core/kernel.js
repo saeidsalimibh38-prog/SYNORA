@@ -179,6 +179,26 @@ export function createHubKernel({
       return { job: result.job, duplicate: result.duplicate === true };
     },
 
+    /** Poll an asynchronous agent and atomically settle the existing job. */
+    async refresh(jobId) {
+      const job = await getJob(jobId);
+      if (job.status !== "waiting_agent") return { job, skipped: true };
+      const agent = await agents.get(job.agentId);
+      if (!agent || typeof agent.inspect !== "function") throw fail("HUB_AGENT_INSPECT_UNAVAILABLE");
+      const state = await agent.inspect(job.externalTaskId);
+      if (!state || !["pending", "completed", "failed"].includes(state.status)) {
+        throw fail("HUB_AGENT_INSPECTION_RESULT_INVALID");
+      }
+      if (state.status === "pending") return { job, pending: true };
+      const eventId = "agent:" + String(job.agentId) + ":" + String(job.externalTaskId) + ":" + state.status;
+      const patch = state.status === "completed"
+        ? { status: "succeeded", output: normalizeOutput(state.output || {}), error: null, updatedAt: Number(clock()) }
+        : { status: "failed", output: null, error: { code: String(state.error?.code || "HUB_AGENT_TASK_FAILED").slice(0, 120) }, updatedAt: Number(clock()) };
+      const result = await jobs.completeOnce(job.id, eventId, patch);
+      if (!result || !result.job) throw fail("HUB_COMPLETION_STORE_CONTRACT_INVALID");
+      return { job: result.job, duplicate: result.duplicate === true, pending: false };
+    },
+
     async get(jobId) {
       return getJob(jobId);
     }
