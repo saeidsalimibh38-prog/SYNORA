@@ -3967,9 +3967,12 @@ export default {
       if ((url.hostname === "synora-telegram-hub-preview.saeidsalimissb76.workers.dev" || env.HUB_TELEGRAM_CORE_ENABLED === "true") && env.HUB_JOBS && !repliedDocument) {
         const coreRequest = createTelegramCoreRequest(update, { authorized: true });
         if (coreRequest) {
+          let hubStage = "runtime_init";
           try {
             const runtime = createHubRuntime(env, String(message.from.id));
+            hubStage = "hub_submit";
             const submitted = await runtime.kernel.submit(coreRequest);
+            hubStage = "hub_run";
             const execution = await runtime.kernel.run(submitted.job.id);
             const jobId = String(execution.job.id);
             const statusText = execution.job.status === "waiting_agent"
@@ -3989,10 +3992,17 @@ export default {
             }, execution.job.status === "waiting_agent" || execution.job.status === "queued" ? 202 : 200);
           } catch (error) {
             const code = String(error?.code || "HUB_TELEGRAM_SUBMISSION_FAILED").slice(0, 120);
+            const detail = String(error?.message || error || "unknown").replace(/(?:Bearer\\s+|token[=: ]+)[^\\s,;]+/gi, "[redacted]").slice(0, 240);
+            console.error("SYNORA_HUB_TELEGRAM_ERROR", {
+              stage: hubStage,
+              code,
+              name: String(error?.name || "Error").slice(0, 80),
+              detail
+            });
             await telegramSend(env, message.chat.id,
               "ثبت درخواست در هسته جدید SYNORA انجام نشد. درخواست به مسیر قدیمی ارسال نشد تا اجرای تکراری ایجاد نشود. کد خطا: " + code,
               null).catch(() => {});
-            return json({ ok: false, hub: true, error: code }, 502);
+            return json({ ok: false, hub: true, error: code, stage: hubStage }, 502);
           }
         }
       }
