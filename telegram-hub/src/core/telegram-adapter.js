@@ -17,7 +17,7 @@ export function createTelegramCoreRequest(update, { authorized = false } = {}) {
   const actorId = String(message.from.id ?? "").trim();
   const chatId = String(message.chat?.id ?? "").trim();
   const updateId = String(update.update_id ?? "").trim();
-  if (!actorId || !chatId || !updateId) return null;
+  if (!actorId || !chatId || !updateId || message.message_id == null) return null;
 
   const metadata = {
     telegramUpdateId: updateId,
