@@ -58,16 +58,20 @@ test("Durable Object store atomically claims execution only once", async () => {
   assert.equal((await store.get("run-once")).status, "running");
 });
 
-test("Durable Object store accepts one callback event and supports duplicate detection", async () => {
+test("Durable Object store atomically commits one callback and terminal job state", async () => {
   const { store } = fixture();
   await store.createOrGet(job("callback", null));
   await store.claimRun("callback");
   await store.update("callback", { status: "waiting_agent", externalTaskId: "manus-1", updatedAt: 2 });
-  const results = await Promise.all([store.claimEvent("callback", "evt-1"), store.claimEvent("callback", "evt-2")]);
-  assert.deepEqual(results.sort(), [false, true]);
-  assert.equal(await store.hasEvent("callback", "evt-1") || await store.hasEvent("callback", "evt-2"), true);
-  assert.equal(await store.claimEvent("callback", "evt-1"), false);
-  assert.equal(await store.claimEvent("callback", "evt-2"), false);
+  const patch = { status: "succeeded", output: { text: "done", artifacts: [] }, error: null, updatedAt: 3 };
+  const results = await Promise.all([
+    store.completeOnce("callback", "evt-1", patch),
+    store.completeOnce("callback", "evt-2", patch)
+  ]);
+  assert.equal(results.filter(x => !x.duplicate).length, 1);
+  assert.equal(results.filter(x => x.duplicate).length, 1);
+  assert.equal((await store.get("callback")).status, "succeeded");
+  assert.equal((await store.completeOnce("callback", "evt-1", patch)).duplicate, true);
 });
 
 test("Durable Object store prevents illegal state transitions and immutable-field changes", async () => {
