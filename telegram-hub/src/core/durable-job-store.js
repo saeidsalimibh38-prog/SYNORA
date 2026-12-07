@@ -115,4 +115,5 @@ export class HubJobStoreDurableObject {
       await txn.put(EVENT_KEY_PREFIX + id + ":" + encodeURIComponent(event), true);
       return { job: clone(next), duplicate: false };
     });
-  }}
+  }
+}
