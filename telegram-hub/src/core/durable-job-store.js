@@ -61,7 +61,17 @@ export class HubJobStoreDurableObject {
     return clone(await this.storage.get(JOB_KEY_PREFIX + id) || null);
   }
 
-  async listWaiting({ limit = 25 } = {}) {\n    const safeLimit = Math.max(1, Math.min(100, Number.isInteger(Number(limit)) ? Number(limit) : 25));\n    const records = await this.storage.list({ prefix: JOB_KEY_PREFIX, limit: 1000 });\n    return [...records.values()]\n      .filter(job => job && job.status === "waiting_agent")\n      .sort((a, b) => Number(a.updatedAt || a.createdAt || 0) - Number(b.updatedAt || b.createdAt || 0))\n      .slice(0, safeLimit)\n      .map(clone);\n  }\n\n  async update(jobId, patch) {
+  async listWaiting({ limit = 25 } = {}) {
+    const safeLimit = Math.max(1, Math.min(100, Number.isInteger(Number(limit)) ? Number(limit) : 25));
+    const records = await this.storage.list({ prefix: JOB_KEY_PREFIX, limit: 1000 });
+    return [...records.values()]
+      .filter(job => job && job.status === "waiting_agent")
+      .sort((a, b) => Number(a.updatedAt || a.createdAt || 0) - Number(b.updatedAt || b.createdAt || 0))
+      .slice(0, safeLimit)
+      .map(clone);
+  }
+
+  async update(jobId, patch) {
     const id = requireId(jobId, "HUB_JOB_ID_REQUIRED");
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("HUB_JOB_PATCH_INVALID");
     const allowed = new Set(["status", "updatedAt", "externalTaskId", "output", "error"]);
