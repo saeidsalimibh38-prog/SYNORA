@@ -19,7 +19,8 @@ export function createDurableJobStore(namespace, ownerId) {
 
   return Object.freeze({
     createOrGet: job => stub.createOrGet(job),
-    get: jobId => stub.get(jobId),\n    listWaiting: options => stub.listWaiting(options),
+    get: jobId => stub.get(jobId),
+    listWaiting: options => stub.listWaiting(options),
     update: (jobId, patch) => stub.update(jobId, patch),
     claimRun: jobId => stub.claimRun(jobId),
     completeOnce: (jobId, eventId, patch) => stub.completeOnce(jobId, eventId, patch)
