@@ -18,6 +18,7 @@ import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-pro
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
+import { requestExpectsArtifact } from "./artifact-intent.js";
 import { resolveManusAttachments } from "./manus-attachments.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
@@ -1230,10 +1231,6 @@ async function verifyManusWebhook(request, rawBody, env) {
   }
 }
 
-function requestExpectsArtifact(text) {
-  return /(?:فایل|خروجی|دانلود|apk|mp4|zip|pdf|png|jpe?g|تصویر|عکس|ویدئو|ویدیو|اپ(?:لیکیشن)?|برنامه|سایت|وب.?سایت|ربات|پروژه|اسکریپت|کد|file|download|artifact|apk|mp4|zip|pdf|image|video|app|website|bot|project|script|source code)/i.test(String(text || ""));
-}
-
 function safeHttpsUrl(value) {
   try {
     const url = new URL(String(value || ""));
@@ -1788,9 +1785,7 @@ async function handleManusWebhook(request, env) {
 
       if (qualityStatus === "passed" && sourceAttachments.length) {
         await setJobStatus(env, job.id, job.chatId, "✅ کنترل کیفیت موفق: " + sourceAttachments.length + " فایل بررسی شد؛ صحت آرشیو و تحویل تلگرام تأیید شد.");
-      } else if (qualityStatus === "passed") {
-        await setJobStatus(env, job.id, job.chatId, "✅ پاسخ متنی دریافت و تحویل شد؛ برای این درخواست فایل پیوستی لازم نبود.");
-      } else {
+      } else if (qualityStatus !== "passed") {
         const headline = qualityStatus === "failed" ? "❌ کنترل کیفیت خروجی ناموفق بود." : "⚠️ کار انجام شد، اما کنترل کیفیت کامل نشد.";
         await setJobStatus(env, job.id, job.chatId, headline + "\n" + warnings.join("\n"));
       }
