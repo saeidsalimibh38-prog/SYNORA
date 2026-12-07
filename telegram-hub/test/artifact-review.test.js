@@ -55,6 +55,31 @@ test("artifact reviewer never calls a model when only opaque binary artifacts ar
   assert.equal(called, false);
 });
 
+test("artifact reviewer receives persisted initial-stage evidence during same-task correction", async () => {
+  let reviewedPrompt = "";
+  const result = await dispatchIndependentArtifactReview({
+    request: "Create a staged Self-Correction proof ZIP: first submit an incomplete artifact, then correct it in the same task.",
+    artifacts: [{ fileName: "SYNORA-SELF-CORRECTION-PROOF-v2.zip", contentPreview: "test.json: project, test, status=completed, version=1" }],
+    priorStageEvidence: [{
+      fileName: "SYNORA-SELF-CORRECTION-PROOF.zip",
+      sha256: "a".repeat(64),
+      sizeBytes: 374,
+      checks: { semanticJson: false, archiveStructure: true }
+    }],
+    gateway: {
+      list: () => [{ id: "groq", mode: "text", available: true, capabilities: ["document.analyze"] }],
+      generateText: async (_provider, prompt) => {
+        reviewedPrompt = prompt;
+        return { provider: "groq", text: JSON.stringify({ decision: "approve", summary: "Corrected artifact satisfies the requirements.", findings: [] }) };
+      }
+    }
+  });
+  assert.equal(result.decision, "approve");
+  assert.match(reviewedPrompt, /PRIOR SELF-CORRECTION STAGE EVIDENCE/);
+  assert.match(reviewedPrompt, /a{64}/);
+  assert.match(reviewedPrompt, /Assess the current attached artifact as the corrected\/final revision/);
+});
+
 test("reviewer cannot force revision with vague findings only", async () => {
   const result = await dispatchIndependentArtifactReview({
     request: "Create a note.",
