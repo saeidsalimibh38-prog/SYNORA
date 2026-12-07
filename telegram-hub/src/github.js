@@ -247,6 +247,21 @@ export async function listManusTaskArtifactsFromGitHub(env, taskId, branch) {
     }));
 }
 
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, Number(limit) || 1), items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export async function saveManusAttachmentsToGitHub(env, taskId, attachments, branch = null) {
   const token = env?.GITHUB_ACTIONS_TOKEN;
   if (typeof token !== "string" || !token.trim()) throw bridgeError("GITHUB_ARTIFACT_TOKEN_NOT_CONFIGURED");
@@ -257,8 +272,8 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
   const downloadedByName = new Map();
   let totalBytes = 0;
 
-  for (let index = 0; index < items.length; index++) {
-    const item = items[index] || {};
+  const saved = await mapWithConcurrency(items, 3, async (rawItem, index) => {
+    const item = rawItem || {};
     const filename = safeArtifactName(item.file_name || item.filename);
     try {
       let downloadUrl;
@@ -327,7 +342,7 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
         throw bridgeError(response.status === 401 || response.status === 403
           ? "GITHUB_ARTIFACT_PERMISSION_DENIED" : "GITHUB_ARTIFACT_INTEGRITY_CHECK_FAILED", response.status);
       }
-      saved.push({
+      return {
         file_name: filename, sourceUrl: String(item.url || ""), path, size_bytes: bytes.length,
         url: data.content.html_url,
         raw_url: "https://raw.githubusercontent.com/" + REPOSITORY + "/" + (branch ? String(branch).split("/").map(encodeURIComponent).join("/") : "main") + "/" + path.split("/").map(encodeURIComponent).join("/"),
@@ -335,18 +350,18 @@ export async function saveManusAttachmentsToGitHub(env, taskId, attachments, bra
           ...validation, sha256: expectedSha256, githubBlobSha: data.content.sha,
           githubSizeBytes: Number(data.content.size), githubIntegrity: true
         }
-      });
+      };
     } catch (error) {
-      saved.push({
+      return {
         file_name: filename, sourceUrl: String(item.url || ""), path: null, size_bytes: 0,
         verification: {
           ok: false, githubIntegrity: false, sha256: null,
           error: String(error?.code || error?.message || "MANUS_ARTIFACT_ARCHIVE_FAILED").slice(0, 180),
           warnings: [String(error?.code || error?.message || "archive_failed").slice(0, 180)]
         }
-      });
+      };
     }
-  }
+  });
 
   // A .sha256 sidecar is meaningful only when its digest matches the paired
   // archive bytes. Validate the pair, not just the sidecar's text syntax.
