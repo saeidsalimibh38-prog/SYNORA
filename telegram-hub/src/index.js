@@ -3503,8 +3503,8 @@ export default {
             "این درخواست برای بازیابی در این گفت‌وگو مجاز نیست یا Task مانوس ثبت نشده است.");
           return json({ ok: false, error: "RECOVERY_JOB_NOT_FOUND_OR_FORBIDDEN" });
         }
-        if (["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state)) {
-          await telegramSend(env, message.chat.id, "این درخواست قبلاً به وضعیت نهایی رسیده است؛ بازیابی دوباره اجرا نشد.");
+        if (["completed", "completed_with_warnings", "cancelled"].includes(job.state)) {
+          await telegramSend(env, message.chat.id, "این درخواست قبلاً با موفقیت نهایی شده است؛ بازیابی دوباره اجرا نشد.");
           return json({ ok: true, recovery: "already_terminal" });
         }
         await telegramSend(env, message.chat.id,
