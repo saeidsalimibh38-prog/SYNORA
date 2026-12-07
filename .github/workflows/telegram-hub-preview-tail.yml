@@ -1,6 +1,11 @@
 name: SYNORA Telegram Hub Preview Live Diagnostics
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/telegram-hub-preview-tail.yml"
   workflow_dispatch:
 
 permissions:
