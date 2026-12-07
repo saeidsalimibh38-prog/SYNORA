@@ -1635,6 +1635,33 @@ async function handleManusWebhook(request, env) {
         eventId, message, provider: "manus", model: null,
         attachments: committedAttachments.length ? committedAttachments : sourceAttachments
       });
+      // Deliver Manus' readable response before attempting any file transfer.
+      // A ZIP/document upload or fallback-link failure must never suppress the text answer.
+      const textResponseMissing = !String(message || "").trim();
+      let textDeliveryFailure = null;
+      {
+        const responseText = textResponseMissing
+          ? "Manus اجرای Task را متوقف کرد، اما متن پاسخ قابل بازیابی نبود. وضعیت فایل‌ها و نتیجه کنترل کیفیت در پیام‌های بعدی همین درخواست گزارش می‌شود."
+          : message + "\n\n" + formatProviderAttribution("manus");
+        try {
+          await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message", responseText);
+        } catch (error) {
+          textDeliveryFailure = String(error?.code || error?.message || "telegram_text_delivery_failed").slice(0, 160);
+          // The durable claim can fail before Telegram is contacted. In that
+          // narrow case, make one direct best-effort text send so a state-store
+          // outage cannot hide the actual Manus answer from the user.
+          if (error?.code === "hub_state_request_failed") {
+            try {
+              const fallbackText = appendRequestReference(withWorkflowStatus(job, responseText), job.id);
+              await telegramSend(env, job.chatId, fallbackText, null);
+              textDeliveryFailure = null;
+            } catch (fallbackError) {
+              textDeliveryFailure = String(fallbackError?.code || fallbackError?.message || "telegram_text_fallback_failed").slice(0, 160);
+            }
+          }
+        }
+      }
+
       // Only quality-approved artifacts may enter the final Telegram delivery path.
 
       const deliveredIndices = new Set();
@@ -1690,6 +1717,12 @@ async function handleManusWebhook(request, env) {
       });
       let qualityStatus = qualityReport.status;
       const warnings = qualityReport.warnings;
+      if (textResponseMissing) {
+        warnings.push("Manus متن پاسخ قابل بازیابی تحویل نداد؛ پیام وضعیت به‌جای پاسخ محتوایی ارسال شد.");
+        if (qualityStatus === "passed") qualityStatus = "warning";
+        qualityReport.status = qualityStatus;
+        qualityReport.warnings = warnings;
+      }
       if (qualityStatus !== "failed" && archiveVerified && !correctionExhausted && finalAttachments.length && job.projectId) {
         try {
           const committedBySource = new Map(committedAttachments.map(item => [String(item.sourceUrl || ""), item]));
@@ -1761,18 +1794,24 @@ async function handleManusWebhook(request, env) {
         const headline = qualityStatus === "failed" ? "❌ کنترل کیفیت خروجی ناموفق بود." : "⚠️ کار انجام شد، اما کنترل کیفیت کامل نشد.";
         await setJobStatus(env, job.id, job.chatId, headline + "\n" + warnings.join("\n"));
       }
-      if (message) {
-        await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
-          message + "\n\n" + formatProviderAttribution("manus"));
+      if (textDeliveryFailure) {
+        warnings.push("تحویل پاسخ متنی Manus به تلگرام تأیید نشد: " + textDeliveryFailure);
+        if (qualityStatus === "passed") qualityStatus = "warning";
+        qualityReport.status = qualityStatus;
+        qualityReport.warnings = warnings;
       }
-      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
+      await coordinatorUpdate("deliver", (deliveryFailures.length || correctionExhausted || Boolean(textDeliveryFailure) || textResponseMissing) ? "blocked" : "completed",
         correctionExhausted ? "تحویل فایل پس از پایان دفعات اصلاح متوقف شد."
-          : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
+          : textDeliveryFailure ? "تحویل پاسخ متنی به تلگرام تأیید نشد."
+            : textResponseMissing ? "متن پاسخ از Manus دریافت نشد؛ فقط پیام وضعیت ارسال شد."
+              : deliveryFailures.length ? "تحویل کامل فایل‌ها تأیید نشد." : "نتیجه به کاربر تحویل داده شد.");
       await setExecutionStep(env, job.id, "deliver", (deliveryFailures.length || correctionExhausted) ? "blocked" : "completed",
         correctionExhausted ? "تحویل فایل متوقف شد؛ خروجی پس از دو تلاش اصلاح همچنان تأیید کیفیت نگرفت."
-          : deliveryFailures.length
-            ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
-            : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
+          : textDeliveryFailure ? "تحویل پاسخ متنی تأیید نشد؛ جزئیات در گزارش ثبت شده است."
+            : textResponseMissing ? "پاسخ متنی از Manus بازیابی نشد؛ پیام وضعیت ارسال شد."
+              : deliveryFailures.length
+                ? "تحویل یک یا چند پیوست تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
+                : "ارسال‌های نتیجه با موفقیت انجام شد و رسید هر پیام و فایل ثبت شد.");
       // This is the terminal transition. Persist final quality only after all
       // Telegram sends/receipts and Workspace write-back have finished.
       await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", qualityReport);
