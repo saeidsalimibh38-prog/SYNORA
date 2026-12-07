@@ -1078,27 +1078,22 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     }
     let executionBrief = "";
     if (isProjectExecutionIntent(plan.intent) && !attachmentDocument) {
-      await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
-      try {
-        await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "running", detail: "تحلیل اولیه Core در حال ثبت است." });
-        await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
-      } catch {
-        // Coordinator is advisory; its ledger must never block the primary Manus execution.
-      }
-      const dispatched = await dispatchReviewGroup({
-        job: saved.job,
-        coordinator: plan.execution.coordinator,
-        gateway: createAgentGateway(env),
-        updateTask: (taskId, status, detail, output) => stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", {
-          taskId, status, detail, ...(output ? { output } : {})
-        })
-      });
-      executionBrief = dispatched.brief;
-      try {
-        await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "implement", status: "running", detail: "بررسی‌های مستقل دریافت شد؛ Manus اجرای پروژه را آغاز می‌کند." });
-      } catch {
-        // Continue to Manus even if optional coordinator bookkeeping is unavailable.
-      }
+      // SYNORA is the manager; external reviewers are optional helpers, never a preflight gate.
+      // Start the primary Manus execution immediately and consult other agents only when needed.
+      const coordinatorPath = "/jobs/" + saved.job.id + "/coordinator";
+      const recordCoordinator = async (taskId, status, detail) => {
+        try {
+          await stateRequest(env, coordinatorPath, "POST", { taskId, status, detail });
+        } catch {
+          // Coordinator bookkeeping is observational and must not block project execution.
+        }
+      };
+      await recordCoordinator("analyze", "running", "تحلیل اولیه درخواست توسط SYNORA.");
+      await recordCoordinator("analyze", "completed", "درخواست تحلیل شد؛ Manus مجری اصلی پروژه است.");
+      await recordCoordinator("architecture", "skipped", "بررسی معماری پیشینی اختیاری است؛ در صورت نیاز هنگام اجرا از عامل کمکی استفاده می‌شود.");
+      await recordCoordinator("independent_review", "skipped", "بازبینی مستقل پیشینی اختیاری است و مانع شروع یا ادامه پروژه نمی‌شود.");
+      executionBrief = "";
+      await recordCoordinator("implement", "running", "Manus بدون انتظار برای عامل‌های کمکی اجرای پروژه را آغاز می‌کند.");
     }
     const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief, Boolean(coordinatorClaim?.acquired));
     await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
