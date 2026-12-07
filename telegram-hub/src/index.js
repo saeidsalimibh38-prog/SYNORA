@@ -3964,7 +3964,7 @@ export default {
       // runtime used by the Preview ingress. Legacy commands and callbacks
       // above retain their existing behavior; Production remains unchanged
       // unless its operator explicitly enables this flag and provisions HUB_JOBS.
-      if (env.HUB_TELEGRAM_CORE_ENABLED === "true" && env.HUB_JOBS && !repliedDocument) {
+      if ((url.hostname === "synora-telegram-hub-preview.saeidsalimissb76.workers.dev" || env.HUB_TELEGRAM_CORE_ENABLED === "true") && env.HUB_JOBS && !repliedDocument) {
         const coreRequest = createTelegramCoreRequest(update, { authorized: true });
         if (coreRequest) {
           try {
