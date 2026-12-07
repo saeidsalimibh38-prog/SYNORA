@@ -30,21 +30,33 @@ export async function dispatchReviewGroup({ job, coordinator, gateway, updateTas
   }
   const group = Array.isArray(coordinator.parallelGroups) ? coordinator.parallelGroups[1] : [];
   const selected = coordinator.tasks.filter(task => group.includes(task.id));
+
+  // Reviewer execution remains parallel, but coordinator state transitions
+  // must be serialized. Each Durable Object update is a read-modify-write;
+  // concurrent updates can otherwise overwrite a sibling task's status and
+  // leave a dependency unexpectedly in "planned".
+  let updateQueue = Promise.resolve();
+  const persistTaskUpdate = (...args) => {
+    const pending = updateQueue.then(() => updateTask(...args));
+    updateQueue = pending.catch(() => {});
+    return pending;
+  };
+
   const results = await Promise.all(selected.map(async task => {
     if (!task.executor || task.executor === "synora") {
-      await updateTask(task.id, "skipped", "عامل مستقل آماده نیست؛ مرحله توسط مسیر اصلی ادامه می‌یابد.");
+      await persistTaskUpdate(task.id, "skipped", "عامل مستقل آماده نیست؛ مرحله توسط مسیر اصلی ادامه می‌یابد.");
       return { taskId: task.id, status: "skipped", output: "" };
     }
-    await updateTask(task.id, "running", "عامل مستقل شروع به بررسی کرد.");
+    await persistTaskUpdate(task.id, "running", "عامل مستقل شروع به بررسی کرد.");
     try {
       const response = await gateway.generateText(task.executor, taskPrompt(job.text, task), [], null);
       const output = String(response?.text || "").trim().slice(0, MAX_OUTPUT);
       if (!output) throw new Error("EMPTY_AGENT_OUTPUT");
-      await updateTask(task.id, "completed", "خروجی عامل دریافت و در Task Ledger ذخیره شد.", output);
+      await persistTaskUpdate(task.id, "completed", "خروجی عامل دریافت و در Task Ledger ذخیره شد.", output);
       return { taskId: task.id, status: "completed", provider: response.provider || task.executor, output };
     } catch (error) {
       const reason = String(error?.code || error?.message || "AGENT_REVIEW_FAILED").slice(0, 160);
-      await updateTask(task.id, "skipped", "بررسی اختیاری انجام نشد: " + reason);
+      await persistTaskUpdate(task.id, "skipped", "بررسی اختیاری انجام نشد: " + reason);
       return { taskId: task.id, status: "skipped", output: "", error: reason };
     }
   }));
