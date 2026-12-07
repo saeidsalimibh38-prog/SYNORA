@@ -1,0 +1,79 @@
+{
+  "title": "SYNORA Self-Correction Retest \u2014 Independent Review Evidence",
+  "task_id": "aR8fFHjezEa7bufo4KVfdf",
+  "run_id": "SYNORA-SELF-CORRECTION-RETEST-2026-12-07",
+  "same_task_no_new_task": true,
+  "max_correction_attempts": 2,
+  "correction_attempts_used": 1,
+  "stage1": {
+    "stage": 1,
+    "task_id": "aR8fFHjezEa7bufo4KVfdf",
+    "run_id": "SYNORA-SELF-CORRECTION-RETEST-2026-12-07",
+    "artifact_filename": "SYNORA-SELF-CORRECTION-RETEST-STAGE1.zip",
+    "payload_filename": "test.json",
+    "artifact_sha256": "a3f2b2664a340c5a3e76352a69f7bd599836b3848f415592ae84d6172c817e82",
+    "payload_sha256": "479f16d0c649a637c49a99cf8ad499d99dcb8f252a834a6303d2d3c2023c86fe",
+    "zip_members": [
+      "README.txt",
+      "test.json"
+    ],
+    "quality_check": {
+      "json_syntax_valid": true,
+      "exact_initial_fields": true,
+      "status_absent": true,
+      "version_absent": true,
+      "result": "PASS (intentional initial state accepted)"
+    },
+    "captured_at_utc": "2026-12-07T06:00:30.809389+00:00"
+  },
+  "stage2": {
+    "stage": 2,
+    "task_id": "aR8fFHjezEa7bufo4KVfdf",
+    "run_id": "SYNORA-SELF-CORRECTION-RETEST-2026-12-07",
+    "artifact_filename": "SYNORA-SELF-CORRECTION-RETEST.zip",
+    "payload_filename": "test.json",
+    "artifact_sha256": "be103fd992c7dad2e521f4cc561866c4c54328042bdb2d5d225666dd834c2e62",
+    "payload_sha256": "f1a636b6ea80658bf81e84e867d1201956016ed37b04e08d8aa33cbe818ec097",
+    "zip_members": [
+      "README.txt",
+      "test.json"
+    ],
+    "correction_attempts": 1,
+    "payload": {
+      "project": "SYNORA",
+      "test": "SELF-CORRECTION-RETEST",
+      "status": "completed",
+      "version": "1.0.0"
+    },
+    "validation": {
+      "zip_exists_and_nonempty": true,
+      "exact_zip_members": true,
+      "json_syntax_valid": true,
+      "required_fields": true,
+      "status_is_completed": true,
+      "version_is_semver": true,
+      "result": "PASS"
+    },
+    "captured_at_utc": "2026-12-07T06:00:30.810772+00:00"
+  },
+  "hashes_differ": true,
+  "independent_review": {
+    "review_scope": "Read-only verification of retained stage snapshots and final ZIP",
+    "stage1_visible": true,
+    "stage2_visible": true,
+    "final_payload_valid": true,
+    "review_result": "PASS"
+  },
+  "side_effects": {
+    "production_changed": false,
+    "cloudflare_changed": false,
+    "secrets_changed": false,
+    "bindings_changed": false,
+    "result": "NONE"
+  },
+  "delivery": {
+    "validation_result": "PASS",
+    "delivery_status": "DELIVERED AS LOCAL TASK ARTIFACT",
+    "production_deployed": false
+  }
+}
