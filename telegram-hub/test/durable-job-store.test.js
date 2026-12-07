@@ -9,6 +9,7 @@ function fakeDurableState() {
   const storage = {
     async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
     async put(key, value) { values.set(key, structuredClone(value)); },
+    async list({ prefix = "", limit = 1000 } = {}) { return new Map([...values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => [key, structuredClone(value)])); },
     async transaction(callback) {
       let release;
       const previous = tail;
@@ -16,7 +17,8 @@ function fakeDurableState() {
       await previous;
       const tx = {
         async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
-        async put(key, value) { values.set(key, structuredClone(value)); }
+        async put(key, value) { values.set(key, structuredClone(value)); },
+        async list({ prefix = "", limit = 1000 } = {}) { return new Map([...values.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => [key, structuredClone(value)])); }
       };
       try { return await callback(tx); }
       finally { release(); }
@@ -83,4 +85,42 @@ test("Durable Object store prevents illegal state transitions and immutable-fiel
 
 test("Durable Object adapter requires an authenticated owner scope", () => {
   assert.throws(() => createDurableJobStore({}, ""), /HUB_OWNER_ID_REQUIRED/);
+});
+
+test("Durable Object store lists only bounded waiting-agent jobs", async () => {
+  const { store } = fixture();
+  await store.createOrGet(job("wait-1", null));
+  await store.createOrGet(job("wait-2", null));
+  await store.createOrGet(job("queued", null));
+  await store.claimRun("wait-1");
+  await store.update("wait-1", { status: "waiting_agent", externalTaskId: "m-1", updatedAt: 10 });
+  await store.claimRun("wait-2");
+  await store.update("wait-2", { status: "waiting_agent", externalTaskId: "m-2", updatedAt: 20 });
+  const rows = await store.listWaiting({ limit: 1 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "waiting_agent");
+  assert.equal(rows[0].id, "wait-1");
+});
+
+test("Durable Object store atomically claims and finalizes one Telegram delivery", async () => {
+  const { store } = fixture();
+  await store.createOrGet(job("delivery", null));
+  await store.claimRun("delivery");
+  await store.update("delivery", { status: "waiting_agent", externalTaskId: "m-delivery", updatedAt: 2 });
+  await store.completeOnce("delivery", "completed-event", {
+    status: "succeeded", output: { text: "done", artifacts: [] }, error: null, updatedAt: 3
+  });
+  const [first, second] = await Promise.all([
+    store.claimDelivery("delivery", "telegram:hub-job:delivery"),
+    store.claimDelivery("delivery", "telegram:hub-job:delivery")
+  ]);
+  assert.equal([first, second].filter(item => item.acquired).length, 1);
+  const claim = first.acquired ? first : second;
+  assert.equal(claim.job.delivery.status, "sending");
+  await store.finishDelivery("delivery", "telegram:hub-job:delivery", {
+    status: "delivered", updatedAt: 4, deliveredFiles: ["app.zip"]
+  });
+  const repeated = await store.claimDelivery("delivery", "telegram:hub-job:delivery");
+  assert.equal(repeated.acquired, false);
+  assert.equal((await store.get("delivery")).delivery.status, "delivered");
 });

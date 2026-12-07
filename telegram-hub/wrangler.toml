@@ -14,9 +14,17 @@ TELEGRAM_OWNER_USER_ID = "5777213371"
 name = "HUB_STATE"
 class_name = "HubState"
 
+[[durable_objects.bindings]]
+name = "HUB_JOBS"
+class_name = "HubJobStoreDurableObject"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["HubState"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["HubJobStoreDurableObject"]
 
 
 [triggers]

@@ -52,7 +52,7 @@ test double. The adapter is not yet connected to a live Cloudflare namespace.
 
 - Planner: plan(request) -> plan.
 - Agent registry: get(providerId) -> agent or null.
-- Agent: start({ job, request, plan }) -> completed output or pending externalTaskId.
+- Agent: start({ job, request, plan }) -> completed output or pending externalTaskId;\n  optional continueTask(...) and inspect(externalTaskId) support asynchronous work.\n- Hub agent registry: get(providerId) returns only configured agents; the Manus\n  implementation is exposed through createHubAgentRegistry(env).
 - Job store: createOrGet, get, update, claimRun, claimEvent, hasEvent.
   createOrGet, claimRun and claimEvent must be atomic.
 - Delivery adapters are intentionally outside the kernel. They receive the

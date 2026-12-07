@@ -23,6 +23,10 @@ import { resolveManusAttachments } from "./manus-attachments.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
 import { buildReplyHistory, buildReplyPrompt, isSynoraReply } from "./reply-context.js";
+import { createTelegramCoreRequest } from "./core/telegram-adapter.js";
+import { createHubRuntime } from "./core/runtime.js";
+import { createHubPollScheduler } from "./core/poll-scheduler.js";
+import { deliverHubJob } from "./core/delivery.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -3247,6 +3251,24 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runSafeRecovery(env).catch(() => {}));
     ctx.waitUntil(runScheduledGuardian(env).catch(() => {}));
+    // The dedicated Preview namespace contains only Hub jobs. Enumerate the
+    // single configured owner rather than introducing a cross-tenant registry.
+    if (env.HUB_JOBS && env.TELEGRAM_OWNER_USER_ID && env.MANUS_API_KEY && env.TELEGRAM_BOT_TOKEN) {
+      const scheduler = createHubPollScheduler({
+        listOwners: async () => [String(env.TELEGRAM_OWNER_USER_ID)],
+        createRuntimeForOwner: async ownerId => createHubRuntime(env, ownerId),
+        onResult: async ({ job, runtime }) => {
+          if (job?.status !== "succeeded") return;
+          await deliverHubJob({
+            job,
+            jobs: runtime.jobs,
+            sendText: (chatId, text) => telegramSendLongText(env, chatId, text),
+            sendArtifact: (chatId, attachment) => telegramSendManusDocument(env, chatId, attachment)
+          });
+        }
+      });
+      ctx.waitUntil(scheduler.run().catch(() => {}));
+    }
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -3443,6 +3465,41 @@ export default {
         });
       } catch (error) {
         return json({ ok: false, error: String(error?.code || error?.message || "telegram_delivery_failed").slice(0, 160) }, 502);
+      }
+    }
+    if (url.pathname === "/hub/preview/telegram") {
+      if (url.hostname !== "synora-telegram-hub-preview.saeidsalimissb76.workers.dev") {
+        return json({ ok: false, error: "not_found" }, 404);
+      }
+      if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
+      const required = ["TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_OWNER_USER_ID", "TELEGRAM_ALLOWED_CHAT_ID", "MANUS_API_KEY"];
+      if (required.some(key => !env[key]) || !env.HUB_JOBS) return json({ ok: false, error: "hub_preview_not_configured" }, 503);
+      const suppliedSecret = request.headers.get("x-telegram-bot-api-secret-token") || "";
+      if (!constantTimeEqual(suppliedSecret, env.TELEGRAM_WEBHOOK_SECRET)) return json({ ok: false, error: "unauthorized" }, 401);
+      let update;
+      try { update = await request.json(); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+      if (!Number.isSafeInteger(Number(update?.update_id))) return json({ ok: true, ignored: true });
+      const message = update?.message;
+      if (!isOwnerMessage(message, env)) return json({ ok: true, ignored: true, reason: "not_owner_message" });
+      const coreRequest = createTelegramCoreRequest(update, { authorized: true });
+      if (!coreRequest) return json({ ok: true, ignored: true, reason: "unsupported_update" });
+      try {
+        const runtime = createHubRuntime(env, String(message.from.id));
+        const submitted = await runtime.kernel.submit(coreRequest);
+        const execution = await runtime.kernel.run(submitted.job.id);
+        return json({
+          ok: true,
+          jobId: execution.job.id,
+          status: execution.job.status,
+          duplicate: submitted.duplicate,
+          route: execution.job.plan.route,
+          externalTaskStarted: execution.job.status === "waiting_agent"
+        }, submitted.job.status === "queued" || execution.job.status === "waiting_agent" ? 202 : 200);
+      } catch (error) {
+        const code = String(error?.code || "HUB_PREVIEW_SUBMISSION_FAILED").slice(0, 120);
+        const status = code === "HUB_ROUTE_NOT_AGENT_EXECUTABLE" ? 409
+          : code === "HUB_AGENT_UNAVAILABLE" ? 503 : 502;
+        return json({ ok: false, error: code }, status);
       }
     }
     if (request.method === "POST" && url.pathname === "/manus/webhook") {
@@ -3902,6 +3959,52 @@ export default {
       if (isLedgerLookupRequest(raw)) {
         await reportLatestLedger(message, env);
         return json({ ok: true, ledgerLookup: true });
+      }
+      // Preview-gated bridge: ordinary owner messages enter the same Hub
+      // runtime used by the Preview ingress. Legacy commands and callbacks
+      // above retain their existing behavior; Production remains unchanged
+      // unless its operator explicitly enables this flag and provisions HUB_JOBS.
+      if ((url.hostname === "synora-telegram-hub-preview.saeidsalimissb76.workers.dev" || env.HUB_TELEGRAM_CORE_ENABLED === "true") && env.HUB_JOBS && !repliedDocument) {
+        const coreRequest = createTelegramCoreRequest(update, { authorized: true });
+        if (coreRequest) {
+          let hubStage = "runtime_init";
+          try {
+            const runtime = createHubRuntime(env, String(message.from.id));
+            hubStage = "hub_submit";
+            const submitted = await runtime.kernel.submit(coreRequest);
+            hubStage = "hub_run";
+            const execution = await runtime.kernel.run(submitted.job.id);
+            const jobId = String(execution.job.id);
+            const statusText = execution.job.status === "waiting_agent"
+              ? "درخواستت به هسته SYNORA سپرده شد و برای Manus ارسال شد. نتیجه و فایل‌ها پس از تکمیل همین‌جا تحویل داده می‌شوند."
+              : execution.job.status === "succeeded"
+                ? "درخواست در SYNORA تکمیل شد."
+                : "درخواست در SYNORA ثبت شد؛ وضعیت آن در حال پیگیری است.";
+            await telegramSendLongText(env, message.chat.id,
+              statusText + "\\nشناسه پیگیری: " + jobId);
+            return json({
+              ok: true,
+              hub: true,
+              jobId,
+              status: execution.job.status,
+              duplicate: submitted.duplicate === true,
+              route: execution.job.plan?.route || null
+            }, execution.job.status === "waiting_agent" || execution.job.status === "queued" ? 202 : 200);
+          } catch (error) {
+            const code = String(error?.code || "HUB_TELEGRAM_SUBMISSION_FAILED").slice(0, 120);
+            const detail = String(error?.message || error || "unknown").replace(/(?:Bearer\\s+|token[=: ]+)[^\\s,;]+/gi, "[redacted]").slice(0, 240);
+            console.error("SYNORA_HUB_TELEGRAM_ERROR " + JSON.stringify({
+              stage: hubStage,
+              code,
+              name: String(error?.name || "Error").slice(0, 80),
+              detail
+            }));
+            await telegramSend(env, message.chat.id,
+              "ثبت درخواست در هسته جدید SYNORA انجام نشد. درخواست به مسیر قدیمی ارسال نشد تا اجرای تکراری ایجاد نشود. کد خطا: " + code,
+              null).catch(() => {});
+            return json({ ok: false, hub: true, error: code, stage: hubStage }, 502);
+          }
+        }
       }
       const result = await acceptRequest(message, update, env, statusRef, repliedDocument, url.origin);
       return json({ ok: true, ...result });

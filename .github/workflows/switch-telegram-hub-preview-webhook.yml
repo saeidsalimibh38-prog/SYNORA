@@ -1,0 +1,69 @@
+name: Switch SYNORA Telegram webhook to Hub Preview
+
+on:
+  push:
+    branches:
+      - adapter/manus-agent-v1
+    paths:
+      - .github/workflows/switch-telegram-hub-preview-webhook.yml
+
+permissions:
+  contents: read
+
+jobs:
+  switch-webhook:
+    if: github.event.head_commit.message == 'Run approved SYNORA Telegram Hub Preview webhook switch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Switch webhook and verify destination
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          WEBHOOK_URL: https://synora-telegram-hub-preview.saeidsalimissb76.workers.dev/telegram/webhook
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$TELEGRAM_BOT_TOKEN"
+          test -n "$TELEGRAM_WEBHOOK_SECRET"
+
+          old_info="$(curl --fail --silent --show-error --max-time 15 \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          old_url="$(printf '%s' "$old_info" | jq -er '.result.url // ""')"
+
+          switched=0
+          rollback() {
+            status=$?
+            if [ "$status" -ne 0 ] && [ "$switched" -eq 1 ]; then
+              echo "Verification failed; attempting to restore the previous webhook destination."
+              if [ -n "$old_url" ]; then
+                curl --fail --silent --show-error --max-time 20 -X POST \
+                  "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+                  --data-urlencode "url=${old_url}" \
+                  --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+                  --data-urlencode 'drop_pending_updates=false' >/dev/null || true
+              else
+                curl --fail --silent --show-error --max-time 20 -X POST \
+                  "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteWebhook" \
+                  --data-urlencode 'drop_pending_updates=false' >/dev/null || true
+              fi
+            fi
+            exit "$status"
+          }
+          trap rollback EXIT
+
+          response="$(curl --fail --silent --show-error --max-time 20 -X POST \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${WEBHOOK_URL}" \
+            --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+            --data-urlencode 'drop_pending_updates=false')"
+          printf '%s' "$response" | jq -e '.ok == true and .result == true' >/dev/null
+          switched=1
+
+          info="$(curl --fail --silent --show-error --max-time 15 \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          printf '%s' "$info" | jq -e --arg url "$WEBHOOK_URL" \
+            '.ok == true and .result.url == $url' >/dev/null
+
+          switched=0
+          trap - EXIT
+          echo "Verified: Telegram webhook now points to SYNORA Telegram Hub Preview."

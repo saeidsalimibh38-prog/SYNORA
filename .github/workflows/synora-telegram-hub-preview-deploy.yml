@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - rebuild/telegram-hub-v1
+      - adapter/manus-agent-v1
     paths:
       - "telegram-hub/**"
       - ".github/workflows/synora-telegram-hub-preview-deploy.yml"
@@ -39,13 +40,10 @@ jobs:
           node-version: 22
 
       - name: Validate source and contracts
-        run: |
-          node --check src/index.js
-          node --check src/state.js
-          node --test test/*.test.js
+        run: npm run check
 
   deploy-preview:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/rebuild/telegram-hub-v1') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rebuild/telegram-hub-v1' && inputs.confirm_preview == 'DEPLOY-PREVIEW')
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/rebuild/telegram-hub-v1' || github.ref == 'refs/heads/adapter/manus-agent-v1')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/rebuild/telegram-hub-v1' || github.ref == 'refs/heads/adapter/manus-agent-v1') && inputs.confirm_preview == 'DEPLOY-PREVIEW')
     needs: validate
     runs-on: ubuntu-latest
     defaults:

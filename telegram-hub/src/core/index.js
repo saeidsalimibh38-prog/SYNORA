@@ -45,3 +45,5 @@ export function planCoreRequest(value = {}) {
   const input = createCoreInput(value);
   return validateCoreOutput(planRequest(input));
 }
+
+export { createHubPollScheduler, HUB_POLL_SCHEDULER_DEFAULTS } from "./poll-scheduler.js";
