@@ -2932,28 +2932,35 @@ async function runSafeRecovery(env) {
             action: "writeback_pending",
             detail: "Archived Manus artifacts were re-delivered to Telegram from verified GitHub blobs; workspace registration remains pending."
           });
-          try {
-            const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, job.attachments || []);
-            if (saved?.written) {
-              await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
-                ...(job.quality || {}), artifacts: updatedArtifacts,
-                status: remainingWarnings.length ? "warning" : "passed",
-                checkedAt: Date.now(), telegramDelivered: updatedArtifacts.filter(item => item.delivered === true).length,
-                warnings: remainingWarnings,
-                workspaceWriteback: { status: "completed", branch: "synora-workspace",
-                  projectPath: saved.project_path, commit: saved.commit }
-              });
-              await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
-                action: "completed", detail: "Telegram artifact delivery and Workspace write-back completed. Commit " + saved.commit
-              });
-              await telegramSend(env, job.chatId,
-                "✅ فایل‌های خروجی Manus به تلگرام تحویل داده شدند و ثبت GitHub نیز کامل شد.\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
-            }
-          } catch (writebackError) {
-            const writebackDetail = String(writebackError?.code || writebackError?.message || "WORKSPACE_WRITEBACK_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+          if (String(job.projectId || "") !== "smart-calculator") {
             await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
-              action: "writeback_pending", detail: "Telegram delivery completed; workspace write-back still pending: " + writebackDetail
+              action: "writeback_pending",
+              detail: "Telegram delivery completed; explicit destination experiments/smart-calculator does not match the stored project mapping. Workspace write-back was withheld to avoid writing into the wrong project."
             });
+          } else {
+            try {
+              const saved = await persistManusWorkspaceArtifacts(env, job, job.taskId, job.attachments || []);
+              if (saved?.written) {
+                await stateRequest(env, "/jobs/" + job.id + "/verification", "POST", {
+                  ...(job.quality || {}), artifacts: updatedArtifacts,
+                  status: remainingWarnings.length ? "warning" : "passed",
+                  checkedAt: Date.now(), telegramDelivered: updatedArtifacts.filter(item => item.delivered === true).length,
+                  warnings: remainingWarnings,
+                  workspaceWriteback: { status: "completed", branch: "synora-workspace",
+                    projectPath: saved.project_path, commit: saved.commit }
+                });
+                await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+                  action: "completed", detail: "Telegram artifact delivery and Workspace write-back completed. Commit " + saved.commit
+                });
+                await telegramSend(env, job.chatId,
+                  "✅ فایل‌های خروجی Manus به تلگرام تحویل داده شدند و ثبت GitHub نیز کامل شد.\\nCommit: https://github.com/saeidsalimibh38-prog/SYNORA/commit/" + saved.commit);
+              }
+            } catch (writebackError) {
+              const writebackDetail = String(writebackError?.code || writebackError?.message || "WORKSPACE_WRITEBACK_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 180);
+              await stateRequest(env, "/jobs/" + job.id + "/recovery", "POST", {
+                action: "writeback_pending", detail: "Telegram delivery completed; workspace write-back still pending: " + writebackDetail
+              });
+            }
           }
         } catch (error) {
           const detail = String(error?.code || error?.message || "TELEGRAM_ARTIFACT_RECOVERY_FAILED").replace(/[\\r\\n]+/g, " ").slice(0, 220);
