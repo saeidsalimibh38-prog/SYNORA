@@ -37,7 +37,7 @@ test("Core execution embeds an agent-aware task DAG without dispatching provider
   const prepared = prepareCoreExecution(plan, { request: "یک اپلیکیشن اندروید بساز", agents: providers });
   const coordinator = prepared.execution.coordinator;
   assert.equal(coordinator.mode, "planning_only");
-  assert.deepEqual(coordinator.parallelGroups[1], ["architecture", "independent_review"]);
+  assert.deepEqual(coordinator.parallelGroups[1], ["architecture", "independent_review", "implement"]);
   assert.equal(coordinator.tasks.find(item => item.id === "architecture").executor, "gemini");
   assert.equal(coordinator.tasks.find(item => item.id === "independent_review").executor, "openrouter");
   assert.ok(coordinator.tasks.every(item => item.dispatchState === "not_dispatched"));
