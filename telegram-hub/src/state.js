@@ -781,7 +781,7 @@ export class HubState {
               && job.quality.warnings.some(item => String(item).includes("synora-workspace"))
               && Array.isArray(job.attachments) && job.attachments.length > 0;
             const writebackPending = job.recoveryStatus === "writeback_pending" || inferredWritebackPending;
-            const manualErrorRecovery = input.force === true && job.state === "error"
+            const manualErrorRecovery = input.force === true && ["error", "completed_with_errors"].includes(job.state)
               && job.provider === "manus" && Boolean(job.taskId);
             if ((!writebackPending && !manualErrorRecovery && !["dispatching", "running", "verifying"].includes(job.state))
               || job.recoveryStatus === "review"
