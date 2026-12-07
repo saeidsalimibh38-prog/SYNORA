@@ -60,7 +60,7 @@ function normalizeOutput(value) {
 }
 
 function assertJobStore(store) {
-  const required = ["createOrGet", "get", "update", "claimRun", "claimEvent", "hasEvent"];
+  const required = ["createOrGet", "get", "update", "claimRun", "completeOnce"];
   if (!store || required.some(name => typeof store[name] !== "function")) {
     throw new TypeError("HUB_JOB_STORE_CONTRACT_INVALID");
   }
@@ -171,19 +171,12 @@ export function createHubKernel({
       const job = await getJob(jobId);
       const key = String(eventId || "").trim();
       if (!key) throw fail("HUB_EVENT_ID_REQUIRED");
-      if (job.status !== "waiting_agent") {
-        if (TERMINAL_STATES.has(job.status) && await jobs.hasEvent(job.id, key)) {
-          return { job, duplicate: true };
-        }
-        throw fail("HUB_JOB_NOT_WAITING_FOR_AGENT");
-      }
       const normalized = normalizeOutput(output || {});
-      const claimed = await jobs.claimEvent(job.id, key);
-      if (!claimed) return { job, duplicate: true };
-      const updated = await jobs.update(job.id, {
+      const result = await jobs.completeOnce(job.id, key, {
         status: "succeeded", output: normalized, error: null, updatedAt: Number(clock())
       });
-      return { job: updated, duplicate: false };
+      if (!result || !result.job) throw fail("HUB_COMPLETION_STORE_CONTRACT_INVALID");
+      return { job: result.job, duplicate: result.duplicate === true };
     },
 
     async get(jobId) {
