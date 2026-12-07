@@ -21,8 +21,9 @@ export function buildSelfCorrectionPrompt({ request, report, attempt, maxAttempt
     "DETERMINISTIC JSON SCHEMA REPAIR:",
     "- Include a root-level file named exactly test.json inside the ZIP.",
     "- test.json must be valid UTF-8 JSON whose root is one JSON object, not an array or text block.",
-    "- Required non-empty keys: project, test, version, status.",
-    "- Every required key must exist; status must be a non-empty string.",
+    "- For an ordinary requested ZIP, required non-empty keys are project, test, and status; preserve additional keys explicitly requested by the user.",
+    "- Do not add a version key to an ordinary test.json unless the user requested it.",
+    "- Only a ZIP whose filename or test name identifies a Self-Correction proof requires the additional non-empty version key.",
     "- For a Self-Correction proof, set status to the exact string completed and make test identify the self-correction proof.",
     "- Re-open and parse test.json, then inspect the ZIP and confirm the file is present before attaching the corrected archive."
   ] : [];
