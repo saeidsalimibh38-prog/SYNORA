@@ -3488,7 +3488,7 @@ export default {
       .replace(/\u00A0/g, " ")
       .trim();
     const commandTokens = normalizedCommandText.split(/\s+/);
-    const recoveryCommand = normalizedCommandText.match(/^\\/recover(?:@\\w+)?\\s+([0-9a-f-]{36})$/i);
+    const recoveryCommand = normalizedCommandText.match(/^\/recover(?:@\w+)?\s+([0-9a-f-]{36})$/i);
     if (recoveryCommand) {
       const jobId = recoveryCommand[1];
       try {
