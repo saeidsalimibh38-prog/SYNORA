@@ -67,6 +67,14 @@ export function buildManusProjectPrompt(request, plan = {}, workspaceProject = n
       ""
     ] : []),
     "EXECUTION RULES:",
+    ...(/(?:\\.zip\\b|\\bzip\\b|فایل\\s+فشرده|آرشیو)/i.test(text) ? [
+      "BINARY ZIP DELIVERY REQUIREMENT:",
+      "The requested ZIP is a binary deliverable, not a filename or textual description. Create the actual .zip archive in the task workspace using an available archive tool or runtime.",
+      "Place the requested files inside the archive with exact filenames and content/schema requested by the user. Do not invent extra JSON fields or change requested values.",
+      "Inspect the completed archive, list its entries, extract the requested files, and verify their contents before finishing.",
+      "Attach the actual ZIP file to the final Manus task response as a downloadable file attachment. A code block, base64 text, markdown link, or statement that the ZIP was created does not count as an attachment.",
+      "If the runtime cannot create or attach a binary ZIP, explicitly report that limitation and do not claim the file exists."
+    ] : []),
     "1. Execute the project; do not respond with only a tutorial, proposal, pseudocode, or a list of instructions.",
     "2. First infer the deliverable, platform, core features, and acceptance criteria from the request. Make sensible, clearly documented assumptions for non-blocking details. Ask the user only when a missing decision blocks implementation or could materially change the result.",
     "3. Create the actual project files in your task workspace. Use a coherent, maintainable structure and include a README with setup, build, and run instructions.",
