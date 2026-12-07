@@ -16,7 +16,11 @@ function normalizeRequest(value = {}) {
   const text = String(value.text ?? "").trim();
   if (!text) throw new TypeError("HUB_REQUEST_TEXT_REQUIRED");
   if (text.length > 30000) throw new TypeError("HUB_REQUEST_TOO_LARGE");
-  const metadata = plainObject(value.metadata) ? value.metadata : {};
+  const sourceMetadata = plainObject(value.metadata) ? value.metadata : {};
+  const metadata = Object.fromEntries(Object.entries(sourceMetadata)
+    .filter(([key, item]) => !/(?:token|secret|password|authorization|api.?key)/i.test(key)
+      && (item === null || ["string", "number", "boolean"].includes(typeof item)))
+    .slice(0, 30));
   return Object.freeze({
     text,
     channel: String(value.channel || "api").slice(0, 40),
@@ -56,7 +60,7 @@ function normalizeOutput(value) {
 }
 
 function assertJobStore(store) {
-  const required = ["create", "get", "update", "findByIdempotencyKey", "claimRun", "claimEvent"];
+  const required = ["createOrGet", "get", "update", "claimRun", "claimEvent", "hasEvent"];
   if (!store || required.some(name => typeof store[name] !== "function")) {
     throw new TypeError("HUB_JOB_STORE_CONTRACT_INVALID");
   }
@@ -92,11 +96,6 @@ export function createHubKernel({
   return Object.freeze({
     async submit(value) {
       const request = normalizeRequest(value);
-      if (request.idempotencyKey) {
-        const existing = await jobs.findByIdempotencyKey(request.idempotencyKey);
-        if (existing) return { job: existing, duplicate: true };
-      }
-
       const plan = validatePlan(await planner.plan(request));
       const agent = await agents.get(plan.provider);
       if (!agent || typeof agent.start !== "function") throw fail("HUB_AGENT_UNAVAILABLE");
@@ -120,7 +119,8 @@ export function createHubKernel({
         output: null,
         error: null
       };
-      const stored = await jobs.create(job);
+      const stored = await jobs.createOrGet(job);
+      if (stored?.job) return { job: stored.job, duplicate: stored.duplicate === true };
       return { job: stored || job, duplicate: false };
     },
 
@@ -169,9 +169,14 @@ export function createHubKernel({
 
     async complete(jobId, { eventId, output } = {}) {
       const job = await getJob(jobId);
-      if (job.status !== "waiting_agent") throw fail("HUB_JOB_NOT_WAITING_FOR_AGENT");
       const key = String(eventId || "").trim();
       if (!key) throw fail("HUB_EVENT_ID_REQUIRED");
+      if (job.status !== "waiting_agent") {
+        if (TERMINAL_STATES.has(job.status) && await jobs.hasEvent(job.id, key)) {
+          return { job, duplicate: true };
+        }
+        throw fail("HUB_JOB_NOT_WAITING_FOR_AGENT");
+      }
       const claimed = await jobs.claimEvent(job.id, key);
       if (!claimed) return { job, duplicate: true };
       const normalized = normalizeOutput(output || {});
