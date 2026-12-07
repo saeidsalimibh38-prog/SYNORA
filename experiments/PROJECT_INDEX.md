@@ -21,3 +21,5 @@ This file is the concise registry for independent projects in this workspace. De
 | برای آزمایش تحویل فایل در SYNORA یک فایل ZIP واقعی بساز و به‌عنوان پیو | `experiments/synora-zip/` | `needs_verification` | Manus task QgRp2wuAN38av58tq7XstH deliverables archived. |
 
 | یک آزمایش واقعی تحویل فایل برای SYNORA انجام بده. سه فایل مستقل و معتب | `experiments/synora/` | `needs_verification` | Manus task ZqJYZ6tQEFSxkcVfc4dyAj deliverables archived. |
+
+| یک پروژه ساده بساز: یک فایل ZIP معتبر شامل README.txt و test.json ایجا | `experiments/zip-readme-txt-test-json/` | `needs_verification` | Manus task VQ9bV8QZMJ7JPifMpsAJrB deliverables archived. |

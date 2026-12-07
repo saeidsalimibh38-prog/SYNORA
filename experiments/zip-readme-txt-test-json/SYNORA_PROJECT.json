@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "project_id": "zip-readme-txt-test-json",
+  "name": "یک پروژه ساده بساز: یک فایل ZIP معتبر شامل README.txt و test.json ایجا",
+  "status": "needs_verification",
+  "summary": "Project created through SYNORA and executed by Manus.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/zip-readme-txt-test-json/",
+  "entry_points": [],
+  "test_record": {
+    "status": "not_recorded",
+    "command": null,
+    "result": "No test report was supplied in the completion event."
+  },
+  "artifacts": [
+    {
+      "path": "artifacts/manus/VQ9bV8QZMJ7JPifMpsAJrB/cb67d4a293ad-01-synora_project.zip",
+      "verified": true,
+      "task_id": "VQ9bV8QZMJ7JPifMpsAJrB",
+      "sha256": "cb67d4a293ad5a5eca603a252f81575f5ca8dec8419aed22b0f7b86b2859ec27",
+      "kind": "raw_manus_output"
+    },
+    {
+      "path": "experiments/zip-readme-txt-test-json/deliverables/VQ9bV8QZMJ7JPifMpsAJrB/01-synora_project.zip",
+      "verified": true,
+      "task_id": "VQ9bV8QZMJ7JPifMpsAJrB",
+      "sha256": "cb67d4a293ad5a5eca603a252f81575f5ca8dec8419aed22b0f7b86b2859ec27",
+      "kind": "project_deliverable"
+    }
+  ],
+  "latest_commit": null,
+  "updated_at": "2026-12-07",
+  "notes": []
+}
