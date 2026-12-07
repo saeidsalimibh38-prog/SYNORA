@@ -1,4 +1,5 @@
 import { createManusTask } from "../manus.js";
+import { createManusAgent } from "./manus-agent.js";
 import { generateText, listProviders } from "../providers.js";
 
 const ADAPTERS = Object.freeze({
@@ -39,6 +40,31 @@ export function createAgentGateway(env) {
       }
       if (providerId === "manus") return createManusTask(env, input);
       const error = new Error("AGENT_TASK_ADAPTER_NOT_IMPLEMENTED"); error.code = "AGENT_TASK_ADAPTER_NOT_IMPLEMENTED"; throw error;
+    }
+  });
+}
+
+
+/**
+ * Registry consumed by createHubKernel. It exposes only agents that are
+ * configured for this runtime; transport handlers remain outside this layer.
+ */
+export function createHubAgentRegistry(env, { manus = {} } = {}) {
+  const provider = listProviders(env).find(item => item.id === "manus");
+  const agent = createManusAgent({ env, ...manus });
+  return Object.freeze({
+    async get(agentId) {
+      if (agentId !== "manus" || provider?.available !== true) return null;
+      return agent;
+    },
+    list() {
+      return [{
+        id: "manus",
+        mode: "agent",
+        available: provider?.available === true,
+        configured: provider?.configured === true,
+        capabilities: [...agent.capabilities]
+      }];
     }
   });
 }
