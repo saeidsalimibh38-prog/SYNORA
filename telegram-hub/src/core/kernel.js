@@ -177,9 +177,9 @@ export function createHubKernel({
         }
         throw fail("HUB_JOB_NOT_WAITING_FOR_AGENT");
       }
+      const normalized = normalizeOutput(output || {});
       const claimed = await jobs.claimEvent(job.id, key);
       if (!claimed) return { job, duplicate: true };
-      const normalized = normalizeOutput(output || {});
       const updated = await jobs.update(job.id, {
         status: "succeeded", output: normalized, error: null, updatedAt: Number(clock())
       });
