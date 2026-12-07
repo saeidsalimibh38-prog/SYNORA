@@ -26,6 +26,7 @@ import { buildReplyHistory, buildReplyPrompt, isSynoraReply } from "./reply-cont
 import { createTelegramCoreRequest } from "./core/telegram-adapter.js";
 import { createHubRuntime } from "./core/runtime.js";
 import { createHubPollScheduler } from "./core/poll-scheduler.js";
+import { deliverHubJob } from "./core/delivery.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -3252,10 +3253,19 @@ export default {
     ctx.waitUntil(runScheduledGuardian(env).catch(() => {}));
     // The dedicated Preview namespace contains only Hub jobs. Enumerate the
     // single configured owner rather than introducing a cross-tenant registry.
-    if (env.HUB_JOBS && env.TELEGRAM_OWNER_USER_ID && env.MANUS_API_KEY) {
+    if (env.HUB_JOBS && env.TELEGRAM_OWNER_USER_ID && env.MANUS_API_KEY && env.TELEGRAM_BOT_TOKEN) {
       const scheduler = createHubPollScheduler({
         listOwners: async () => [String(env.TELEGRAM_OWNER_USER_ID)],
-        createRuntimeForOwner: async ownerId => createHubRuntime(env, ownerId)
+        createRuntimeForOwner: async ownerId => createHubRuntime(env, ownerId),
+        onResult: async ({ job, runtime }) => {
+          if (job?.status !== "succeeded") return;
+          await deliverHubJob({
+            job,
+            jobs: runtime.jobs,
+            sendText: (chatId, text) => telegramSendLongText(env, chatId, text),
+            sendArtifact: (chatId, attachment) => telegramSendManusDocument(env, chatId, attachment)
+          });
+        }
       });
       ctx.waitUntil(scheduler.run().catch(() => {}));
     }
