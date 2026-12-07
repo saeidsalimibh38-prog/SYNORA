@@ -61,10 +61,17 @@ test("artifact reviewer receives persisted initial-stage evidence during same-ta
     request: "Create a staged Self-Correction proof ZIP: first submit an incomplete artifact, then correct it in the same task.",
     artifacts: [{ fileName: "SYNORA-SELF-CORRECTION-PROOF-v2.zip", contentPreview: "test.json: project, test, status=completed, version=1" }],
     priorStageEvidence: [{
+      attempt: 1,
       fileName: "SYNORA-SELF-CORRECTION-PROOF.zip",
       sha256: "a".repeat(64),
       sizeBytes: 374,
       checks: { semanticJson: false, archiveStructure: true }
+    }, {
+      attempt: 2,
+      fileName: "SYNORA-SELF-CORRECTION-PROOF-v1.zip",
+      sha256: "b".repeat(64),
+      sizeBytes: 390,
+      checks: { semanticJson: true, archiveStructure: true }
     }],
     gateway: {
       list: () => [{ id: "groq", mode: "text", available: true, capabilities: ["document.analyze"] }],
