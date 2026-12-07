@@ -1542,7 +1542,10 @@ async function handleManusWebhook(request, env) {
         })),
         gateway: createAgentGateway(env),
         preferredProvider: (job.plan?.execution?.coordinator?.tasks || []).find(item => item.id === "independent_review")?.executor || "",
-        primaryProvider: "manus"
+        primaryProvider: "manus",
+        priorStageEvidence: job.selfCorrection?.status === "requested"
+          ? (job.selfCorrection?.lastQuality?.artifactEvidence || [])
+          : []
       });
       const preDeliveryQuality = evaluateExecutionQuality({
         request: job.text,
