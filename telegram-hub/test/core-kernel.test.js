@@ -7,10 +7,12 @@ function memoryStore() {
   const idempotency = new Map();
   const events = new Set();
   return {
-    async create(job) {
+    async createOrGet(job) {
+      const existingId = job.request.idempotencyKey ? idempotency.get(job.request.idempotencyKey) : null;
+      if (existingId) return { job: structuredClone(records.get(existingId)), duplicate: true };
       records.set(job.id, structuredClone(job));
       if (job.request.idempotencyKey) idempotency.set(job.request.idempotencyKey, job.id);
-      return structuredClone(job);
+      return { job: structuredClone(job), duplicate: false };
     },
     async get(id) { return records.has(id) ? structuredClone(records.get(id)) : null; },
     async update(id, patch) {
@@ -19,10 +21,6 @@ function memoryStore() {
       const next = { ...current, ...structuredClone(patch) };
       records.set(id, next);
       return structuredClone(next);
-    },
-    async findByIdempotencyKey(key) {
-      const id = idempotency.get(key);
-      return id ? structuredClone(records.get(id)) : null;
     },
     async claimRun(id) {
       const current = records.get(id);
@@ -35,7 +33,8 @@ function memoryStore() {
       if (events.has(key)) return false;
       events.add(key);
       return true;
-    }
+    },
+    async hasEvent(id, eventId) { return events.has(id + ":" + eventId); }
   };
 }
 
@@ -81,6 +80,8 @@ test("asynchronous agents resume the same job from an external event", async () 
   const done = await kernel.complete(submitted.job.id, { eventId: "event-1", output: { text: "Finished" } });
   assert.equal(done.job.status, "succeeded");
   assert.equal(done.job.output.text, "Finished");
+  const duplicate = await kernel.complete(submitted.job.id, { eventId: "event-1", output: { text: "Finished" } });
+  assert.equal(duplicate.duplicate, true);
 });
 
 test("hub kernel rejects unavailable capabilities before creating a job", async () => {
