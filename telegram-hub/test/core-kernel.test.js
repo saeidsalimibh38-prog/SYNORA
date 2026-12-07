@@ -5,7 +5,7 @@ import { createHubKernel, HUB_JOB_STATES } from "../src/core/kernel.js";
 function memoryStore() {
   const records = new Map();
   const idempotency = new Map();
-  const events = new Set();
+  const completions = new Set();
   return {
     async createOrGet(job) {
       const existingId = job.request.idempotencyKey ? idempotency.get(job.request.idempotencyKey) : null;
@@ -28,13 +28,18 @@ function memoryStore() {
       records.set(id, { ...current, status: "running" });
       return true;
     },
-    async claimEvent(id, eventId) {
+    async completeOnce(id, eventId, patch) {
+      const current = records.get(id);
+      if (!current) throw new Error("HUB_JOB_NOT_FOUND");
       const key = id + ":" + eventId;
-      if (events.has(key)) return false;
-      events.add(key);
-      return true;
-    },
-    async hasEvent(id, eventId) { return events.has(id + ":" + eventId); }
+      if (completions.has(id)) return { job: structuredClone(current), duplicate: true };
+      if (current.status !== "waiting_agent") throw new Error("HUB_JOB_NOT_WAITING_FOR_AGENT");
+      const next = { ...current, ...structuredClone(patch) };
+      records.set(id, next);
+      completions.add(id);
+      completions.add(key);
+      return { job: structuredClone(next), duplicate: false };
+    }
   };
 }
 
