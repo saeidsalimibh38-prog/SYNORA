@@ -1,5 +1,5 @@
 export function parseManusEventTimestamp(value) {
-  if (typeof value === "number" || (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()))) {
+  if (typeof value === "number" || (typeof value === "string" && /^\\d+(?:\\.\\d+)?$/.test(value.trim()))) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric <= 0) return 0;
     return numeric < 1e12 ? numeric * 1000 : numeric;
@@ -10,11 +10,20 @@ export function parseManusEventTimestamp(value) {
 
 function timestampCandidates(value) {
   if (!value || typeof value !== "object") return [];
-  return [
-    value.timestamp, value.created_at, value.updated_at,
-    value.createdAt, value.updatedAt, value.completed_at,
-    value.completedAt, value.stopped_at, value.stoppedAt
-  ].map(parseManusEventTimestamp).filter(value => value > 0);
+  // Manus listMessages wraps message data in assistant_message/user_message/message.
+  // Read both envelope and payload timestamps, but only assistant messages count below.
+  const sources = [
+    value,
+    value.assistant_message,
+    value.user_message,
+    value.message,
+    value.data
+  ].filter(item => item && typeof item === "object");
+  return sources.flatMap(source => [
+    source.timestamp, source.created_at, source.updated_at,
+    source.createdAt, source.updatedAt, source.completed_at,
+    source.completedAt, source.stopped_at, source.stoppedAt
+  ]).map(parseManusEventTimestamp).filter(timestamp => timestamp > 0);
 }
 
 export function isFreshManusCompletionEvent(event, detail, correctionSentAt, canonicalDetail = null, messages = []) {
