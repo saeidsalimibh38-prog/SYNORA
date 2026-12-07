@@ -14,12 +14,12 @@ permissions:
 jobs:
   tail-preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 7
     steps:
       - name: Install Wrangler
         run: npm install --no-save --ignore-scripts --no-audit wrangler@4
 
-      - name: Stream only SYNORA Hub diagnostic errors
+      - name: Capture Preview Worker live logs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.SYNORA_HUB_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -27,11 +27,19 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing SYNORA_HUB_CLOUDFLARE_API_TOKEN"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
-          echo "Starting a 120-second read-only live tail for synora-telegram-hub-preview."
+          echo "Starting a 300-second read-only live tail. Send the Telegram test while this step is running."
           set +e
-          timeout 120s npx wrangler tail synora-telegram-hub-preview --format json --search SYNORA_HUB_TELEGRAM_ERROR
+          timeout 300s npx wrangler tail synora-telegram-hub-preview --format json > /tmp/synora-worker-tail.log 2>&1
           status=$?
           set -e
+          echo "---- Matching SYNORA Hub diagnostic events ----"
+          if grep -F "SYNORA_HUB_TELEGRAM_ERROR" /tmp/synora-worker-tail.log; then
+            echo "Diagnostic event captured."
+          else
+            echo "NO_MATCHING_DIAGNOSTIC_EVENT"
+            echo "---- Wrangler output (last 80 lines; secrets masked by GitHub) ----"
+            tail -n 80 /tmp/synora-worker-tail.log
+          fi
           if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
             echo "::error::Wrangler tail failed with exit code $status"
             exit "$status"
