@@ -3916,3 +3916,6 @@ export default {
 };
 
 export { HubState };
+
+// Exported for a future dedicated Preview Durable Object binding.
+export { HubJobStoreDurableObject } from "./core/durable-job-store.js";
