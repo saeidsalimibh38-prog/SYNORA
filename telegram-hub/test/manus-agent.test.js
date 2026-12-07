@@ -76,7 +76,7 @@ test("Manus adapter rejects missing IDs and malformed task creation results", as
 });
 
 test("Manus adapter publishes the task capabilities used by the core registry", () => {
-  assert.ok(MANUS_AGENT_CAPABILITIES.includes("task.create") === false);
+  assert.ok(MANUS_AGENT_CAPABILITIES.includes("task.create"));
   assert.ok(MANUS_AGENT_CAPABILITIES.includes("task.continue"));
   assert.ok(MANUS_AGENT_CAPABILITIES.includes("task.track"));
 });
