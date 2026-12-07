@@ -5,21 +5,24 @@ import { planCoreRequest } from "./index.js";
 import { listProviders } from "../providers.js";
 
 /**
- * Builds an owner-scoped runtime for the Preview hub.
- * The planner may select any existing route, but this first execution adapter
- * deliberately starts only Manus agent jobs; text-provider routing remains
- * on the existing transport until its own adapter is implemented.
+ * Builds an owner-scoped runtime. The planner selects a compatible executor:
+ * Manus for asynchronous build/media work, or an available text provider for
+ * ordinary conversation and informational requests.
  */
 export function createHubRuntime(env, ownerId, {
   jobs = null,
   agents = null,
   planner = null,
   manus = {},
+  generate,
   createId,
   clock
 } = {}) {
   const jobStore = jobs || createDurableJobStore(env?.HUB_JOBS, ownerId);
-  const registry = agents || createHubAgentRegistry(env, { manus });
+  const registry = agents || createHubAgentRegistry(env, {
+    manus,
+    ...(typeof generate === "function" ? { generate } : {})
+  });
   const requestPlanner = planner || {
     async plan(request) {
       const plan = planCoreRequest({
@@ -28,7 +31,7 @@ export function createHubRuntime(env, ownerId, {
         providers: listProviders(env),
         context: { channel: request.channel || "unknown" }
       });
-      if (plan.route !== "manus") {
+      if (!["manus", "gemini", "groq", "openrouter"].includes(plan.route)) {
         const error = new Error("HUB_ROUTE_NOT_AGENT_EXECUTABLE");
         error.code = "HUB_ROUTE_NOT_AGENT_EXECUTABLE";
         throw error;
