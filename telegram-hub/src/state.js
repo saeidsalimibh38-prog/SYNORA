@@ -781,9 +781,11 @@ export class HubState {
               && job.quality.warnings.some(item => String(item).includes("synora-workspace"))
               && Array.isArray(job.attachments) && job.attachments.length > 0;
             const writebackPending = job.recoveryStatus === "writeback_pending" || inferredWritebackPending;
-            if ((!writebackPending && !["dispatching", "running", "verifying"].includes(job.state))
+            const manualErrorRecovery = input.force === true && job.state === "error"
+              && job.provider === "manus" && Boolean(job.taskId);
+            if ((!writebackPending && !manualErrorRecovery && !["dispatching", "running", "verifying"].includes(job.state))
               || job.recoveryStatus === "review"
-              || now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000) return { found: true, acquired: false, job };
+              || (!manualErrorRecovery && now - Number(job.lastProgressAt || job.updatedAt || job.createdAt || now) < 5 * 60 * 1000)) return { found: true, acquired: false, job };
             if (writebackPending) job.recoveryStatus = "writeback_pending";
             if (job.recoveryLeaseUntil && Number(job.recoveryLeaseUntil) > now) return { found: true, acquired: false, job };
             job.recoveryLeaseUntil = now + 4 * 60 * 1000;
