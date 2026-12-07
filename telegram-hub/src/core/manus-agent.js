@@ -85,13 +85,14 @@ function artifactsFrom(value) {
  * Manus implementation of the transport-neutral Hub agent contract.
  * All upstream operations are injectable so tests never create real Manus tasks.
  */
-export function createManusAgent({
-  createTask = createManusTask,
-  sendMessage = sendManusTaskMessage,
-  getDetail = getManusTaskDetail,
-  getMessages = getManusTaskMessages
-} = {}) {
-  for (const [name, fn] of Object.entries({ createTask, sendMessage, getDetail, getMessages })) {
+export function createManusAgent({ env = null, createTask, sendMessage, getDetail, getMessages } = {}) {
+  const operations = {
+    createTask: createTask || (input => createManusTask(env, input)),
+    sendMessage: sendMessage || ((id, text, fileId) => sendManusTaskMessage(env, id, text, fileId)),
+    getDetail: getDetail || (id => getManusTaskDetail(env, id)),
+    getMessages: getMessages || ((id, options) => getManusTaskMessages(env, id, options))
+  };
+  for (const [name, fn] of Object.entries(operations)) {
     if (typeof fn !== "function") throw new TypeError("MANUS_ADAPTER_DEPENDENCY_INVALID_" + name.toUpperCase());
   }
 
@@ -103,7 +104,7 @@ export function createManusAgent({
       const text = String(request?.text || "").trim();
       if (!text) throw fail("MANUS_ADAPTER_REQUEST_TEXT_REQUIRED");
 
-      const created = await createTask({
+      const created = await operations.createTask({
         text,
         title: plan?.title || plan?.projectName || undefined
       });
@@ -119,7 +120,7 @@ export function createManusAgent({
       if (!id) throw fail("MANUS_ADAPTER_TASK_ID_REQUIRED");
       if (!message) throw fail("MANUS_ADAPTER_MESSAGE_REQUIRED");
 
-      await sendMessage(id, message, fileId);
+      await operations.sendMessage(id, message, fileId);
       return { status: "pending", externalTaskId: id };
     },
 
@@ -128,8 +129,8 @@ export function createManusAgent({
       if (!id) throw fail("MANUS_ADAPTER_TASK_ID_REQUIRED");
 
       const [detail, messages] = await Promise.all([
-        getDetail(id),
-        getMessages(id, { order: "desc", limit: 50 })
+        operations.getDetail(id),
+        operations.getMessages(id, { order: "desc", limit: 50 })
       ]);
       const task = taskRecord(detail);
       const status = normalizedStatus(detail);
