@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "project_id": "synora",
+  "name": "یک آزمایش واقعی تحویل فایل برای SYNORA انجام بده. سه فایل مستقل و معتب",
+  "status": "needs_verification",
+  "summary": "Project created through SYNORA and executed by Manus.",
+  "repository": "saeidsalimibh38-prog/SYNORA",
+  "branch": "synora-workspace",
+  "path": "experiments/synora/",
+  "entry_points": [],
+  "test_record": {
+    "status": "not_recorded",
+    "command": null,
+    "result": "No test report was supplied in the completion event."
+  },
+  "artifacts": [
+    {
+      "path": "artifacts/manus/ZqJYZ6tQEFSxkcVfc4dyAj/b5220bcb2d93-01-README.txt",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "b5220bcb2d934810f52017aacbd3512550d6b2946597a1f11663aa8a1d2cf433",
+      "kind": "raw_manus_output"
+    },
+    {
+      "path": "experiments/synora/deliverables/ZqJYZ6tQEFSxkcVfc4dyAj/01-README.txt",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "b5220bcb2d934810f52017aacbd3512550d6b2946597a1f11663aa8a1d2cf433",
+      "kind": "project_deliverable"
+    },
+    {
+      "path": "artifacts/manus/ZqJYZ6tQEFSxkcVfc4dyAj/9992275bf662-02-test.json",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "9992275bf66271f59b22491b8599e169d3c76d14d8ec0015d01b9b6dedeaa3ae",
+      "kind": "raw_manus_output"
+    },
+    {
+      "path": "experiments/synora/deliverables/ZqJYZ6tQEFSxkcVfc4dyAj/02-test.json",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "9992275bf66271f59b22491b8599e169d3c76d14d8ec0015d01b9b6dedeaa3ae",
+      "kind": "project_deliverable"
+    },
+    {
+      "path": "artifacts/manus/ZqJYZ6tQEFSxkcVfc4dyAj/96da4743a37f-03-report.md",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "96da4743a37ffab1e951c8887984a29d8b27ee404795eadc7552317fa728a7ee",
+      "kind": "raw_manus_output"
+    },
+    {
+      "path": "experiments/synora/deliverables/ZqJYZ6tQEFSxkcVfc4dyAj/03-report.md",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "96da4743a37ffab1e951c8887984a29d8b27ee404795eadc7552317fa728a7ee",
+      "kind": "project_deliverable"
+    },
+    {
+      "path": "artifacts/manus/ZqJYZ6tQEFSxkcVfc4dyAj/5080cbd24876-04-SYNORA_DELIVERY_SPEED_TEST.zip",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "5080cbd24876448b18bd34f162119a360e85d1784a0cfae06a318b5f26f7873f",
+      "kind": "raw_manus_output"
+    },
+    {
+      "path": "experiments/synora/deliverables/ZqJYZ6tQEFSxkcVfc4dyAj/04-SYNORA_DELIVERY_SPEED_TEST.zip",
+      "verified": true,
+      "task_id": "ZqJYZ6tQEFSxkcVfc4dyAj",
+      "sha256": "5080cbd24876448b18bd34f162119a360e85d1784a0cfae06a318b5f26f7873f",
+      "kind": "project_deliverable"
+    }
+  ],
+  "latest_commit": null,
+  "updated_at": "2026-12-07",
+  "notes": []
+}

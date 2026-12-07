@@ -19,3 +19,5 @@ This file is the concise registry for independent projects in this workspace. De
 - `experiments/mini-calculator/`: a completion report referenced this path and commit prefix `1d98185`, but the path and manifest were not found on `synora-workspace` during the registry setup. It is not registered as a persisted project. Reconcile the branch/commit before treating it as available.
 
 | برای آزمایش تحویل فایل در SYNORA یک فایل ZIP واقعی بساز و به‌عنوان پیو | `experiments/synora-zip/` | `needs_verification` | Manus task QgRp2wuAN38av58tq7XstH deliverables archived. |
+
+| یک آزمایش واقعی تحویل فایل برای SYNORA انجام بده. سه فایل مستقل و معتب | `experiments/synora/` | `needs_verification` | Manus task ZqJYZ6tQEFSxkcVfc4dyAj deliverables archived. |
