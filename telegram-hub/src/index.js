@@ -65,6 +65,7 @@ function buildCommandsHelp() {
     "پیگیری:",
     "/status JOB_ID — بررسی یک درخواست با شناسه پیگیری.",
     "/ledger JOB_ID — گزارش یکپارچه مراحل اجرا، کنترل کیفیت و رسیدهای تحویل.",
+    "/recover JOB_ID — بازیابی امن نتیجه از همان Task موجود Manus، بدون ساخت Task تازه.",
     "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
     "/workspace — فهرست پروژه‌های ذخیره‌شده در Workspace.",
     "/workspace SLUG — مشاهده مشخصات یک پروژه ذخیره‌شده.",
@@ -2869,6 +2870,37 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
       qualityStatus = "warning";
     }
   }
+  const coordinatorTasks = job.plan?.execution?.coordinator?.tasks || [];
+  const coordinatorUpdate = async (taskId, status, detailText) => {
+    const current = coordinatorTasks.find(item => item.id === taskId);
+    if (!current || ["completed", "blocked", "skipped"].includes(current.status)) return;
+    if (current.status === "planned" && status !== "running" && status !== "skipped") {
+      await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
+        taskId, status: "running", detail: "بازیابی مرحله آغاز شد."
+      });
+    }
+    await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
+      taskId, status, detail: detailText
+    });
+  };
+  const coordinatorIntent = job.plan?.execution?.coordinator?.intent || "conversation";
+  if (coordinatorIntent === "conversation" || coordinatorIntent === "knowledge") {
+    await coordinatorUpdate("analyze", "completed", "درخواست توسط SYNORA تحلیل شد.");
+    await coordinatorUpdate("respond", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "پاسخ قابل تأیید از Manus بازیابی نشد." : "پاسخ Manus از Task قبلی بازیابی شد.");
+    const reviewTask = coordinatorTasks.find(item => item.id === "independent_review");
+    if (reviewTask && !["completed", "blocked", "skipped"].includes(reviewTask.status)) {
+      await coordinatorUpdate("independent_review", "skipped",
+        "در بازیابی این مسیر، بازبین مستقل جداگانه اجرا نشده است.");
+    }
+    await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "اعتبارسنجی نتیجه بازیابی‌شده ناموفق بود." : "کنترل کیفیت نتیجه بازیابی‌شده انجام شد.");
+  } else {
+    await coordinatorUpdate("implement", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "خروجی بازیابی‌شده قابل تأیید نیست." : "خروجی اجرا از Task قبلی بازیابی شد.");
+    await coordinatorUpdate("verify", qualityStatus === "failed" ? "blocked" : "completed",
+      qualityStatus === "failed" ? "اعتبارسنجی خروجی ناموفق بود." : "کنترل کیفیت خروجی بازیابی‌شده انجام شد.");
+  }
   await setExecutionStep(env, job.id, "verify",
     qualityStatus === "failed" ? "blocked" : "completed",
     qualityStatus === "passed" ? "خروجی بررسی شد و کنترل‌های موجود موفق بودند."
@@ -2882,8 +2914,12 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
     await deliverJobTextOnce(env, job.id, job.chatId, deliveryBase + ":message",
       message + "\n\n" + formatProviderAttribution("manus"));
   }
+  await coordinatorUpdate("deliver", (failures.length || qualityStatus === "failed") ? "blocked" : "completed",
+    failures.length ? "تحویل یک یا چند فایل تأیید نشد."
+      : qualityStatus === "failed" ? "نتیجه از کنترل کیفیت عبور نکرد و تحویل نهایی متوقف شد."
+        : "نتیجه بازیابی‌شده به تلگرام تحویل داده شد.");
   await setExecutionStep(env, job.id, "deliver",
-    failures.length ? "blocked" : "completed",
+    (failures.length || qualityStatus === "failed") ? "blocked" : "completed",
     failures.length
       ? "تحویل یک یا چند فایل تأیید نشد؛ جزئیات در گزارش کنترل کیفیت ثبت شده است."
       : "متن و فایل‌های نتیجه با موفقیت به تلگرام تحویل شدند.");
@@ -2899,13 +2935,17 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   return { state: workspaceWritebackPending ? "writeback_pending" : qualityStatus, eventId };
 }
 
-async function runSafeRecovery(env) {
+async function runSafeRecovery(env, targetJobId = "") {
   if (!env.TELEGRAM_ALLOWED_CHAT_ID || !env.TELEGRAM_OWNER_USER_ID || !env.TELEGRAM_BOT_TOKEN) return;
   const query = "?chatId=" + encodeURIComponent(env.TELEGRAM_ALLOWED_CHAT_ID) + "&ownerId=" + encodeURIComponent(env.TELEGRAM_OWNER_USER_ID);
-  const { jobs = [] } = await stateRequest(env, "/jobs/stale" + query);
+  const { jobs = [] } = targetJobId
+    ? { jobs: [{ id: targetJobId }] }
+    : await stateRequest(env, "/jobs/stale" + query);
+  let attempted = 0;
   for (const candidate of jobs.slice(0, 10)) {
     const claim = await stateRequest(env, "/jobs/" + candidate.id + "/recovery", "POST", { action: "claim" });
     if (!claim.acquired) continue;
+    attempted++;
     const job = claim.job;
     try {
       const workspacePending = job.recoveryStatus === "writeback_pending"
@@ -3045,6 +3085,7 @@ async function runSafeRecovery(env) {
         "⚠️ بازیابی یک درخواست با خطای نامطمئن متوقف شد. برای جلوگیری از ارسال تکراری، SYNORA آن را خودکار دوباره اجرا نمی‌کند؛ بررسی دستی لازم است.").catch(() => {});
     }
   }
+  return attempted;
 }
 
 async function runScheduledGuardian(env) {
@@ -3447,6 +3488,36 @@ export default {
       .replace(/\u00A0/g, " ")
       .trim();
     const commandTokens = normalizedCommandText.split(/\s+/);
+    const recoveryCommand = normalizedCommandText.match(/^\\/recover(?:@\\w+)?\\s+([0-9a-f-]{36})$/i);
+    if (recoveryCommand) {
+      const jobId = recoveryCommand[1];
+      try {
+        const found = await stateRequest(env, "/jobs/" + jobId);
+        const job = found?.job;
+        if (!job || String(job.chatId) !== String(message.chat.id)
+          || String(job.ownerId) !== String(message.from.id)
+          || job.provider !== "manus" || !job.taskId) {
+          await telegramSend(env, message.chat.id,
+            "این درخواست برای بازیابی در این گفت‌وگو مجاز نیست یا Task مانوس ثبت نشده است.");
+          return json({ ok: false, error: "RECOVERY_JOB_NOT_FOUND_OR_FORBIDDEN" });
+        }
+        if (["completed", "completed_with_warnings", "completed_with_errors", "error", "cancelled"].includes(job.state)) {
+          await telegramSend(env, message.chat.id, "این درخواست قبلاً به وضعیت نهایی رسیده است؛ بازیابی دوباره اجرا نشد.");
+          return json({ ok: true, recovery: "already_terminal" });
+        }
+        await telegramSend(env, message.chat.id,
+          "🔄 بازیابی همان Task موجود Manus آغاز شد. هیچ Task تازه‌ای ساخته نمی‌شود.");
+        const attempted = await runSafeRecovery(env, jobId);
+        await telegramSend(env, message.chat.id, attempted
+          ? "درخواست بازیابی اجرا شد. برای دیدن نتیجه و رسیدهای واقعی، گزارش را با /ledger " + jobId + " دریافت کن."
+          : "بازیابی هنوز قابل اجرا نیست؛ ممکن است Task کمتر از پنج دقیقه پیش به‌روزرسانی شده باشد، در حال بازیابی باشد یا به بررسی دستی سپرده شده باشد. هیچ Task تازه‌ای ساخته نشد.");
+        return json({ ok: true, recovery: attempted ? "attempted" : "not_claimed", jobId });
+      } catch (error) {
+        const code = String(error?.code || error?.message || "RECOVERY_FAILED").slice(0, 140);
+        await telegramSend(env, message.chat.id, "بازیابی امن انجام نشد. علت: " + code);
+        return json({ ok: false, error: code }, 502);
+      }
+    }
     const archiveCommand = (commandTokens[0] || "").match(/^\/archive_status(?:@[^\s]+)?$/i);
     // If the user sends the Task ID as a separate follow-up message, treat it as
     // an archive lookup instead of routing the opaque ID to Gemini/another model.
