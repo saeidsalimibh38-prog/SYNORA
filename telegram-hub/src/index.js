@@ -2,7 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders } from "./providers.js";
 import { createAgentGateway } from "./core/agents.js";
-import { dispatchReviewGroup, dispatchIndependentResponseReview } from "./core/dispatcher.js";
+import { dispatchIndependentResponseReview } from "./core/dispatcher.js";
 import { parseBridgePrefix, parseProviderPrefix, parseUseCommand } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
 import { writeManusProjectArtifacts } from "./core/workspace-writeback.js";
@@ -1708,10 +1708,14 @@ async function handleManusWebhook(request, env) {
       const coordinatorUpdate = async (taskId, status, detailText) => {
         const current = coordinatorTasks.find(item => item.id === taskId);
         if (!current || ["completed", "blocked", "skipped"].includes(current.status)) return;
-        if (current.status === "planned" && status !== "running" && status !== "skipped") {
-          await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status: "running", detail: "مرحله آغاز شد." });
+        try {
+          if (current.status === "planned" && status !== "running" && status !== "skipped") {
+            await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status: "running", detail: "مرحله آغاز شد." });
+          }
+          await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status, detail: detailText });
+        } catch {
+          // Manager ledger failures must not interrupt artifact validation or delivery.
         }
-        await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status, detail: detailText });
       };
       const coordinatorIntent = job.plan?.execution?.coordinator?.intent || "conversation";
       if (coordinatorIntent === "conversation" || coordinatorIntent === "knowledge") {
@@ -2913,14 +2917,18 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   const coordinatorUpdate = async (taskId, status, detailText) => {
     const current = coordinatorTasks.find(item => item.id === taskId);
     if (!current || ["completed", "blocked", "skipped"].includes(current.status)) return;
-    if (current.status === "planned" && status !== "running" && status !== "skipped") {
+    try {
+      if (current.status === "planned" && status !== "running" && status !== "skipped") {
+        await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
+          taskId, status: "running", detail: "بازیابی مرحله آغاز شد."
+        });
+      }
       await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
-        taskId, status: "running", detail: "بازیابی مرحله آغاز شد."
+        taskId, status, detail: detailText
       });
+    } catch {
+      // Recovery and delivery continue even when optional coordinator state is inconsistent.
     }
-    await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
-      taskId, status, detail: detailText
-    });
   };
   const coordinatorIntent = job.plan?.execution?.coordinator?.intent || "conversation";
   if (coordinatorIntent === "conversation" || coordinatorIntent === "knowledge") {
