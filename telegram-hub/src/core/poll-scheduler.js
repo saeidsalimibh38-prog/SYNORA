@@ -19,7 +19,8 @@ export function createHubPollScheduler({
   batchSize = DEFAULT_BATCH_SIZE,
   concurrency = DEFAULT_CONCURRENCY,
   maxAgeMs = DEFAULT_MAX_AGE_MS,
-  onError = () => {}
+  onError = () => {},
+  onResult = async () => {}
 } = {}) {
   if (typeof listOwners !== "function") throw new TypeError("HUB_SCHEDULER_OWNER_LIST_REQUIRED");
   if (typeof createRuntimeForOwner !== "function") throw new TypeError("HUB_SCHEDULER_RUNTIME_FACTORY_REQUIRED");
@@ -78,6 +79,7 @@ export function createHubPollScheduler({
             }
             try {
               const result = await kernel.refresh(job.id);
+              await onResult({ ownerId, job: result?.job || job, result, runtime });
               if (result?.pending) report.pending++;
               else if (!result?.skipped) report.refreshed++;
             } catch (error) {
