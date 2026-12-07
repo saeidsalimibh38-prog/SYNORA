@@ -11,6 +11,7 @@ const CAPABILITIES = Object.freeze([
   "files.create",
   "media.generate",
   "task.track",
+  "task.create",
   "task.continue",
   "task.messages",
   "task.result"
