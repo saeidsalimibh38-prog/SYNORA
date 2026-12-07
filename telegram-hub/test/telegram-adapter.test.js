@@ -38,6 +38,7 @@ test("Telegram adapter supports media captions and requires stable Telegram IDs"
   const captioned = {
     update_id: 81002,
     message: {
+      message_id: 53,
       caption: "Please review this file",
       from: { id: 12345 },
       chat: { id: 12345, type: "private" }
