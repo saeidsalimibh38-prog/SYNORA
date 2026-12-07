@@ -253,7 +253,32 @@ async function deliverTelegramOnce(env, deliveryKey, send) {
       sha256: result?.validation?.sha256 || "",
       mimeType: result?.validation?.mimeType || ""
     };
-    await stateRequest(env, "/deliveries/" + encoded + "/done", "POST", { receipt });
+    let receiptStored = false;
+    let receiptError = null;
+    for (let attempt = 0; attempt < 3 && !receiptStored; attempt++) {
+      try {
+        const stored = await stateRequest(env, "/deliveries/" + encoded + "/done", "POST", { receipt });
+        receiptStored = stored.state === "done";
+        if (!receiptStored) throw new Error("TELEGRAM_RECEIPT_NOT_CONFIRMED");
+      } catch (error) {
+        receiptError = error;
+        // The Durable Object may have committed the receipt even if its
+        // response was interrupted. Read the claim state before classifying
+        // a Telegram-accepted file as uncertain or allowing any retry.
+        const observed = await stateRequest(env, "/deliveries/" + encoded + "/claim", "POST", {}).catch(() => null);
+        if (observed?.state === "done") {
+          receiptStored = true;
+          break;
+        }
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+      }
+    }
+    if (!receiptStored) {
+      const error = new Error("TELEGRAM_RECEIPT_PERSISTENCE_FAILED");
+      error.code = "TELEGRAM_RECEIPT_PERSISTENCE_FAILED";
+      error.cause = receiptError;
+      throw error;
+    }
     return { duplicate: false, result, receipt };
   } catch (error) {
     // Telegram may have accepted a request before the network timed out.
