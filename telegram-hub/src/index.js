@@ -2,7 +2,7 @@ import { HubState } from "./state.js";
 import { createManusTask, sendManusTaskMessage, getManusTaskDetail, getManusTaskMessages, getManusTasks } from "./manus.js";
 import { listProviders } from "./providers.js";
 import { createAgentGateway } from "./core/agents.js";
-import { dispatchReviewGroup, dispatchIndependentResponseReview } from "./core/dispatcher.js";
+import { dispatchIndependentResponseReview } from "./core/dispatcher.js";
 import { parseBridgePrefix, parseProviderPrefix, parseUseCommand } from "./router.js";
 import { planCoreRequest, prepareCoreExecution, resolveProjectForRequest, createWorkspaceGateway } from "./core/index.js";
 import { writeManusProjectArtifacts } from "./core/workspace-writeback.js";
@@ -1078,19 +1078,22 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
     }
     let executionBrief = "";
     if (isProjectExecutionIntent(plan.intent) && !attachmentDocument) {
-      await setJobStatus(env, saved.job.id, message.chat.id, "🧠 در حال اجرای بررسی موازی توسط عامل‌های مستقل...");
-      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "running", detail: "تحلیل اولیه Core در حال ثبت است." });
-      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "analyze", status: "completed", detail: "تحلیل اولیه Core تکمیل شد." });
-      const dispatched = await dispatchReviewGroup({
-        job: saved.job,
-        coordinator: plan.execution.coordinator,
-        gateway: createAgentGateway(env),
-        updateTask: (taskId, status, detail, output) => stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", {
-          taskId, status, detail, ...(output ? { output } : {})
-        })
-      });
-      executionBrief = dispatched.brief;
-      await stateRequest(env, "/jobs/" + saved.job.id + "/coordinator", "POST", { taskId: "implement", status: "running", detail: "بررسی‌های مستقل دریافت شد؛ Manus اجرای پروژه را آغاز می‌کند." });
+      // SYNORA is the manager; external reviewers are optional helpers, never a preflight gate.
+      // Start the primary Manus execution immediately and consult other agents only when needed.
+      const coordinatorPath = "/jobs/" + saved.job.id + "/coordinator";
+      const recordCoordinator = async (taskId, status, detail) => {
+        try {
+          await stateRequest(env, coordinatorPath, "POST", { taskId, status, detail });
+        } catch {
+          // Coordinator bookkeeping is observational and must not block project execution.
+        }
+      };
+      await recordCoordinator("analyze", "running", "تحلیل اولیه درخواست توسط SYNORA.");
+      await recordCoordinator("analyze", "completed", "درخواست تحلیل شد؛ Manus مجری اصلی پروژه است.");
+      await recordCoordinator("architecture", "skipped", "بررسی معماری پیشینی اختیاری است؛ در صورت نیاز هنگام اجرا از عامل کمکی استفاده می‌شود.");
+      await recordCoordinator("independent_review", "skipped", "بازبینی مستقل پیشینی اختیاری است و مانع شروع یا ادامه پروژه نمی‌شود.");
+      executionBrief = "";
+      await recordCoordinator("implement", "running", "Manus بدون انتظار برای عامل‌های کمکی اجرای پروژه را آغاز می‌کند.");
     }
     const job = await submitToManus(saved.job, env, project, attachmentDocument, executionBrief, Boolean(coordinatorClaim?.acquired));
     await setExecutionStep(env, job.id, "prepare", "completed", "پروژه و Task آماده و ثبت شدند.");
@@ -1705,10 +1708,14 @@ async function handleManusWebhook(request, env) {
       const coordinatorUpdate = async (taskId, status, detailText) => {
         const current = coordinatorTasks.find(item => item.id === taskId);
         if (!current || ["completed", "blocked", "skipped"].includes(current.status)) return;
-        if (current.status === "planned" && status !== "running" && status !== "skipped") {
-          await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status: "running", detail: "مرحله آغاز شد." });
+        try {
+          if (current.status === "planned" && status !== "running" && status !== "skipped") {
+            await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status: "running", detail: "مرحله آغاز شد." });
+          }
+          await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status, detail: detailText });
+        } catch {
+          // Manager ledger failures must not interrupt artifact validation or delivery.
         }
-        await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", { taskId, status, detail: detailText });
       };
       const coordinatorIntent = job.plan?.execution?.coordinator?.intent || "conversation";
       if (coordinatorIntent === "conversation" || coordinatorIntent === "knowledge") {
@@ -2910,14 +2917,18 @@ async function deliverRecoveredManusTask(env, job, taskId, detail) {
   const coordinatorUpdate = async (taskId, status, detailText) => {
     const current = coordinatorTasks.find(item => item.id === taskId);
     if (!current || ["completed", "blocked", "skipped"].includes(current.status)) return;
-    if (current.status === "planned" && status !== "running" && status !== "skipped") {
+    try {
+      if (current.status === "planned" && status !== "running" && status !== "skipped") {
+        await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
+          taskId, status: "running", detail: "بازیابی مرحله آغاز شد."
+        });
+      }
       await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
-        taskId, status: "running", detail: "بازیابی مرحله آغاز شد."
+        taskId, status, detail: detailText
       });
+    } catch {
+      // Recovery and delivery continue even when optional coordinator state is inconsistent.
     }
-    await stateRequest(env, "/jobs/" + job.id + "/coordinator", "POST", {
-      taskId, status, detail: detailText
-    });
   };
   const coordinatorIntent = job.plan?.execution?.coordinator?.intent || "conversation";
   if (coordinatorIntent === "conversation" || coordinatorIntent === "knowledge") {
