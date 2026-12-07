@@ -18,7 +18,7 @@ import { buildManusProjectPrompt, isProjectExecutionIntent } from "./project-pro
 import { runGuardianCheck, formatGuardianReport } from "./guardian.js";
 import { extractLedgerFilename, isLedgerLookupRequest, selectLedgerJob } from "./ledger-intent.js";
 import { selectFinalManusAttachments } from "./artifact-revisions.js";
-import { latestAssistantAttachmentSet, resolveManusAttachments } from "./manus-attachments.js";
+import { resolveManusAttachments } from "./manus-attachments.js";
 import { classifyTelegramEditFailure } from "./telegram-status.js";
 import { isFreshManusCompletionEvent } from "./manus-events.js";
 import { buildReplyHistory, buildReplyPrompt, isSynoraReply } from "./reply-context.js";
@@ -1217,7 +1217,7 @@ function safeHttpsUrl(value) {
 
 function normalizeManusAttachment(file) {
   if (!file || typeof file !== "object") return null;
-  const url = safeHttpsUrl(file.url);
+  const url = safeHttpsUrl(file.url || file.download_url || file.file_url);
   if (!url) return null;
   const fileName = safeTelegramFilename(file.file_name || file.filename || file.name || "manus-output.bin");
   const mimeType = String(file.mime_type || file.content_type || file.mimeType || "application/octet-stream").slice(0, 120);
