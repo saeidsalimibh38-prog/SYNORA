@@ -27,19 +27,15 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing SYNORA_HUB_CLOUDFLARE_API_TOKEN"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
-          echo "Starting a 300-second read-only live tail. Send the Telegram test while this step is running."
+          echo "POST-DEPLOY capture: 300-second read-only live tail."
           set +e
           timeout 300s npx wrangler tail synora-telegram-hub-preview --format json > /tmp/synora-worker-tail.log 2>&1
           status=$?
           set -e
           echo "---- Matching SYNORA Hub diagnostic events ----"
-          if grep -F "SYNORA_HUB_TELEGRAM_ERROR" /tmp/synora-worker-tail.log; then
-            echo "Diagnostic event captured."
-          else
-            echo "NO_MATCHING_DIAGNOSTIC_EVENT"
-            echo "---- Wrangler output (last 80 lines; secrets masked by GitHub) ----"
-            tail -n 80 /tmp/synora-worker-tail.log
-          fi
+          grep -n -F "SYNORA_HUB_TELEGRAM_ERROR" /tmp/synora-worker-tail.log || true
+          echo "---- Wrangler output (last 100 lines) ----"
+          tail -n 100 /tmp/synora-worker-tail.log
           if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
             echo "::error::Wrangler tail failed with exit code $status"
             exit "$status"
