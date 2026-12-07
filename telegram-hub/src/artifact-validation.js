@@ -142,14 +142,16 @@ async function unpackZipEntry(entry) {
 function validateTestJson(value, { requireCompleted = false } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return ["ریشه test.json باید یک شیء JSON باشد."];
   const issues = [];
-  for (const key of ["project", "test", "version", "status"]) {
+  const testName = String(value.test || "").toLowerCase().replace(/[\\s_]+/g, "-");
+  const requiredKeys = ["project", "test", "status"];
+  if (requireCompleted || testName.includes("self-correction")) requiredKeys.push("version");
+  for (const key of requiredKeys) {
     if (!(key in value)) {
       issues.push("فیلد الزامی " + key + " در test.json وجود ندارد.");
     } else if (typeof value[key] !== "string" || !value[key].trim()) {
       issues.push("فیلد " + key + " در test.json باید یک رشته غیرخالی باشد.");
     }
   }
-  const testName = String(value.test || "").toLowerCase().replace(/[\s_]+/g, "-");
   if ((requireCompleted || testName.includes("self-correction")) && value.status !== "completed") {
     issues.push("برای آزمون Self-Correction مقدار status باید دقیقاً completed باشد.");
   }
