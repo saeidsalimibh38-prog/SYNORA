@@ -112,3 +112,32 @@ test("independent response review records provider failures as skipped", async (
   assert.equal(updates.at(-1)[1], "skipped");
   assert.match(result.detail, /بازبینی مستقل انجام نشد/);
 });
+
+
+test("parallel reviewer status writes are serialized to prevent lost coordinator dependencies", async () => {
+  let activeWrites = 0, peakWrites = 0, activeAgents = 0, peakAgents = 0;
+  const persisted = new Map();
+  const result = await dispatchReviewGroup({
+    job: { id: "job-race", text: "Build a ZIP archive" },
+    coordinator,
+    gateway: { async generateText(provider) {
+      activeAgents++;
+      peakAgents = Math.max(peakAgents, activeAgents);
+      await new Promise(resolve => setTimeout(resolve, 8));
+      activeAgents--;
+      return { provider, text: provider + " output" };
+    }},
+    updateTask: async (taskId, status) => {
+      activeWrites++;
+      peakWrites = Math.max(peakWrites, activeWrites);
+      await new Promise(resolve => setTimeout(resolve, 3));
+      persisted.set(taskId, status);
+      activeWrites--;
+    }
+  });
+  assert.equal(result.completed, 2);
+  assert.equal(peakAgents, 2, "independent provider work should remain parallel");
+  assert.equal(peakWrites, 1, "Durable Object coordinator writes must be serialized");
+  assert.equal(persisted.get("architecture"), "completed");
+  assert.equal(persisted.get("independent_review"), "completed");
+});
