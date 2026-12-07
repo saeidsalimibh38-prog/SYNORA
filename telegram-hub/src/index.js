@@ -3960,6 +3960,42 @@ export default {
         await reportLatestLedger(message, env);
         return json({ ok: true, ledgerLookup: true });
       }
+      // Preview-gated bridge: ordinary owner messages enter the same Hub
+      // runtime used by the Preview ingress. Legacy commands and callbacks
+      // above retain their existing behavior; Production remains unchanged
+      // unless its operator explicitly enables this flag and provisions HUB_JOBS.
+      if (env.HUB_TELEGRAM_CORE_ENABLED === "true" && env.HUB_JOBS && !repliedDocument) {
+        const coreRequest = createTelegramCoreRequest(update, { authorized: true });
+        if (coreRequest) {
+          try {
+            const runtime = createHubRuntime(env, String(message.from.id));
+            const submitted = await runtime.kernel.submit(coreRequest);
+            const execution = await runtime.kernel.run(submitted.job.id);
+            const jobId = String(execution.job.id);
+            const statusText = execution.job.status === "waiting_agent"
+              ? "درخواستت به هسته SYNORA سپرده شد و برای Manus ارسال شد. نتیجه و فایل‌ها پس از تکمیل همین‌جا تحویل داده می‌شوند."
+              : execution.job.status === "succeeded"
+                ? "درخواست در SYNORA تکمیل شد."
+                : "درخواست در SYNORA ثبت شد؛ وضعیت آن در حال پیگیری است.";
+            await telegramSendLongText(env, message.chat.id,
+              statusText + "\\nشناسه پیگیری: " + jobId);
+            return json({
+              ok: true,
+              hub: true,
+              jobId,
+              status: execution.job.status,
+              duplicate: submitted.duplicate === true,
+              route: execution.job.plan?.route || null
+            }, execution.job.status === "waiting_agent" || execution.job.status === "queued" ? 202 : 200);
+          } catch (error) {
+            const code = String(error?.code || "HUB_TELEGRAM_SUBMISSION_FAILED").slice(0, 120);
+            await telegramSend(env, message.chat.id,
+              "ثبت درخواست در هسته جدید SYNORA انجام نشد. درخواست به مسیر قدیمی ارسال نشد تا اجرای تکراری ایجاد نشود. کد خطا: " + code,
+              null).catch(() => {});
+            return json({ ok: false, hub: true, error: code }, 502);
+          }
+        }
+      }
       const result = await acceptRequest(message, update, env, statusRef, repliedDocument, url.origin);
       return json({ ok: true, ...result });
     } catch (error) {
