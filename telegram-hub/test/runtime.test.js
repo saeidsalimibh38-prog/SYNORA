@@ -64,15 +64,29 @@ test("Preview runtime plans and starts an owner-scoped Manus job through the ker
   assert.equal(createdTasks[0].text, "Build an Android app");
 });
 
-test("Preview runtime refuses non-agent routes without creating a task", async () => {
+test("Preview runtime routes ordinary conversation to the configured text agent", async () => {
   const jobs = memoryStore();
+  let generated = null;
   const runtime = createHubRuntime({ GEMINI_API_KEY: "test-only" }, "owner-123", {
     jobs,
+    generate: async (_env, provider, prompt) => {
+      generated = { provider, prompt };
+      return { provider, model: "mock-model", text: "A Durable Object is a stateful Cloudflare object." };
+    },
+    createId: () => "hub-text-job-1",
+    clock: () => 2000,
     manus: { async createTask() { throw new Error("must_not_run"); } }
   });
-  await assert.rejects(
-    runtime.kernel.submit({ text: "What is a Durable Object?" }),
-    error => error.code === "HUB_ROUTE_NOT_AGENT_EXECUTABLE"
-  );
+  const submitted = await runtime.kernel.submit({
+    text: "What is a Durable Object?",
+    channel: "telegram",
+    actorId: "owner-123"
+  });
+  assert.equal(submitted.job.plan.route, "gemini");
+  const result = await runtime.kernel.run(submitted.job.id);
+  assert.equal(generated.provider, "gemini");
+  assert.equal(generated.prompt, "What is a Durable Object?");
+  assert.equal(result.job.status, "succeeded");
+  assert.match(result.job.output.text, /stateful Cloudflare object/);
   assert.equal((await jobs.listWaiting()).length, 0);
 });
