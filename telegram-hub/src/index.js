@@ -1477,6 +1477,12 @@ async function handleManusWebhook(request, env) {
       ].filter(Boolean).join("\n\n");
       await telegramSend(env, job.chatId, prompt + "\n\n" + formatProviderAttribution("manus"));
     } else {
+      // Acknowledge Manus completion before archive downloads, independent review,
+      // and correction checks. Keep this best-effort so Telegram status cannot
+      // block the verified artifact-delivery pipeline.
+      await setJobStatus(env, job.id, job.chatId,
+        "⏳ Manus کار را تمام کرد؛ SYNORA در حال دریافت خروجی‌ها و کنترل کیفیت است. پس از تأیید، فایل‌ها و گزارش نهایی ارسال می‌شوند."
+      ).catch(() => {});
       // Always read the latest assistant message. Task-level attachments may
       // contain an older revision even when the task detail already has files.
       // During self-correction this is essential: QA must inspect the corrected
