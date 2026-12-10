@@ -505,21 +505,27 @@ export class HubState {
         } else if (operation === "github_bind") {
           const repository = String(input.repository || "").trim();
           const branch = String(input.branch || "").trim();
+          const projectPath = String(input.path || "").replace(/^\/+|\/+$/g, "").trim();
           const invalidBranch = !branch || branch.length > 200 || /[\s~^:?*\[\]\\]/.test(branch)
             || branch.includes("..") || branch.startsWith("/") || branch.endsWith("/") || branch.endsWith(".") || branch.endsWith(".lock");
+          const invalidPath = projectPath.length > 300 || projectPath.split("/").some(part => !part || part === "." || part === "..")
+            || /[\\\\?#]/.test(projectPath);
           if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)
-            || repository.includes("..") || repository.startsWith(".") || invalidBranch) {
+            || repository.includes("..") || repository.startsWith(".") || invalidBranch || invalidPath) {
             return json({ ok: false, error: "invalid_github_reference" }, 400);
           }
           project.githubRepo = repository;
           project.githubBranch = branch;
-          project.githubUrl = "https://github.com/" + repository + "/tree/" + branch.split("/").map(encodeURIComponent).join("/");
+          project.githubPath = projectPath;
+          project.githubUrl = "https://github.com/" + repository + "/tree/" + branch.split("/").map(encodeURIComponent).join("/")
+            + (projectPath ? "/" + projectPath.split("/").map(encodeURIComponent).join("/") : "");
           project.githubVerifiedAt = Number(input.verifiedAt) || null;
           project.githubDefaultBranch = String(input.defaultBranch || "").slice(0, 200) || null;
-          event = { type: "github_bound", at: now, detail: repository + " · " + branch };
+          event = { type: "github_bound", at: now, detail: repository + " · " + branch + (projectPath ? " · " + projectPath : "") };
         } else if (operation === "github_unbind") {
           project.githubRepo = null;
           project.githubBranch = null;
+          project.githubPath = null;
           project.githubUrl = null;
           project.githubVerifiedAt = null;
           project.githubDefaultBranch = null;
