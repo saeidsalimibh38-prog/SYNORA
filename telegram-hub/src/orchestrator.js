@@ -220,9 +220,9 @@ function normalizeProjectText(value) {
  */
 function extractGithubTargets(text) {
   const targets = [];
-  const pattern = /https?:\\/\\/github\\.com\\/([^/\\s?#]+\\/[^/\\s?#]+)(?:\\/(?:tree|blob)\\/([^?#\\s]+))?/gi;
+  const pattern = /https?:\/\/github\.com\/([^/\s?#]+\/[^/\s?#]+)(?:\/(?:tree|blob)\/([^?#\s]+))?/gi;
   for (const match of String(text || "").matchAll(pattern)) {
-    const repository = String(match[1] || "").replace(/\\.git$/i, "").toLowerCase();
+    const repository = String(match[1] || "").replace(/\.git$/i, "").toLowerCase();
     let branchPath = String(match[2] || "");
     try { branchPath = decodeURIComponent(branchPath); } catch {}
     targets.push({ repository, branchPath });
