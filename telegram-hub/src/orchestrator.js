@@ -238,10 +238,15 @@ export function resolveProjectForRequest({ text, projects = [], activeProject = 
     const linked = candidates.filter(project => {
       const repository = String(project?.githubRepo || "").replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").toLowerCase();
       const branch = String(project?.githubBranch || "");
-      return repository && githubTargets.some(target =>
-        target.repository === repository
-        && (!target.branchPath || (branch && (target.branchPath === branch || target.branchPath.startsWith(branch + "/"))))
-      );
+      const configuredPath = String(project?.githubPath || "").replace(/^\/+|\/+$/g, "");
+      return repository && branch && githubTargets.some(target => {
+        if (target.repository !== repository) return false;
+        const relativePath = target.branchPath === branch ? ""
+          : target.branchPath.startsWith(branch + "/") ? target.branchPath.slice(branch.length + 1)
+          : null;
+        if (relativePath === null) return false;
+        return !configuredPath || relativePath === configuredPath || relativePath.startsWith(configuredPath + "/");
+      });
     });
     if (linked.length === 1) {
       return { project: { ...linked[0], continuationArmed: true }, mode: "continue", reason: "github_repository_reference" };
