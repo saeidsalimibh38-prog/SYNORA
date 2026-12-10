@@ -218,9 +218,39 @@ function normalizeProjectText(value) {
  * project explicitly opened in the UI can receive its first request; otherwise
  * a standalone new request creates a new project, never the active Task.
  */
+function extractGithubTargets(text) {
+  const targets = [];
+  const pattern = /https?:\\/\\/github\\.com\\/([^/\\s?#]+\\/[^/\\s?#]+)(?:\\/(?:tree|blob)\\/([^?#\\s]+))?/gi;
+  for (const match of String(text || "").matchAll(pattern)) {
+    const repository = String(match[1] || "").replace(/\\.git$/i, "").toLowerCase();
+    let branchPath = String(match[2] || "");
+    try { branchPath = decodeURIComponent(branchPath); } catch {}
+    targets.push({ repository, branchPath });
+  }
+  return targets;
+}
+
 export function resolveProjectForRequest({ text, projects = [], activeProject = null } = {}) {
   const normalized = normalizeProjectText(text);
   const candidates = Array.isArray(projects) ? projects : [];
+  const githubTargets = extractGithubTargets(text);
+  if (githubTargets.length) {
+    const linked = candidates.filter(project => {
+      const repository = String(project?.githubRepo || "").replace(/^https?:\\/\\/github\\.com\\//i, "").replace(/\\.git$/i, "").toLowerCase();
+      const branch = String(project?.githubBranch || "");
+      return repository && githubTargets.some(target =>
+        target.repository === repository
+        && (!target.branchPath || (branch && (target.branchPath === branch || target.branchPath.startsWith(branch + "/"))))
+      );
+    });
+    if (linked.length === 1) {
+      return { project: { ...linked[0], continuationArmed: true }, mode: "continue", reason: "github_repository_reference" };
+    }
+    // A GitHub target is an explicit project identity. Never silently turn an
+    // unknown or ambiguous repository/branch into a newly scaffolded project.
+    return { project: null, mode: "blocked", reason: "github_reference_unbound" };
+  }
+
   const named = candidates
     .filter(project => project?.id && project?.name && normalizeProjectText(project.name).length >= 3)
     .filter(project => normalized.includes(normalizeProjectText(project.name)))
