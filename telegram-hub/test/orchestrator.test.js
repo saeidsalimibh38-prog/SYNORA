@@ -113,29 +113,45 @@ test("missing compatible adapters route to the review inbox, not Manus by defaul
 const projectA = { id: "project-a", name: "فروشگاه اینترنتی", taskId: "task-a", state: "running" };
 const projectB = { id: "project-b", name: "اپ حسابداری", taskId: "task-b", state: "running" };
 
-const githubProject = {
-  id: "nikar", name: "نیکار", taskId: "task-nikar", state: "running",
-  githubRepo: "saeidsalimibh38-prog/SYNORA-TELEGRAM",
-  githubBranch: "synora-project/tg-603406823-cu3z0v2m"
+const linkedProjectAlpha = {
+  id: "project-alpha", name: "پروژه آلفا", taskId: "task-alpha", state: "running",
+  githubRepo: "example-org/alpha-app", githubBranch: "feature/player"
+};
+const linkedProjectBeta = {
+  id: "project-beta", name: "پروژه بتا", taskId: "task-beta", state: "running",
+  githubRepo: "example-org/beta-service", githubBranch: "main"
 };
 
-test("a GitHub repository and branch reference resolves to its existing project", () => {
+test("GitHub repository and branch references resolve the matching project among many projects", () => {
   const result = resolveProjectForRequest({
-    text: "ادامه توسعه نیکار در https://github.com/saeidsalimibh38-prog/SYNORA-TELEGRAM/tree/synora-project/tg-603406823-cu3z0v2m",
-    projects: [projectA, githubProject],
+    text: "ادامه توسعه در https://github.com/example-org/alpha-app/tree/feature/player/app/src",
+    projects: [projectA, linkedProjectBeta, linkedProjectAlpha],
     activeProject: projectA
   });
-  assert.equal(result.project.id, "nikar");
+  assert.equal(result.project.id, "project-alpha");
   assert.equal(result.mode, "continue");
   assert.equal(result.reason, "github_repository_reference");
   assert.equal(result.project.continuationArmed, true);
 });
 
+test("the same repository can have separately linked projects on different branches", () => {
+  const anotherBranchProject = {
+    id: "project-alpha-main", name: "نسخه اصلی آلفا", taskId: "task-alpha-main", state: "running",
+    githubRepo: "example-org/alpha-app", githubBranch: "main"
+  };
+  const result = resolveProjectForRequest({
+    text: "ادامه کار در https://github.com/example-org/alpha-app/tree/main",
+    projects: [linkedProjectAlpha, anotherBranchProject]
+  });
+  assert.equal(result.project.id, "project-alpha-main");
+  assert.equal(result.mode, "continue");
+});
+
 test("a GitHub branch mismatch is blocked instead of creating a replacement project", () => {
   const result = resolveProjectForRequest({
-    text: "ادامه کار در https://github.com/saeidsalimibh38-prog/SYNORA-TELEGRAM/tree/main",
-    projects: [githubProject],
-    activeProject: githubProject
+    text: "ادامه کار در https://github.com/example-org/alpha-app/tree/release",
+    projects: [linkedProjectAlpha],
+    activeProject: linkedProjectAlpha
   });
   assert.equal(result.project, null);
   assert.equal(result.mode, "blocked");
@@ -144,8 +160,18 @@ test("a GitHub branch mismatch is blocked instead of creating a replacement proj
 
 test("an unknown GitHub repository is blocked instead of creating a new project", () => {
   const result = resolveProjectForRequest({
-    text: "در https://github.com/example/unknown/tree/main ادامه بده",
-    projects: [githubProject]
+    text: "در https://github.com/example-org/unknown/tree/main ادامه بده",
+    projects: [linkedProjectAlpha, linkedProjectBeta]
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "blocked");
+});
+
+test("ambiguous GitHub project mappings are blocked rather than choosing arbitrarily", () => {
+  const duplicateMapping = { ...linkedProjectAlpha, id: "project-alpha-duplicate" };
+  const result = resolveProjectForRequest({
+    text: "ادامه کار در https://github.com/example-org/alpha-app/tree/feature/player",
+    projects: [linkedProjectAlpha, duplicateMapping]
   });
   assert.equal(result.project, null);
   assert.equal(result.mode, "blocked");
