@@ -113,6 +113,44 @@ test("missing compatible adapters route to the review inbox, not Manus by defaul
 const projectA = { id: "project-a", name: "فروشگاه اینترنتی", taskId: "task-a", state: "running" };
 const projectB = { id: "project-b", name: "اپ حسابداری", taskId: "task-b", state: "running" };
 
+const githubProject = {
+  id: "nikar", name: "نیکار", taskId: "task-nikar", state: "running",
+  githubRepo: "saeidsalimibh38-prog/SYNORA-TELEGRAM",
+  githubBranch: "synora-project/tg-603406823-cu3z0v2m"
+};
+
+test("a GitHub repository and branch reference resolves to its existing project", () => {
+  const result = resolveProjectForRequest({
+    text: "ادامه توسعه نیکار در https://github.com/saeidsalimibh38-prog/SYNORA-TELEGRAM/tree/synora-project/tg-603406823-cu3z0v2m",
+    projects: [projectA, githubProject],
+    activeProject: projectA
+  });
+  assert.equal(result.project.id, "nikar");
+  assert.equal(result.mode, "continue");
+  assert.equal(result.reason, "github_repository_reference");
+  assert.equal(result.project.continuationArmed, true);
+});
+
+test("a GitHub branch mismatch is blocked instead of creating a replacement project", () => {
+  const result = resolveProjectForRequest({
+    text: "ادامه کار در https://github.com/saeidsalimibh38-prog/SYNORA-TELEGRAM/tree/main",
+    projects: [githubProject],
+    activeProject: githubProject
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "blocked");
+  assert.equal(result.reason, "github_reference_unbound");
+});
+
+test("an unknown GitHub repository is blocked instead of creating a new project", () => {
+  const result = resolveProjectForRequest({
+    text: "در https://github.com/example/unknown/tree/main ادامه بده",
+    projects: [githubProject]
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "blocked");
+});
+
 test("explicit continuation automatically uses the active project", () => {
   const result = resolveProjectForRequest({
     text: "ادامه همین پروژه، بخش ورود کاربران را اضافه کن",
