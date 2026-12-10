@@ -122,6 +122,51 @@ const linkedProjectBeta = {
   githubRepo: "example-org/beta-service", githubBranch: "main"
 };
 
+test("same repository and branch can route independently by configured project path", () => {
+  const mobile = {
+    id: "project-mobile", name: "Mobile app", taskId: "task-mobile", state: "running",
+    githubRepo: "example-org/monorepo", githubBranch: "main", githubPath: "apps/mobile"
+  };
+  const web = {
+    id: "project-web", name: "Web app", taskId: "task-web", state: "running",
+    githubRepo: "example-org/monorepo", githubBranch: "main", githubPath: "apps/web"
+  };
+  const result = resolveProjectForRequest({
+    text: "ادامه کار در https://github.com/example-org/monorepo/tree/main/apps/mobile/src",
+    projects: [web, mobile]
+  });
+  assert.equal(result.project.id, "project-mobile");
+  assert.equal(result.mode, "continue");
+});
+
+test("a GitHub path outside a project's configured root is blocked", () => {
+  const project = {
+    id: "project-mobile", name: "Mobile app", taskId: "task-mobile", state: "running",
+    githubRepo: "example-org/monorepo", githubBranch: "main", githubPath: "apps/mobile"
+  };
+  const result = resolveProjectForRequest({
+    text: "ادامه کار در https://github.com/example-org/monorepo/tree/main/apps/web/src",
+    projects: [project]
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "blocked");
+  assert.equal(result.reason, "github_reference_unbound");
+});
+
+test("duplicate repository branch and path mappings remain blocked", () => {
+  const project = {
+    id: "project-mobile", name: "Mobile app", taskId: "task-mobile", state: "running",
+    githubRepo: "example-org/monorepo", githubBranch: "main", githubPath: "apps/mobile"
+  };
+  const duplicate = { ...project, id: "project-mobile-copy" };
+  const result = resolveProjectForRequest({
+    text: "ادامه کار در https://github.com/example-org/monorepo/tree/main/apps/mobile/src",
+    projects: [project, duplicate]
+  });
+  assert.equal(result.project, null);
+  assert.equal(result.mode, "blocked");
+});
+
 test("GitHub repository and branch references resolve the matching project among many projects", () => {
   const result = resolveProjectForRequest({
     text: "ادامه توسعه در https://github.com/example-org/alpha-app/tree/feature/player/app/src",
