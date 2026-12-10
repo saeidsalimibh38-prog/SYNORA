@@ -70,6 +70,8 @@ function buildCommandsHelp() {
     "/commands_check — بررسی ثبت فرمان‌های بات در گروه.",
     "/workspace — فهرست پروژه‌های ذخیره‌شده در Workspace.",
     "/workspace SLUG — مشاهده مشخصات یک پروژه ذخیره‌شده.",
+    "/project_link owner/repository branch [--path folder/subfolder] — اتصال GitHub به پروژه فعال.",
+    "/project_unlink — قطع پیوند GitHub از پروژه فعال، بدون حذف فایل‌ها.",
     "/guardian — بررسی فوری سلامت SYNORA.",
     "/guardian status — وضعیت پایش خودکار و آخرین اجرای زمان‌بندی‌شده.",
     "/guardian on یا /guardian off — روشن یا خاموش‌کردن پایش خودکار.",
@@ -166,6 +168,8 @@ async function telegramSetCommands(env, groupChatId) {
     { command: "ledger", description: "نمایش مراحل و رسیدهای تحویل درخواست" },
     { command: "commands_check", description: "بررسی ثبت فرمان‌های SYNORA در همین گروه" },
     { command: "workspace", description: "فهرست یا مشاهده پروژه‌های Workspace" },
+    { command: "project_link", description: "اتصال مخزن، شاخه و مسیر GitHub به پروژه فعال" },
+    { command: "project_unlink", description: "قطع پیوند GitHub از پروژه فعال" },
     { command: "guardian", description: "سلامت و تنظیم پایش خودکار Guardian" }
   ];
   const scopes = [
@@ -2017,7 +2021,9 @@ async function sendProjectStatus(env, chatId, project, isActive) {
   const taskInfo = project.taskId ? "\nTask ID: " + project.taskId + (project.taskUrl ? "\nمشاهده جزئیات در Manus: " + project.taskUrl : "") : project.provider ? "\nعامل پروژه: " + project.provider + (project.model ? "\nمدل: " + project.model : "") : "\nهنوز عامل یا Task برای این پروژه ثبت نشده است.";
   const activity = Number(project.activityAt || project.updatedAt || project.createdAt || 0);
   const activityText = activity ? new Date(activity).toLocaleString("fa-IR") : "ثبت نشده";
-  const githubText = project.githubRepo ? "\nGitHub: " + project.githubRepo + "\nشاخه: " + project.githubBranch + (project.githubUrl ? "\n" + project.githubUrl : "") : "";
+  const githubText = project.githubRepo ? "\nGitHub: " + project.githubRepo + "\nشاخه: " + project.githubBranch
+    + (project.githubPath ? "\nمسیر پروژه: " + project.githubPath : "")
+    + (project.githubUrl ? "\n" + project.githubUrl : "") : "";
   const descriptionText = project.description ? "\nتوضیحات: " + project.description : "";
   const keyboard = { inline_keyboard: [
     ...(project.githubIssueUrl ? [[{ text: "🐙 باز کردن Issue اصلی GitHub", url: project.githubIssueUrl }]] : []),
@@ -2043,6 +2049,7 @@ async function sendProjectManagement(env, chatId, project) {
     + "\n\nبرای تغییر نام: /project_rename نام جدید"
     + "\nبرای توضیحات: /project_description توضیحات پروژه"
     + "\nبرای اتصال GitHub: /project_link owner/repository branch"
+    + "\nبرای پروژه داخل پوشه مخزن: /project_link owner/repository branch --path folder/subfolder"
     + "\nاین فرمان‌ها روی پروژه فعال اعمال می‌شوند؛ ابتدا پروژه را انتخاب کن.",
     { inline_keyboard: [
       [{ text: paused ? "▶️ ازسرگیری" : "⏸ توقف", callback_data: "project:" + (paused ? "resume:" : "pause:") + project.id }],
@@ -2661,7 +2668,7 @@ async function handleTelegramCallback(query, env) {
     await stateRequest(env, "/projects/" + encodeURIComponent(project.id) + "/select", "POST", { chatId, ownerId, continueNext: false });
     const instruction = prefix === "project:rename:" ? "نام جدید را با این قالب بفرست:\n/project_rename نام جدید"
       : prefix === "project:description:" ? "توضیحات جدید را با این قالب بفرست:\n/project_description توضیحات پروژه"
-      : "مخزن و شاخه را با این قالب بفرست:\n/project_link owner/repository branch";
+      : "مخزن و شاخه را با این قالب بفرست:\n/project_link owner/repository branch\nبرای پروژه داخل پوشه مخزن:\n/project_link owner/repository branch --path folder/subfolder";
     await telegramSend(env, chatId, instruction, {
       inline_keyboard: [[{ text: "↩️ بازگشت به مدیریت همین پروژه", callback_data: "project:manage:" + project.id }]]
     });
@@ -3517,8 +3524,13 @@ export default {
       if (action === "rename") { operation = "rename"; extra.name = value; }
       else if (action === "description") { operation = "description"; extra.description = value; }
       else if (action === "link") {
-        const parts = value.split(/\s+/);
-        operation = "github_bind"; extra.repository = parts[0] || ""; extra.branch = parts.slice(1).join(" ");
+        const parts = value.split(/\s+/).filter(Boolean);
+        const pathFlag = parts.indexOf("--path");
+        const branchParts = pathFlag >= 0 ? parts.slice(1, pathFlag) : parts.slice(1);
+        operation = "github_bind";
+        extra.repository = parts[0] || "";
+        extra.branch = branchParts.join(" ");
+        extra.path = pathFlag >= 0 ? parts.slice(pathFlag + 1).join(" ") : "";
       } else if (action === "unlink") operation = "github_unbind";
       else operation = action;
       try {
