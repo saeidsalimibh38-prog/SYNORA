@@ -1003,6 +1003,11 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
       }
     }
   }
+  if (projectResolution.mode === "blocked" && projectResolution.reason === "github_reference_unbound") {
+    await telegramSend(env, message.chat.id,
+      "⛔ لینک GitHub دریافت شد، اما مخزن و شاخه با هیچ پروژه ثبت‌شده‌ای تطبیق ندارند. برای جلوگیری از ساخت پروژهٔ جایگزین، اجرا متوقف شد. ابتدا پروژهٔ درست را از فهرست پروژه‌ها انتخاب و با /project_link owner/repository branch به همان پروژه متصل کن.");
+    return { accepted: false, reason: "github_reference_unbound" };
+  }
   const routedProject = projectResolution.project || null;
   if (routedProject?.lifecycleStatus === "paused") {
     await telegramSend(env, message.chat.id, "این پروژه در SYNORA متوقف است. از بخش مدیریت پروژه، «ازسرگیری» را بزن یا یک پروژه جدید انتخاب کن. Task خارجی در Manus تغییری نکرده است.");
@@ -1018,7 +1023,9 @@ async function acceptRequest(message, update, env, statusRef = {}, attachmentDoc
   }
   if (armedContinuation && !parsed.explicit && !requestedProvider && !attachmentDocument) {
     const pinnedProvider = routedProject.provider || (routedProject.taskId ? "manus" : null);
-    if (routedProject.workspaceProjectId && !routedProject.taskId) {
+    if (routedProject.githubRepo && routedProject.githubBranch) {
+      plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "github_project_reference", expectedOutputs: ["source_project"] };
+    } else if (routedProject.workspaceProjectId && !routedProject.taskId) {
       plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.build", reason: "workspace_project_selected", expectedOutputs: ["source_project"] };
     } else if (pinnedProvider === "manus" && routedProject.taskId) plan = { ...basePlan, route: "manus", provider: "manus", intent: "project.continue", reason: "project_provider_pinned" };
     else if (["gemini", "groq", "openrouter"].includes(pinnedProvider) && listProviders(env).some(item => item.id === pinnedProvider && item.available)) plan = { ...basePlan, route: pinnedProvider, provider: pinnedProvider, intent: "project.continue", reason: "project_provider_pinned" };
