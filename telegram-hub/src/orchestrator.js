@@ -236,7 +236,7 @@ export function resolveProjectForRequest({ text, projects = [], activeProject = 
   const githubTargets = extractGithubTargets(text);
   if (githubTargets.length) {
     const linked = candidates.filter(project => {
-      const repository = String(project?.githubRepo || "").replace(/^https?:\\/\\/github\\.com\\//i, "").replace(/\\.git$/i, "").toLowerCase();
+      const repository = String(project?.githubRepo || "").replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").toLowerCase();
       const branch = String(project?.githubBranch || "");
       return repository && githubTargets.some(target =>
         target.repository === repository
