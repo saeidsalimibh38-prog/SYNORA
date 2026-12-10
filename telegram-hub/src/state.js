@@ -508,7 +508,8 @@ export class HubState {
           const projectPath = String(input.path || "").replace(/^\/+|\/+$/g, "").trim();
           const invalidBranch = !branch || branch.length > 200 || /[\s~^:?*\[\]\\]/.test(branch)
             || branch.includes("..") || branch.startsWith("/") || branch.endsWith("/") || branch.endsWith(".") || branch.endsWith(".lock");
-          const invalidPath = projectPath.length > 300 || projectPath.split("/").some(part => !part || part === "." || part === "..")
+          const invalidPath = projectPath.length > 300
+            || (projectPath && projectPath.split("/").some(part => !part || part === "." || part === ".."))
             || /[\\\\?#]/.test(projectPath);
           if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)
             || repository.includes("..") || repository.startsWith(".") || invalidBranch || invalidPath) {
