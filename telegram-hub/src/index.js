@@ -2046,6 +2046,7 @@ async function sendProjectManagement(env, chatId, project) {
     + "\nوضعیت: " + (paused ? "متوقف" : "فعال")
     + "\nمخزن: " + (project.githubRepo || "متصل نیست")
     + "\nشاخه: " + (project.githubBranch || "ثبت نشده")
+    + "\nمسیر مخزن: " + (project.githubPath || "ریشه مخزن")
     + "\n\nبرای تغییر نام: /project_rename نام جدید"
     + "\nبرای توضیحات: /project_description توضیحات پروژه"
     + "\nبرای اتصال GitHub: /project_link owner/repository branch"
@@ -2068,7 +2069,8 @@ async function sendProjectHistory(env, chatId, ownerId, projectId) {
   const lines = ["📚 تاریخچه پروژه: " + result.project.name];
   if (result.project.description) lines.push("توضیحات: " + result.project.description);
   lines.push("وضعیت: " + (result.project.lifecycleStatus === "paused" ? "متوقف" : "فعال"));
-  if (result.project.githubRepo) lines.push("GitHub: " + result.project.githubRepo + " · " + result.project.githubBranch);
+  if (result.project.githubRepo) lines.push("GitHub: " + result.project.githubRepo + " · " + result.project.githubBranch
+    + (result.project.githubPath ? " · مسیر: " + result.project.githubPath : ""));
   for (const event of result.project.lifecycleHistory || []) {
     lines.push("• " + new Date(event.at).toLocaleString("fa-IR") + " — " + event.type + (event.detail ? ": " + event.detail : ""));
   }
